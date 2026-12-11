@@ -1,0 +1,58 @@
+from fractions import Fraction
+
+import pytest
+
+from roughcut import timebase as tb
+
+
+@pytest.mark.parametrize("measured,expected", [
+    (29.97002997, Fraction(30000, 1001)), (29.98, Fraction(30000, 1001)), (30.0, Fraction(30)),
+    (59.94, Fraction(60000, 1001)), (23.976, Fraction(24000, 1001)), (25.0, Fraction(25)), (119.88, Fraction(120000, 1001)),
+])
+def test_snap_rate(measured, expected):
+    assert tb.snap_rate(measured) == expected
+
+
+def test_snap_rate_leaves_odd_rates_alone():
+    assert abs(float(tb.snap_rate(14.5)) - 14.5) < 1e-6
+
+
+@pytest.mark.parametrize("text,value", [("30000/1001", Fraction(30000, 1001)), ("25/1", Fraction(25)),
+                                        ("29.97", Fraction(2997, 100)), ("0/0", None), ("", None), ("x", None)])
+def test_parse_rate(text, value):
+    assert tb.parse_rate(text) == value
+
+
+def test_drop_frame_hour_is_107892_frames():
+    r = Fraction(30000, 1001)
+    assert tb.timecode_to_frames("01:00:00;00", r) == 107892
+    assert tb.timecode_to_frames("01:00:00:00", r) == 108000  # NDF counting
+
+
+@pytest.mark.parametrize("frames", [0, 1, 1799, 1800, 1801, 17982, 107891, 107892, 123456])
+def test_drop_frame_roundtrip(frames):
+    r = Fraction(30000, 1001)
+    tc = tb.frames_to_timecode(frames, r, drop_frame=True)
+    assert tb.timecode_to_frames(tc, r) == frames
+
+
+def test_drop_frame_skips_frame_numbers():
+    r = Fraction(30000, 1001)
+    assert tb.frames_to_timecode(1800, r, drop_frame=True) == "00:01:00;02"
+
+
+def test_fcp_time():
+    assert tb.fcp_time(Fraction(0)) == "0s"
+    assert tb.fcp_time(Fraction(5)) == "5s"
+    assert tb.fcp_time(Fraction(1001, 30000)) == "1001/30000s"
+
+
+@pytest.mark.parametrize("text,sec", [("83.5", 83.5), ("1:23.5", 83.5), ("01:02:03", 3723.0)])
+def test_parse_time(text, sec):
+    assert tb.parse_time(text) == pytest.approx(sec)
+
+
+def test_parse_time_timecode_needs_rate():
+    assert tb.parse_time("00:00:01:15", Fraction(30)) == pytest.approx(1.5)
+    with pytest.raises(ValueError):
+        tb.parse_time("00:00:01:15")

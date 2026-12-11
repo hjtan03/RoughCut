@@ -1,0 +1,696 @@
+"""Plan -> exact timeline.
+
+This is where the craft rules live, so a plan never has to get them right by hand:
+
+- cuts land on the quietest frame near the requested time and never inside a word;
+- pauses and true filler sounds inside talking are removed (laughs and other loud
+  non-speech moments are kept);
+- a range that crosses a camera cut is split there, and slivers of the
+  neighbouring shot are trimmed so no flash frames get through;
+- jump cuts inside talking alternate between 100% and a punch-in to hide them;
+- labels/captions are anchored to source time, so they move with the edit and
+  can never appear before the words they belong to;
+- everything is quantised to whole frames once, without drift.
+"""
+from __future__ import annotations
+
+import logging
+import math
+from collections import Counter
+from dataclasses import dataclass, field
+from fractions import Fraction
+from pathlib import Path
+
+from . import timebase
+from .analyze import Analysis, load_analysis, load_audio
+from .audio import AudioFeatures
+from .config import Settings
+from .media import MediaInfo, probe
+from .plan import Anchor, BlackItem, ClipItem, Plan
+from .project import Project, Source
+from .transcribe import Word, normalize
+
+log = logging.getLogger("roughcut")
+
+
+@dataclass
+class Piece:
+    item: int
+    clip: str
+    src: Source
+    src_in: float
+    src_out: float
+    scale: float = 1.0
+    volume_db: float | None = None
+    words: list[Word] = field(default_factory=list)
+    why: str = ""
+    section: str = ""
+    review: str = ""
+    jump: bool = False             # continues the previous piece's shot after removed material
+    tl_start: int = 0              # timeline frames
+    tl_dur: int = 0
+    src_in_f: int = 0              # source frames from file start (not including timecode)
+
+    @property
+    def is_talk(self) -> bool:
+        return bool(self.words)
+
+
+@dataclass
+class Black:
+    item: int
+    seconds: float
+    why: str = ""
+    section: str = ""
+    tl_start: int = 0
+    tl_dur: int = 0
+
+
+Element = Piece | Black
+
+
+@dataclass
+class OverlayCue:
+    number: int
+    text: str
+    style: str | dict
+    tl_start: int
+    tl_dur: int
+    chapter: bool = False
+    file: Path | None = None
+
+
+@dataclass
+class CaptionCue:
+    start: float   # timeline seconds
+    end: float
+    text: str
+
+
+@dataclass
+class MusicCue:
+    number: int
+    file: Path
+    info: MediaInfo
+    tl_start: int
+    tl_dur: int
+    file_in: float
+    gain_db: float
+
+
+@dataclass
+class MarkerCue:
+    tl_frame: int
+    note: str
+    kind: str = "review"   # review | note | warning
+
+
+@dataclass
+class Removed:
+    clip: str
+    start: float
+    end: float
+    reason: str
+
+
+@dataclass
+class Timeline:
+    title: str
+    rate: Fraction
+    width: int
+    height: int
+    elements: list[Element] = field(default_factory=list)
+    overlays: list[OverlayCue] = field(default_factory=list)
+    captions: list[CaptionCue] = field(default_factory=list)
+    music: list[MusicCue] = field(default_factory=list)
+    markers: list[MarkerCue] = field(default_factory=list)
+    removed: list[Removed] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+
+    @property
+    def total_frames(self) -> int:
+        return sum(e.tl_dur for e in self.elements)
+
+    @property
+    def duration(self) -> float:
+        return self.total_frames / float(self.rate)
+
+    @property
+    def pieces(self) -> list[Piece]:
+        return [e for e in self.elements if isinstance(e, Piece)]
+
+    def secs(self, frames: int) -> float:
+        return frames / float(self.rate)
+
+    def element_at(self, frame: int) -> Element | None:
+        for e in self.elements:
+            if e.tl_start <= frame < e.tl_start + e.tl_dur:
+                return e
+        return self.elements[-1] if self.elements and frame >= self.total_frames else None
+
+
+class BuildError(RuntimeError):
+    def __init__(self, errors: list[str]):
+        super().__init__("\n".join(errors))
+        self.errors = errors
+
+
+# ----------------------------------------------------------------------------------------------
+
+class Builder:
+    def __init__(self, project: Project, plan: Plan, settings: Settings | None = None,
+                 punch_scale: float | None = None):
+        self.p = project
+        self.plan = plan
+        self.s = settings or project.workspace.settings
+        self.punch_scale = punch_scale or self.s.punch_scale
+        self._analysis: dict[str, Analysis] = {}
+        self._audio: dict[str, AudioFeatures] = {}
+        self.fillers = {normalize(f) for f in self.s.fillers}
+        self.label_styles: dict = {}
+
+    def analysis(self, src: Source) -> Analysis:
+        if src.id not in self._analysis:
+            self._analysis[src.id] = load_analysis(self.p, src)
+        return self._analysis[src.id]
+
+    def audio(self, src: Source) -> AudioFeatures:
+        if src.id not in self._audio:
+            self._audio[src.id] = load_audio(self.p, src)
+        return self._audio[src.id]
+
+    # ------------------------------------------------------------------
+    def build(self) -> Timeline:
+        tl = Timeline(title=self.plan.title, rate=self._timeline_rate(),
+                      width=int(self.plan.width or self.s.timeline_width),
+                      height=int(self.plan.height or self.s.timeline_height))
+        self.tl = tl
+        for it in self.plan.items:
+            if isinstance(it, BlackItem):
+                tl.elements.append(Black(item=it.number, seconds=it.dur, why=it.why, section=it.section))
+                continue
+            try:
+                src = self.p.source(it.clip)
+            except KeyError as e:
+                tl.errors.append(f"item {it.number}: {e.args[0]}")
+                continue
+            if src.missing:
+                tl.errors.append(f"item {it.number}: {src.id} file is missing ({src.path})")
+                continue
+            tl.elements.extend(self._clip_pieces(it, src))
+        if tl.errors:
+            raise BuildError(tl.errors)
+        if not tl.elements:
+            raise BuildError(["the plan produced an empty timeline"])
+        self._assign_punch(tl)
+        self._quantise(tl)
+        self._check_repeats(tl)
+        self._check_short(tl)
+        self._overlays(tl)
+        self._markers(tl)
+        self._captions(tl)
+        self._music(tl)
+        if tl.errors:
+            raise BuildError(tl.errors)
+        return tl
+
+    def _timeline_rate(self) -> Fraction:
+        want = self.plan.fps or self.s.timeline_fps
+        if want and want != "auto":
+            r = timebase.parse_rate(want)
+            if r is None:
+                raise BuildError([f"timeline fps {want!r} is not a frame rate"])
+            return timebase.snap_rate(r)
+        weights: Counter = Counter()
+        for it in self.plan.items:
+            if isinstance(it, ClipItem):
+                try:
+                    weights[self.p.source(it.clip).info.rate] += max(0.0, it.tout - it.tin)
+                except KeyError:
+                    pass
+        if not weights:
+            weights.update(s.info.rate for s in self.p.sources)
+        return Fraction(weights.most_common(1)[0][0]) if weights else Fraction(30)
+
+    # ------------------------------------------------------------------
+    def _clip_pieces(self, it: ClipItem, src: Source) -> list[Piece]:
+        a = self.analysis(src)
+        feat = self.audio(src)
+        tl = self.tl
+        dur = src.info.duration
+        tin, tout = it.tin, it.tout
+        if tin >= dur:
+            tl.errors.append(f"item {it.number}: in {tin:.2f}s is past the end of {src.id} ({dur:.2f}s)")
+            return []
+        if tout > dur + 0.05:
+            tl.warnings.append(f"item {it.number}: out {tout:.2f}s is past the end of {src.id}; clamped to {dur:.2f}s")
+        tin, tout = max(0.0, tin), min(dur, tout)
+
+        speech_words = [w for w in a.words_in(tin, tout) if normalize(w.text) not in self.fillers]
+        tighten = it.tighten if it.tighten is not None else bool(speech_words)
+
+        if it.snap:
+            tin, tout = self._snap_edges(it, src, a, feat, tin, tout)
+
+        # Never cross a camera cut; trim slivers of the neighbouring shot.
+        ranges = self._split_at_cuts(it, a, tin, tout)
+
+        pieces: list[Piece] = []
+        for k, (r0, r1) in enumerate(ranges):
+            kept = self._tighten(it, src, a, feat, r0, r1) if tighten else [(r0, r1)]
+            for j, (k0, k1) in enumerate(kept):
+                words = [w for w in a.words if w.start >= k0 - 0.02 and w.end <= k1 + 0.02]
+                pieces.append(Piece(
+                    item=it.number, clip=src.id, src=src, src_in=k0, src_out=k1,
+                    volume_db=it.volume_db, words=words, why=it.why, section=it.section,
+                    review=it.review if (k == 0 and j == 0) else "",
+                    jump=j > 0,
+                ))
+        if not pieces:
+            tl.warnings.append(f"item {it.number}: nothing left after removing pauses ({src.id} {it.tin:.2f}–{it.tout:.2f})")
+        for pc in pieces:
+            pc.scale = self._item_scale(it)
+        return pieces
+
+    def _item_scale(self, it: ClipItem) -> float:
+        if isinstance(it.punch, (int, float)):
+            return float(it.punch)
+        return 1.0  # "auto" decided in _assign_punch, "none" stays 1.0
+
+    def _snap_edges(self, it: ClipItem, src: Source, a: Analysis, feat: AudioFeatures,
+                    tin: float, tout: float) -> tuple[float, float]:
+        win = self.s.snap_window
+        words = a.words
+        shot_in = a.shot_at(tin)
+        shot_out = a.shot_at(max(tin, tout - 1e-3))
+        in_lo, in_hi = (shot_in.start, shot_in.end) if shot_in else (0.0, src.info.duration)
+        out_lo, out_hi = (shot_out.start, shot_out.end) if shot_out else (0.0, src.info.duration)
+        # --- in point ---
+        inside = next((w for w in words if w.start + 0.03 < tin < w.end - 0.03), None)
+        if inside:
+            prev_end = max((w.end for w in words if w.end <= inside.start), default=max(0.0, inside.start - win))
+            new_in = feat.quietest(max(prev_end, inside.start - win), inside.start)
+            self.tl.warnings.append(
+                f"item {it.number}: in point {tin:.2f}s was inside \"{inside.text}\"; moved to {new_in:.2f}s")
+            tin = new_in
+        else:
+            nxt = next((w for w in words if w.start >= tin), None)
+            prv = next((w for w in reversed(words) if w.end <= tin), None)
+            lo = max(prv.end if prv else 0.0, tin - win)
+            hi = min(nxt.start if nxt else src.info.duration, tin + win)
+            if nxt and nxt.start - tin < win + self.s.lead_in:
+                hi = min(hi, nxt.start - min(self.s.lead_in, max(0.0, nxt.start - lo) / 2))
+            lo, hi = max(lo, in_lo), min(hi, in_hi)
+            if hi > lo and feat.n:
+                tin = feat.quietest(lo, hi)
+        # --- out point ---
+        inside = next((w for w in words if w.start + 0.03 < tout < w.end - 0.03), None)
+        if inside:
+            next_start = min((w.start for w in words if w.start >= inside.end), default=inside.end + win)
+            new_out = feat.quietest(inside.end, min(next_start, inside.end + win))
+            self.tl.warnings.append(
+                f"item {it.number}: out point {tout:.2f}s was inside \"{inside.text}\"; moved to {new_out:.2f}s")
+            tout = new_out
+        else:
+            prv = next((w for w in reversed(words) if w.end <= tout), None)
+            nxt = next((w for w in words if w.start >= tout), None)
+            lo = max(prv.end if prv else 0.0, tout - win)
+            hi = min(nxt.start if nxt else src.info.duration, tout + win)
+            if prv and tout - prv.end < win + self.s.tail_out:
+                lo = max(lo, prv.end + min(self.s.tail_out, max(0.0, hi - prv.end) / 2))
+            lo, hi = max(lo, out_lo), min(hi, out_hi)
+            if hi > lo and feat.n:
+                tout = feat.quietest(lo, hi)
+        tout = min(tout, src.info.duration)
+        if tout <= tin:
+            tout = min(src.info.duration, tin + 0.5)
+        return tin, tout
+
+    def _split_at_cuts(self, it: ClipItem, a: Analysis, tin: float, tout: float) -> list[tuple[float, float]]:
+        sliver = self.s.sliver
+        cuts = a.cut_times
+        for c in cuts:  # trim slivers at the edges
+            if tin < c <= tin + sliver and tout - c > sliver:
+                tin = c
+            if tout - sliver <= c < tout and c - tin > sliver:
+                tout = c
+        inner = [c for c in cuts if tin + 1e-3 < c < tout - 1e-3]
+        bounds = [tin, *inner, tout]
+        ranges = []
+        for r0, r1 in zip(bounds, bounds[1:]):
+            if r1 - r0 < max(sliver, 0.2):
+                self.tl.warnings.append(
+                    f"item {it.number}: dropped a {r1 - r0:.2f}s sliver at {r0:.2f}s (camera cut inside the range)")
+                continue
+            ranges.append((r0, r1))
+        if inner and ranges:
+            self.tl.warnings.append(
+                f"item {it.number}: range crosses {len(inner)} camera cut(s) at "
+                f"{', '.join(f'{c:.2f}s' for c in inner)}; split into {len(ranges)} shots")
+        return ranges
+
+    # ------------------------------------------------------------------
+    def _tighten(self, it: ClipItem, src: Source, a: Analysis, feat: AudioFeatures,
+                 r0: float, r1: float) -> list[tuple[float, float]]:
+        s = self.s
+        words = [w for w in a.words if w.end > r0 + 0.02 and w.start < r1 - 0.02]
+        content = [w for w in words if not self._is_filler(w)]
+        if not content:
+            return [(r0, r1)]
+        thr = feat.quiet_threshold()
+        loud_level = a.speech_level - 6.0
+        removals: list[tuple[float, float, str]] = []
+
+        # Leading / trailing dead air.
+        first, last = content[0], content[-1]
+        lead_end = self._speech_start(feat, first.start, thr) - s.lead_in
+        if lead_end - r0 > 0.25 and feat.loud_fraction(r0, lead_end, loud_level) < 0.3:
+            removals.append((r0, lead_end, "dead air before first word"))
+        tail_start = self._speech_end(feat, last.end, thr) + s.tail_out
+        if r1 - tail_start > 0.25 and feat.loud_fraction(tail_start, r1, loud_level) < 0.3:
+            removals.append((tail_start, r1, "dead air after last word"))
+
+        # Gaps between content words (fillers count as part of the gap).
+        for w0, w1 in zip(content, content[1:]):
+            g0 = self._speech_end(feat, w0.end, thr)
+            g1 = self._speech_start(feat, w1.start, thr)
+            if g1 <= g0:
+                continue
+            fillers_in_gap = [w for w in words if self._is_filler(w) and w0.end <= w.start and w.end <= w1.start]
+            gap = g1 - g0
+            if gap < s.min_pause and not fillers_in_gap:
+                continue
+            if feat.loud_fraction(g0, g1, loud_level) > 0.45 and not fillers_in_gap:
+                continue  # a laugh / reaction: keep it
+            c0, c1 = g0 + s.pause_keep, g1 - s.pause_keep
+            if c1 - c0 < 0.12:
+                continue
+            c0 = feat.quietest(max(g0 + 0.04, c0 - 0.05), min(c1, c0 + 0.05)) if feat.n else c0
+            c1 = feat.quietest(max(c0 + 0.08, c1 - 0.05), min(g1 - 0.04, c1 + 0.05)) if feat.n else c1
+            if c1 - c0 < 0.12:
+                continue
+            why = ("filler " + "/".join(w.text for w in fillers_in_gap)) if fillers_in_gap else f"{gap:.1f}s pause"
+            removals.append((c0, c1, why))
+
+        removals.sort()
+        kept: list[tuple[float, float]] = []
+        cursor = r0
+        for c0, c1, why in removals:
+            c0, c1 = max(c0, cursor), min(c1, r1)
+            if c1 <= c0:
+                continue
+            if c0 > cursor:
+                kept.append((cursor, c0))
+            self.tl.removed.append(Removed(src.id, c0, c1, why))
+            cursor = c1
+        if cursor < r1:
+            kept.append((cursor, r1))
+        # Merge wordless crumbs (a breath between two cuts) into nothing; keep any piece with a word.
+        result = []
+        for k0, k1 in kept:
+            has_word = any(w.start < k1 and w.end > k0 for w in content)
+            if k1 - k0 < s.min_piece and not has_word:
+                self.tl.removed.append(Removed(src.id, k0, k1, "crumb between cuts"))
+                continue
+            result.append((k0, k1))
+        return result
+
+    def _is_filler(self, w: Word) -> bool:
+        return normalize(w.text) in self.fillers and w.prob >= self.s.filler_min_confidence
+
+    @staticmethod
+    def _speech_end(feat: AudioFeatures, t: float, thr: float, max_ext: float = 0.3) -> float:
+        """Whisper often ends a word early; follow the voice energy until it is really quiet."""
+        if not feat.n:
+            return t
+        i, stop = feat.idx(t), feat.idx(t + max_ext)
+        quiet_run = 0
+        while i < stop:
+            quiet_run = quiet_run + 1 if feat.voice_db[i] <= thr else 0
+            if quiet_run >= 4:
+                return (i - 3) * 0.01
+            i += 1
+        return t + max_ext
+
+    @staticmethod
+    def _speech_start(feat: AudioFeatures, t: float, thr: float, max_ext: float = 0.3) -> float:
+        if not feat.n:
+            return t
+        i, stop = feat.idx(t), feat.idx(t - max_ext)
+        quiet_run = 0
+        while i > stop:
+            quiet_run = quiet_run + 1 if feat.voice_db[i] <= thr else 0
+            if quiet_run >= 4:
+                return (i + 4) * 0.01
+            i -= 1
+        return t - max_ext
+
+    # ------------------------------------------------------------------
+    def _assign_punch(self, tl: Timeline) -> None:
+        """Alternate 100% / punch-in across jump cuts in talking, so the jump reads as a camera change."""
+        items = {it.number: it for it in self.plan.items if isinstance(it, ClipItem)}
+        prev: Piece | None = None
+        for el in tl.elements:
+            if not isinstance(el, Piece):
+                prev = None
+                continue
+            it = items[el.item]
+            if it.punch == "auto" and el.is_talk and prev is not None and self._is_jump(prev, el):
+                el.jump = True
+                el.scale = 1.0 if prev.scale > 1.0 else self.punch_scale
+            elif it.punch == "auto":
+                el.scale = 1.0
+            prev = el
+
+    def _is_jump(self, a: Piece, b: Piece) -> bool:
+        if a.clip != b.clip or not a.is_talk:
+            return False
+        if not (a.src_out - 0.02 <= b.src_in <= a.src_out + 45.0):
+            return False
+        shots = self.analysis(a.src).shots
+        sa = next((s for s in shots if s.start <= a.src_out - 0.01 < s.end), None)
+        sb = next((s for s in shots if s.start <= b.src_in + 0.01 < s.end), None)
+        return sa is not None and sa is sb
+
+    def _quantise(self, tl: Timeline) -> None:
+        pos = 0
+        for el in tl.elements:
+            el.tl_start = pos
+            if isinstance(el, Piece):
+                r = el.src.info.fps
+                el.src_in_f = timebase.seconds_to_frames(el.src_in, r)
+                src_out_f = timebase.seconds_to_frames(el.src_out, r)
+                # A camera cut within a frame of an edge: put the edge exactly on the cut frame,
+                # so rounding can never show one frame of the neighbouring shot.
+                for c in self.analysis(el.src).cut_times:
+                    cf = timebase.seconds_to_frames(c, r)
+                    if abs(src_out_f - cf) <= 1 and el.src_in_f < cf:
+                        src_out_f = cf
+                    if abs(el.src_in_f - cf) <= 1 and src_out_f > cf:
+                        el.src_in_f = cf
+                # Derive the timeline length from frame-exact source edges so pieces never drift.
+                src_out_f = max(el.src_in_f + 1, src_out_f)
+                el.tl_dur = max(1, round((src_out_f - el.src_in_f) / r * tl.rate))
+                el.src_in = float(timebase.frames_to_seconds(el.src_in_f, r))
+                el.src_out = el.src_in + el.tl_dur / float(tl.rate)
+            else:
+                el.tl_dur = max(1, timebase.seconds_to_frames(el.seconds, tl.rate))
+            pos += el.tl_dur
+
+    def _check_repeats(self, tl: Timeline) -> None:
+        items = {it.number: it for it in self.plan.items if isinstance(it, ClipItem)}
+        used: dict[str, list[Piece]] = {}
+        for pc in tl.pieces:
+            it = items[pc.item]
+            repeat_ok = it.allow_repeat or it.section.lower() in ("teaser", "cold open", "intro", "preview")
+            for other in used.get(pc.clip, []):
+                overlap = min(pc.src_out, other.src_out) - max(pc.src_in, other.src_in)
+                if overlap > 0.25 and not repeat_ok:
+                    tl.warnings.append(
+                        f"item {pc.item}: {pc.clip} {pc.src_in:.2f}–{pc.src_out:.2f}s plays footage already used in "
+                        f"item {other.item} ({overlap:.1f}s overlap). Set \"allow_repeat\": true if intended.")
+                    tl.markers.append(MarkerCue(pc.tl_start, f"REPEAT: same footage as item {other.item}", "warning"))
+                    break
+            if not repeat_ok:
+                used.setdefault(pc.clip, []).append(pc)
+
+    def _check_short(self, tl: Timeline) -> None:
+        for pc in tl.pieces:
+            secs = tl.secs(pc.tl_dur)
+            if secs < self.s.min_shot and not pc.jump and not pc.is_talk:
+                tl.warnings.append(f"item {pc.item}: {pc.clip} shot is only {secs:.2f}s on screen (reads as a flash)")
+
+    # ------------------------------------------------------------------
+    def resolve(self, tl: Timeline, at: Anchor, what: str) -> int | None:
+        """Anchor -> timeline frame (or None + an error)."""
+        if at.tl is not None:
+            f = timebase.seconds_to_frames(at.tl, tl.rate)
+            if f > tl.total_frames:
+                tl.errors.append(f"{what}: timeline time {at.tl:.2f}s is past the end ({tl.duration:.2f}s)")
+                return None
+            return f
+        if at.clip is not None:
+            cands = [p for p in tl.pieces if p.clip == at.clip and (at.item is None or p.item == at.item)]
+            hit = next((p for p in cands if p.src_in - 1e-3 <= at.t < p.src_out), None)
+            if hit is None:
+                # Inside a removed pause? Snap forward to the next kept frame of the same item.
+                later = [p for p in cands if p.src_in > at.t and p.src_in - at.t <= 1.5]
+                if later:
+                    hit = min(later, key=lambda p: p.src_in)
+                    t = hit.src_in
+                else:
+                    used = ", ".join(f"{p.src_in:.1f}–{p.src_out:.1f}" for p in cands[:8]) or "none"
+                    tl.errors.append(f"{what}: {at.describe()} is not in the edit (kept ranges of {at.clip}: {used})")
+                    return None
+            else:
+                t = at.t
+            return hit.tl_start + min(hit.tl_dur - 1, timebase.seconds_to_frames(t - hit.src_in, tl.rate)) \
+                + timebase.seconds_to_frames(at.offset, tl.rate)
+        first = next((e for e in tl.elements if e.item == at.item), None)
+        if first is None:
+            tl.errors.append(f"{what}: item {at.item} does not exist or was removed entirely")
+            return None
+        return first.tl_start + timebase.seconds_to_frames(at.offset, tl.rate)
+
+    def _overlays(self, tl: Timeline) -> None:
+        for lb in self.plan.labels:
+            f = self.resolve(tl, lb.at, f"labels[{lb.number}]")
+            if f is None:
+                continue
+            dur = max(1, timebase.seconds_to_frames(lb.dur, tl.rate))
+            if f + dur > tl.total_frames:
+                dur = tl.total_frames - f
+                if dur <= 0:
+                    tl.errors.append(f"labels[{lb.number}]: starts at the very end of the timeline")
+                    continue
+            tl.overlays.append(OverlayCue(number=lb.number, text=lb.text, style=lb.style, tl_start=f, tl_dur=dur,
+                                          chapter=lb.chapter))
+        self._check_label_overlap(tl)
+
+    def _check_label_overlap(self, tl: Timeline) -> None:
+        from .overlays import resolve_style
+
+        def pos(ov):
+            try:
+                return resolve_style(ov.style, self.label_styles)["pos"]
+            except ValueError as e:
+                tl.errors.append(f"labels[{ov.number}]: {e}")
+                return None
+        cues = sorted(tl.overlays, key=lambda o: o.tl_start)
+        for i, a in enumerate(cues):
+            for b in cues[i + 1:]:
+                if b.tl_start >= a.tl_start + a.tl_dur:
+                    break
+                pa, pb = pos(a), pos(b)
+                if pa and pa == pb:
+                    tl.warnings.append(f"labels {a.number} and {b.number} are on screen together in the same "
+                                       f"position ({pa}); move one or change its timing")
+
+    def _markers(self, tl: Timeline) -> None:
+        for pc in tl.pieces:
+            if pc.review:
+                tl.markers.append(MarkerCue(pc.tl_start, f"REVIEW: {pc.review}", "review"))
+        for mk in self.plan.markers:
+            f = self.resolve(tl, mk.at, f"markers[{mk.number}]")
+            if f is not None:
+                tl.markers.append(MarkerCue(min(f, tl.total_frames - 1), mk.note, "note"))
+        tl.markers.sort(key=lambda m: m.tl_frame)
+
+    def _captions(self, tl: Timeline) -> None:
+        if self.plan.captions == "custom":
+            for at, text, dur in self.plan.caption_lines:
+                f = self.resolve(tl, at, "captions")
+                if f is not None:
+                    s = tl.secs(f)
+                    tl.captions.append(CaptionCue(s, min(tl.duration, s + dur), text))
+            return
+        if self.plan.captions != "spoken":
+            return
+        rate = float(tl.rate)
+        words: list[tuple[float, float, str]] = []
+        for pc in tl.pieces:
+            base = pc.tl_start / rate
+            for w in pc.words:
+                if self._is_filler(w):
+                    continue
+                s = base + (w.start - pc.src_in)
+                e = base + (min(w.end, pc.src_out) - pc.src_in)
+                words.append((max(base, s), max(s + 0.05, e), w.text))
+        tl.captions = chunk_captions(words, self.s.captions_max_words, self.s.captions_max_seconds)
+
+    def _music(self, tl: Timeline) -> None:
+        for mu in self.plan.music:
+            path = find_music(mu.file, self.s.music_dirs, self.p.workspace.root)
+            if path is None:
+                tl.errors.append(f"music[{mu.number}]: file {mu.file!r} not found (searched music_dirs in roughcut.toml)")
+                continue
+            info = probe(path)
+            f0 = self.resolve(tl, mu.start, f"music[{mu.number}].from")
+            if f0 is None:
+                continue
+            f1 = self.resolve(tl, mu.end, f"music[{mu.number}].to") if mu.end else tl.total_frames
+            if f1 is None:
+                continue
+            avail = timebase.seconds_to_frames(max(0.0, info.duration - mu.file_in), tl.rate)
+            dur = min(f1 - f0, avail)
+            if dur <= 0:
+                tl.errors.append(f"music[{mu.number}]: ends before it starts")
+                continue
+            if f1 - f0 > avail:
+                tl.warnings.append(f"music[{mu.number}]: {path.name} is shorter than its span; it stops "
+                                   f"{tl.secs(f1 - f0 - avail):.1f}s early")
+            tl.music.append(MusicCue(mu.number, path, info, f0, dur, mu.file_in, mu.gain_db))
+
+
+def chunk_captions(words: list[tuple[float, float, str]], max_words: int, max_seconds: float) -> list[CaptionCue]:
+    """Group words into caption lines: break at sentence ends and pauses, then split each run into
+    evenly sized lines (no one-word orphans), each at most `max_words` words and ~`max_seconds` long."""
+    runs: list[list[tuple[float, float, str]]] = []
+    for w in words:
+        if runs and runs[-1] and w[0] - runs[-1][-1][1] <= 0.5 and not runs[-1][-1][2].endswith((".", "?", "!")):
+            runs[-1].append(w)
+        else:
+            runs.append([w])
+    cues: list[CaptionCue] = []
+    for run in runs:
+        n = len(run)
+        span = run[-1][1] - run[0][0]
+        k = max(math.ceil(n / max_words), math.ceil(span / max_seconds) if n > 1 else 1, 1)
+        k = min(k, n)
+        size, extra = divmod(n, k)
+        i = 0
+        for j in range(k):
+            m = size + (1 if j < extra else 0)
+            part = run[i:i + m]
+            i += m
+            cues.append(CaptionCue(part[0][0], part[-1][1], " ".join(x[2] for x in part).strip()))
+    # No overlaps, and give very short lines a readable minimum.
+    for a, b in zip(cues, cues[1:]):
+        a.end = min(max(a.end, a.start + 0.7), b.start)
+    if cues:
+        cues[-1].end = max(cues[-1].end, cues[-1].start + 0.7)
+    return cues
+
+
+def find_music(name: str, dirs: list[str], root: Path) -> Path | None:
+    p = Path(name).expanduser()
+    if not p.is_absolute():
+        p = root / p
+    if p.is_file():
+        return p
+    needle = name.lower()
+    for d in dirs:
+        base = Path(d).expanduser()
+        if not base.is_absolute():
+            base = root / base
+        if not base.is_dir():
+            continue
+        for f in sorted(base.rglob("*")):
+            if f.suffix.lower() in (".mp3", ".wav", ".m4a", ".aif", ".aiff", ".flac") and needle in f.name.lower():
+                return f
+    return None
+
+
+def build_timeline(project: Project, plan: Plan, punch_scale: float | None = None) -> Timeline:
+    return Builder(project, plan, punch_scale=punch_scale).build()

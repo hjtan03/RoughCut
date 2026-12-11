@@ -1,130 +1,118 @@
-"""Markdown cut report: every cut made and why, plus a Needs Review section
-for low-confidence / flag-only decisions that were kept in the timeline."""
+"""report.md: what was built, why, what needs a human look, and how it compares to your taste."""
 from __future__ import annotations
 
+from collections import defaultdict
 from pathlib import Path
 
-from .assembly import Timeline
-from .config import Config
-from .models import Clip, CutAction, CutReason
-
-REASON_LABELS = {
-    CutReason.SILENCE: "Silence / dead air",
-    CutReason.FILLER_WORD: "Filler word",
-    CutReason.DUPLICATE_TAKE: "Duplicate / false-start take",
-    CutReason.LONG_SHOT: "Long static shot",
-}
+from .build import Black, Timeline
+from .metrics import compare
+from .timebase import fmt_seconds, frames_to_timecode
 
 
-def _fmt_ts(seconds: float) -> str:
-    minutes, secs = divmod(max(0.0, seconds), 60)
-    hours, minutes = divmod(int(minutes), 60)
-    return f"{hours:02d}:{int(minutes):02d}:{secs:06.3f}"
+def _tc(tl: Timeline, frames: int) -> str:
+    return frames_to_timecode(frames, tl.rate)
 
 
-def _reason_summary(reasons) -> tuple[str, str]:
-    labels = ", ".join(sorted({REASON_LABELS[d.reason] for d in reasons}))
-    details = "; ".join(d.detail for d in reasons if d.detail)
-    return labels, details
+def write_report(project, tl: Timeline, path: Path, outputs: dict[str, Path | None], metrics: dict,
+                 targets: dict, origin: dict, unused: list, fonts_missing: list[str]) -> Path:
+    L: list[str] = [f"# {tl.title}", ""]
+    pieces = tl.pieces
+    L += [f"**{fmt_seconds(tl.duration)}** long · {len(pieces)} shots from "
+          f"{len({p.clip for p in pieces})} clips · {float(tl.rate):.3f} fps · {tl.width}x{tl.height}", ""]
 
+    L += ["## Files", ""]
+    names = {
+        "fcpxml": "Resolve timeline", "srt": "captions (subtitle track)", "chapters": "YouTube chapters",
+        "preview": "preview of the edit", "reel": "everything left out, labelled with clip + time",
+        "stats": "machine-readable stats",
+    }
+    for k, p in outputs.items():
+        if p:
+            L.append(f"- `{p.name}` — {names.get(k, k)}")
+    L.append("")
 
-def _render_range_list(lines: list[str], title: str, ranges) -> None:
-    if not ranges:
-        return
-    lines.append(f"**{title} ({len(ranges)}):**")
-    lines.append("")
-    for r in ranges:
-        labels, details = _reason_summary(r.reasons)
-        lines.append(
-            f"- `{_fmt_ts(r.interval.start)}`–`{_fmt_ts(r.interval.end)}` "
-            f"({r.interval.duration:.2f}s) -- {labels}: {details}"
-        )
-    lines.append("")
+    L += ["## Import into DaVinci Resolve", "",
+          f"1. **File → Import → Timeline…** and pick `{outputs['fcpxml'].name if outputs.get('fcpxml') else 'timeline.fcpxml'}`.",
+          "   Keep *Automatically import source clips into media pool* ticked. If Resolve asks, set the timeline",
+          f"   frame rate to {float(tl.rate):.3f} fps.",
+          "2. Clips link to your original files (full quality, nothing re-encoded). Labels sit on V2 as normal",
+          "   clips you can move, trim or delete; music (if any) is on its own audio track.",
+          "3. Yellow-flag notes from the plan are clip markers (open the Markers index to jump between them).",
+          ]
+    if outputs.get("srt"):
+        L += [f"4. Captions: **File → Import → Subtitle…**, pick `{outputs['srt'].name}`, drag it onto the timeline at",
+              "   the very start. Restyle on the subtitle track (free version included)."]
+    L += ["", "Tip: select all audio edit points and press **Shift+T** to add short audio crossfades if any cut pops.", ""]
 
+    issues = list(tl.warnings)
+    if fonts_missing:
+        issues.append("fonts not installed, labels used a fallback: " + ", ".join(sorted(set(fonts_missing))))
+    portrait = sorted({p.clip for p in pieces if p.src.info.width < p.src.info.height})
+    if portrait and tl.width > tl.height:
+        issues.append(f"portrait clips in a landscape timeline ({', '.join(portrait)}): Resolve will pillarbox them; "
+                      "scale or blur-fill them in Resolve if you prefer")
+    vfr = sorted({p.clip for p in pieces if p.src.info.variable_rate})
+    if vfr:
+        issues.append(f"variable-frame-rate clips ({', '.join(vfr)}): conformed to "
+                      f"{', '.join(sorted({p.src.info.rate for p in pieces if p.src.info.variable_rate}))} fps; "
+                      "check sync on long takes")
+    if issues:
+        L += ["## Check these", ""] + [f"- {w}" for w in issues] + [""]
 
-def generate_report(
-    clips: list[Clip], timeline: Timeline, config: Config, source_folder: Path,
-    skipped: list[str] | None = None,
-) -> str:
-    lines: list[str] = ["# RoughCut Report", "", f"Source folder: `{source_folder}`", ""]
+    if targets:
+        L += ["## Style check (your edit vs your taste)", "",
+              "| metric | this edit | target | | from |", "|---|---|---|---|---|"]
+        for label, ours, target, verdict in compare(metrics, targets):
+            key = next((k for k, v in _labels().items() if label.startswith(v)), "")
+            flag = "✓" if verdict == "ok" else ("–" if verdict == "n/a" else f"**{verdict}**")
+            L.append(f"| {label} | {'' if ours is None else ours} | {target} | {flag} | {origin.get(key, '')} |")
+        L.append("")
 
-    if skipped:
-        lines += [
-            "## Skipped files",
-            "",
-            "These could not be probed (corrupt/unreadable) and were excluded entirely:",
-            "",
-        ]
-        lines += [f"- {name}" for name in skipped]
-        lines.append("")
-
-    total_original = sum(c.duration for c in clips)
-    total_kept = sum(r.interval.duration for r in timeline.sequence)
-    total_cut = total_original - total_kept
-    pct_cut = (total_cut / total_original * 100) if total_original else 0.0
-
-    lines += [
-        "## Summary",
-        "",
-        f"- Clips processed: {len(clips)}",
-        f"- Original total duration: {_fmt_ts(total_original)}",
-        f"- Rough cut duration: {_fmt_ts(total_kept)}",
-        f"- Removed: {_fmt_ts(total_cut)} ({pct_cut:.1f}%)",
-        "",
-    ]
-
-    review_items = [
-        (path, r)
-        for path, ranges in timeline.all_ranges.items()
-        for r in ranges
-        if r.action == CutAction.REVIEW
-    ]
-    lines += [f"## Needs Review ({len(review_items)})", ""]
-    if review_items:
-        lines.append(
-            "Kept in the rough cut but flagged as low-confidence or flag-only decisions "
-            "-- check these in Resolve before your final edit (also marked as yellow markers "
-            "on the timeline in the FCPXML import).\n"
-        )
-        for path, r in review_items:
-            labels, details = _reason_summary(r.reasons)
-            lines.append(
-                f"- **{Path(path).name}** `{_fmt_ts(r.interval.start)}`–`{_fmt_ts(r.interval.end)}` "
-                f"-- {labels}: {details}"
-            )
-    else:
-        lines.append("Nothing flagged.")
-    lines.append("")
-
-    lines += ["## Cuts by Clip", ""]
-    for clip in sorted(clips, key=lambda c: c.order_index):
-        ranges = timeline.all_ranges[str(clip.path)]
-        cuts = [r for r in ranges if r.action == CutAction.CUT]
-        reviews = [r for r in ranges if r.action == CutAction.REVIEW]
-        kind_label = "talking-head" if clip.kind.value == "talking_head" else "b-roll"
-
-        lines.append(f"### {clip.name}")
-        lines.append(
-            f"_{kind_label}, {clip.speech_coverage * 100:.0f}% speech coverage, "
-            f"{_fmt_ts(clip.duration)} total_"
-        )
-        lines.append("")
-
-        if not cuts and not reviews:
-            lines.append("No cuts or flags -- kept as-is.")
-            lines.append("")
+    L += ["## Timeline", "", "| # | at | len | clip | source | why | |", "|---|---|---|---|---|---|---|"]
+    for el in tl.elements:
+        at = _tc(tl, el.tl_start)
+        ln = f"{el.tl_dur / float(tl.rate):.1f}s"
+        if isinstance(el, Black):
+            L.append(f"| {el.item} | {at} | {ln} | — | black | {el.why} | |")
             continue
+        flags = []
+        if el.scale > 1.001:
+            flags.append(f"{el.scale:.2f}x")
+        if el.volume_db is not None:
+            flags.append("muted" if el.volume_db <= -90 else f"{el.volume_db:+.0f} dB")
+        if el.review:
+            flags.append("⚑ " + el.review)
+        why = "" if el.jump else el.why
+        L.append(f"| {el.item} | {at} | {ln} | {el.clip} | {el.src_in:.2f}–{el.src_out:.2f} | {why} | {' · '.join(flags)} |")
+    L.append("")
 
-        _render_range_list(lines, "Cuts", cuts)
-        _render_range_list(lines, "Flagged for review", reviews)
+    if tl.overlays:
+        L += ["## Labels", ""] + [f"- {_tc(tl, ov.tl_start)} ({ov.tl_dur / float(tl.rate):.1f}s) “{ov.text}” · "
+                                  f"{ov.style if isinstance(ov.style, str) else 'custom style'}" for ov in tl.overlays] + [""]
+    if tl.markers:
+        L += ["## Markers", ""] + [f"- {_tc(tl, m.tl_frame)} {m.note}" for m in tl.markers] + [""]
 
-    return "\n".join(lines)
+    if tl.removed:
+        by_reason: dict[str, float] = defaultdict(float)
+        for r in tl.removed:
+            kind = "pauses" if "pause" in r.reason else ("fillers" if "filler" in r.reason else r.reason)
+            by_reason[kind] += r.end - r.start
+        L += ["## Tightened", "", "Removed inside the kept ranges: " +
+              ", ".join(f"{k} {v:.1f}s" for k, v in sorted(by_reason.items(), key=lambda kv: -kv[1])), ""]
+
+    if unused:
+        total = sum(b - a for _, a, b in unused)
+        L += [f"## Not used ({fmt_seconds(total)})", "",
+              "Everything here is in the left-out reel. Ask for any of it back by clip + time.", ""]
+        for src, a, b in unused[:80]:
+            L.append(f"- {src.id} {a:.1f}–{b:.1f}s ({b - a:.1f}s)")
+        if len(unused) > 80:
+            L.append(f"- … and {len(unused) - 80} more")
+        L.append("")
+    path.write_text("\n".join(L))
+    return path
 
 
-def write_report(
-    clips: list[Clip], timeline: Timeline, config: Config, source_folder: Path, output_path: Path,
-    skipped: list[str] | None = None,
-) -> Path:
-    text = generate_report(clips, timeline, config, source_folder, skipped)
-    output_path.write_text(text)
-    return output_path
+def _labels() -> dict[str, str]:
+    from .metrics import METRICS
+    return {k: v[0] for k, v in METRICS.items()}

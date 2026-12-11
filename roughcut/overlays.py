@@ -1,0 +1,327 @@
+"""On-screen labels rendered as transparent ProRes 4444 clips (plus a PNG of each).
+
+They land on V2 of the Resolve timeline as ordinary clips, so you can move,
+trim, delete or restyle them without re-rendering anything. Styles come from
+built-in presets, then your taste (`roughcut taste style ...`), then the plan.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import subprocess
+import tempfile
+from fractions import Fraction
+from functools import lru_cache
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+from .fonts import emoji_font_path, load_font, split_emoji
+from .media import run
+
+log = logging.getLogger("roughcut")
+
+PRESETS: dict[str, dict] = {
+    # place / location name, lower left, editorial serif italic
+    "place": {"font": "Playfair Display Italic", "size": 0.052, "color": "#FFFFFF", "pos": "bottom-left",
+              "margin": 0.06, "shadow": 0.6, "case": "lower", "animation": "fade"},
+    # day / chapter title, big and centred
+    "day": {"font": "Fredoka", "variation": "SemiBold", "size": 0.11, "color": "#FFFFFF", "pos": "center",
+            "shadow": 0.7, "case": "lower", "animation": "type"},
+    # series / episode title
+    "title": {"font": "Playfair Display", "size": 0.09, "color": "#FFFFFF", "pos": "center", "shadow": 0.7,
+              "animation": "fade"},
+    # handwritten side note
+    "note": {"font": "Caveat", "size": 0.065, "color": "#FFFFFF", "pos": "top-left", "margin": 0.06,
+             "shadow": 0.6, "case": "lower", "animation": "pop"},
+    # small diary-style caption, bottom centre
+    "caption": {"font": "Jost", "size": 0.036, "color": "#FFFFFF", "pos": "bottom", "margin": 0.075,
+                "shadow": 0.7, "case": "lower", "animation": "fade"},
+    # clock / time stamp
+    "time": {"font": "DIN Condensed", "size": 0.07, "color": "#FFFFFF", "pos": "top-right", "margin": 0.06,
+             "shadow": 0.5, "case": "lower", "animation": "type"},
+    # big reaction text in the middle of the frame
+    "reaction": {"font": "Playfair Display Italic", "size": 0.1, "color": "#FFFFFFDD", "pos": "center",
+                 "shadow": 0.4, "case": "lower", "animation": "pop"},
+}
+
+DEFAULTS = {"font": None, "variation": None, "size": 0.05, "color": "#FFFFFF", "pos": "bottom-left",
+            "margin": 0.06, "shadow": 0.6, "stroke": 0.0, "stroke_color": "#000000", "bg": None, "pad": 0.4,
+            "radius": 0.5, "case": None, "align": "left", "line_spacing": 1.15, "animation": "fade",
+            "fade": 0.2, "x": None, "y": None}
+
+POSITIONS = {"center", "top", "bottom", "left", "right", "top-left", "top-right", "bottom-left", "bottom-right"}
+
+
+def resolve_style(style: str | dict, taste_styles: dict[str, dict] | None = None) -> dict:
+    taste_styles = taste_styles or {}
+    out = dict(DEFAULTS)
+    if isinstance(style, str):
+        if style not in PRESETS and style not in taste_styles:
+            raise ValueError(f"unknown label style {style!r} (presets: {', '.join(sorted({*PRESETS, *taste_styles}))})")
+        out.update(PRESETS.get(style, {}))
+        out.update(taste_styles.get(style, {}))
+    else:
+        base = style.get("preset")
+        if base:
+            out.update(PRESETS.get(base, {}))
+            out.update(taste_styles.get(base, {}))
+        out.update({k: v for k, v in style.items() if k != "preset"})
+    unknown = set(out) - set(DEFAULTS)
+    if unknown:
+        raise ValueError(f"unknown style key(s): {', '.join(sorted(unknown))} (allowed: {', '.join(sorted(DEFAULTS))})")
+    if out["pos"] not in POSITIONS:
+        raise ValueError(f"style pos must be one of {', '.join(sorted(POSITIONS))}")
+    return out
+
+
+def _rgba(c: str | None) -> tuple[int, int, int, int] | None:
+    if not c:
+        return None
+    c = c.lstrip("#")
+    if len(c) == 6:
+        c += "FF"
+    if len(c) != 8:
+        raise ValueError(f"colour must be #RRGGBB or #RRGGBBAA, got #{c}")
+    return tuple(int(c[i:i + 2], 16) for i in (0, 2, 4, 6))  # type: ignore[return-value]
+
+
+def _apply_case(text: str, case: str | None) -> str:
+    if case == "lower":
+        return text.lower()
+    if case == "upper":
+        return text.upper()
+    if case == "title":
+        return text.title()
+    return text
+
+
+@lru_cache(maxsize=4)
+def _emoji_font() -> tuple[ImageFont.FreeTypeFont, int] | None:
+    path = emoji_font_path()
+    if not path:
+        return None
+    for size in (160, 137, 109, 96, 64, 48):
+        try:
+            return ImageFont.truetype(path, size), size
+        except OSError:
+            continue
+    return None
+
+
+def _emoji_image(seq: str, height: int) -> Image.Image | None:
+    ef = _emoji_font()
+    if ef is None:
+        return None
+    font, size = ef
+    img = Image.new("RGBA", (int(size * 1.6), int(size * 1.4)), (0, 0, 0, 0))
+    try:
+        ImageDraw.Draw(img).text((0, 0), seq, font=font, embedded_color=True)
+    except Exception:
+        return None
+    bbox = img.getbbox()
+    if not bbox:
+        return None
+    img = img.crop(bbox)
+    scale = height / img.height
+    return img.resize((max(1, int(img.width * scale)), height), Image.LANCZOS)
+
+
+def render_text(text: str, st: dict, width: int, height: int, chars: int | None = None) -> Image.Image:
+    """Full-frame RGBA image with the label drawn. `chars` limits visible characters (typewriter)."""
+    text = _apply_case(text, st["case"])
+    if chars is not None:
+        text = text[:chars]
+    size = max(8, int(st["size"] * height))
+    font = load_font(st["font"], size, st["variation"])
+    color = _rgba(st["color"])
+    stroke = int(st["stroke"] * size)
+    stroke_color = _rgba(st["stroke_color"])
+    ascent, descent = font.getmetrics()
+    line_h = int((ascent + descent) * st["line_spacing"])
+
+    # Lay out runs line by line.
+    lines = text.split("\n")
+    laid: list[list[tuple[str, object, int]]] = []
+    widths = []
+    for line in lines:
+        runs = []
+        w = 0
+        for run_text, is_emoji in split_emoji(line):
+            if is_emoji:
+                img = _emoji_image(run_text, int(size * 0.92))
+                if img is None:
+                    continue
+                runs.append(("emoji", img, w))
+                w += img.width + int(size * 0.08)
+            else:
+                runs.append(("text", run_text, w))
+                w += int(font.getlength(run_text))
+        laid.append(runs)
+        widths.append(w)
+    block_w = max(widths) if widths else 0
+    block_h = line_h * len(lines)
+
+    margin = int(st["margin"] * height)
+    pos = st["pos"]
+    if st["x"] is not None:
+        x0 = int(st["x"] * width - block_w / 2)
+    elif "left" in pos:
+        x0 = margin
+    elif "right" in pos:
+        x0 = width - margin - block_w
+    else:
+        x0 = (width - block_w) // 2
+    if st["y"] is not None:
+        y0 = int(st["y"] * height - block_h / 2)
+    elif pos.startswith("top"):
+        y0 = margin
+    elif pos.startswith("bottom"):
+        y0 = height - margin - block_h
+    else:
+        y0 = (height - block_h) // 2
+
+    canvas = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    bg = _rgba(st["bg"])
+    if bg and block_w:
+        pad = int(st["pad"] * size)
+        ImageDraw.Draw(canvas).rounded_rectangle(
+            [x0 - pad, y0 - pad // 2, x0 + block_w + pad, y0 + block_h + pad // 2],
+            radius=int(st["radius"] * (block_h + pad)), fill=bg)
+
+    text_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(text_layer)
+    for li, runs in enumerate(laid):
+        lx = x0
+        if st["align"] == "center" or pos in ("center", "top", "bottom"):
+            lx = x0 + (block_w - widths[li]) // 2
+        elif st["align"] == "right":
+            lx = x0 + block_w - widths[li]
+        ly = y0 + li * line_h
+        for kind, payload, off in runs:
+            if kind == "text":
+                draw.text((lx + off, ly), payload, font=font, fill=color, stroke_width=stroke, stroke_fill=stroke_color)
+            else:
+                img: Image.Image = payload  # type: ignore[assignment]
+                text_layer.alpha_composite(img, (lx + off, ly + max(0, (ascent - img.height) // 2 + int(size * 0.08))))
+
+    if st["shadow"]:
+        alpha = text_layer.getchannel("A")
+        shadow = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        shadow.putalpha(alpha.point(lambda a: int(a * float(st["shadow"]))))
+        shadow = shadow.filter(ImageFilter.GaussianBlur(max(2, size // 10)))
+        canvas.alpha_composite(shadow, (0, max(1, size // 25)))
+    canvas.alpha_composite(text_layer)
+    return canvas
+
+
+def _frames(text: str, st: dict, width: int, height: int, n_frames: int, rate: Fraction):
+    """Yield (image, frames_to_hold). Only distinct frames are rendered."""
+    fps = float(rate)
+    anim = st["animation"]
+    shown = _apply_case(text, st["case"])
+    full = render_text(text, st, width, height)
+    fade_n = max(1, min(int(st["fade"] * fps), n_frames // 3)) if anim != "none" else 0
+    head: list[tuple[Image.Image, int]] = []
+    if anim == "type":
+        cps = 16.0
+        total = len(shown)
+        typed_frames = min(n_frames - fade_n - 1, int(total / cps * fps))
+        if typed_frames > 1:
+            last = -1
+            for f in range(typed_frames):
+                c = max(1, int(round((f + 1) / typed_frames * total)))
+                if c != last:
+                    head.append((render_text(text, st, width, height, chars=c), 1))
+                    last = c
+                else:
+                    head[-1] = (head[-1][0], head[-1][1] + 1)
+    elif anim == "pop":
+        steps = min(6, max(1, n_frames // 4))
+        for f in range(steps):
+            k = (f + 1) / steps
+            scale = 0.82 + 0.18 * (1 - (1 - k) ** 3) + 0.04 * (1 - abs(2 * k - 1.2))
+            head.append((_scaled(full, scale, width, height, alpha=min(1.0, 0.3 + k)), 1))
+    elif anim == "fade" and fade_n:
+        for f in range(fade_n):
+            head.append((_with_alpha(full, (f + 1) / (fade_n + 1)), 1))
+    tail = [(_with_alpha(full, (fade_n - f) / (fade_n + 1)), 1) for f in range(fade_n)] if fade_n else []
+    used = sum(n for _, n in head) + sum(n for _, n in tail)
+    hold = max(1, n_frames - used)
+    yield from head
+    yield full, hold
+    yield from tail
+
+
+def _with_alpha(img: Image.Image, k: float) -> Image.Image:
+    out = img.copy()
+    out.putalpha(img.getchannel("A").point(lambda a: int(a * k)))
+    return out
+
+
+def _scaled(img: Image.Image, scale: float, width: int, height: int, alpha: float) -> Image.Image:
+    bbox = img.getbbox()
+    if not bbox:
+        return img
+    cx, cy = (bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2
+    crop = img.crop(bbox)
+    crop = crop.resize((max(1, int(crop.width * scale)), max(1, int(crop.height * scale))), Image.LANCZOS)
+    out = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    out.alpha_composite(crop, (int(cx - crop.width / 2), int(cy - crop.height / 2)))
+    return _with_alpha(out, alpha)
+
+
+def render_label(text: str, style: str | dict, out_dir: Path, rate: Fraction, width: int, height: int,
+                 n_frames: int, taste_styles: dict | None = None) -> Path:
+    """Render one label to `out_dir/label_<hash>.mov` (ProRes 4444 + alpha). Cached by content."""
+    st = resolve_style(style, taste_styles)
+    key = hashlib.sha1(json.dumps([text, st, str(rate), width, height, n_frames], sort_keys=True).encode()).hexdigest()[:12]
+    out_dir.mkdir(parents=True, exist_ok=True)
+    slug = "".join(ch for ch in text.lower() if ch.isalnum() or ch == " ").strip().replace(" ", "-")[:28] or "label"
+    mov = out_dir / f"label_{slug}_{key}.mov"
+    png = mov.with_suffix(".png")
+    if mov.is_file() and png.is_file():
+        return mov
+    with tempfile.TemporaryDirectory(prefix="roughcut_label_") as tmp:
+        tmpd = Path(tmp)
+        lines = []
+        fd = 1.0 / float(rate)
+        frames = list(_frames(text, st, width, height, n_frames, rate))
+        for i, (img, hold) in enumerate(frames):
+            f = tmpd / f"f{i:04d}.png"
+            img.save(f, compress_level=1)
+            lines += [f"file '{f.as_posix()}'", f"duration {hold * fd:.6f}"]
+        lines.append(f"file '{(tmpd / f'f{len(frames) - 1:04d}.png').as_posix()}'")
+        (tmpd / "list.txt").write_text("\n".join(lines))
+        full = max(frames, key=lambda p: p[1])[0]
+        full.save(png)
+        run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(tmpd / "list.txt"),
+             "-r", f"{rate.numerator}/{rate.denominator}", "-frames:v", str(n_frames),
+             "-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le", "-vendor", "apl0",
+             "-qscale:v", "9", str(mov)])
+    return mov
+
+
+def render_all(tl, out_dir: Path, taste_styles: dict | None = None) -> list[str]:
+    errors = []
+    for ov in tl.overlays:
+        try:
+            ov.file = render_label(ov.text, ov.style, out_dir, tl.rate, tl.width, tl.height, ov.tl_dur, taste_styles)
+        except (ValueError, RuntimeError, subprocess.SubprocessError) as e:
+            errors.append(f"labels[{ov.number}] \"{ov.text}\": {e}")
+    return errors
+
+
+def missing_fonts(tl, taste_styles: dict | None = None) -> list[str]:
+    from .fonts import find_font
+
+    out = []
+    for ov in tl.overlays:
+        try:
+            st = resolve_style(ov.style, taste_styles)
+        except ValueError:
+            continue
+        if st["font"] and not find_font(st["font"]):
+            out.append(st["font"])
+    return out

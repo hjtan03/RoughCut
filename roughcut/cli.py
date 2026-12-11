@@ -1,75 +1,454 @@
+"""roughcut command line. Run `roughcut --help`, or `roughcut <command> --help`."""
 from __future__ import annotations
 
+import json
 import logging
+import sys
 from pathlib import Path
 
 import click
 
-from .config import Config
-from .pipeline import process_folder
+from . import __version__
+from .config import Workspace, WorkspaceNotFound
+
+log = logging.getLogger("roughcut")
 
 
-@click.group()
-def main() -> None:
-    """RoughCut: turn raw footage into a clean rough-cut cut list for DaVinci Resolve."""
+def _setup_logging(verbose: bool) -> None:
+    logging.basicConfig(level=logging.DEBUG if verbose else logging.INFO, format="%(message)s", stream=sys.stderr)
+
+
+def _ws() -> Workspace:
+    try:
+        return Workspace.find()
+    except WorkspaceNotFound as e:
+        raise click.ClickException(str(e))
+
+
+def _proj(name: str):
+    from .project import Project
+    try:
+        return Project.load(_ws(), name)
+    except FileNotFoundError as e:
+        raise click.ClickException(str(e))
+
+
+class _Group(click.Group):
+    """Turn expected errors into clean messages instead of tracebacks."""
+
+    def invoke(self, ctx):
+        from .build import BuildError
+        from .plan import PlanError
+        from .transcribe import TranscriberUnavailable
+        try:
+            return super().invoke(ctx)
+        except PlanError as e:
+            raise click.ClickException("plan.json has problems:\n  - " + "\n  - ".join(e.errors))
+        except BuildError as e:
+            raise click.ClickException("cannot build:\n  - " + "\n  - ".join(e.errors))
+        except (TranscriberUnavailable, FileNotFoundError, KeyError, ValueError, RuntimeError) as e:
+            if ctx.obj and ctx.obj.get("verbose"):
+                raise
+            msg = e.args[0] if isinstance(e, KeyError) and e.args else str(e)
+            raise click.ClickException(msg)
+
+
+@click.group(cls=_Group)
+@click.version_option(__version__)
+@click.option("-v", "--verbose", is_flag=True, help="Debug logging and full tracebacks.")
+@click.pass_context
+def main(ctx, verbose: bool) -> None:
+    """RoughCut: AI-assisted rough cuts for DaVinci Resolve.
+
+    \b
+    Typical flow (Claude Code runs these for you with the roughcut skill):
+      roughcut init ~/Vlogs && cd ~/Vlogs
+      roughcut style add <youtube link>     # vlogs whose style you love
+      roughcut style build
+      roughcut new taipei ~/Movies/Taipei   # point at your footage
+      roughcut ingest taipei                # transcribe + analyse (cached)
+      roughcut pack taipei                  # footage.md + contact sheets to read
+      roughcut draft taipei                 # heuristic plan.json to start from
+      roughcut build taipei                 # FCPXML + captions + preview + report
+    """
+    ctx.ensure_object(dict)
+    ctx.obj["verbose"] = verbose
+    _setup_logging(verbose)
+
+
+# ---------------------------------------------------------------- setup
+
+@main.command()
+@click.argument("folder", type=click.Path(file_okay=False, path_type=Path), default=".")
+def init(folder: Path) -> None:
+    """Create a RoughCut workspace (settings, taste, projects, cache) in FOLDER."""
+    ws = Workspace.init(folder)
+    click.echo(f"Workspace ready at {ws.root}\nNext: cd {ws.root} && roughcut doctor")
 
 
 @main.command()
-@click.argument("folder", type=click.Path(exists=True, file_okay=False, path_type=Path))
-@click.option("--output", "-o", "output", type=click.Path(file_okay=False, path_type=Path),
-              default=Path("./output"), show_default=True, help="Output directory.")
-@click.option("--config", "config_path", type=click.Path(exists=True, dir_okay=False, path_type=Path),
-              default=None, help="Optional TOML config file overriding defaults.")
-@click.option("--min-silence-duration", type=float, default=None,
-              help="Silence gaps >= this many seconds are cut candidates. [default: 0.75]")
-@click.option("--filler-words", type=str, default=None,
-              help="Comma-separated filler word/phrase list, overrides the default list.")
-@click.option("--max-shot-length", type=float, default=None,
-              help="B-roll static shots longer than this (seconds) are flagged. [default: 8.0]")
-@click.option("--duplicate-similarity-threshold", type=float, default=None,
-              help="Similarity (0-1) above which an earlier take is auto-cut. [default: 0.82]")
-@click.option("--whisper-model", type=str, default=None,
-              help="faster-whisper model size/name (tiny/base/small/medium/large-v3...). [default: small]")
-@click.option("--whisper-language", type=str, default=None,
-              help="Force a transcription language code (e.g. 'en'). [default: auto-detect]")
-@click.option("--conservative", is_flag=True, default=None,
-              help="Raise all auto-cut thresholds so more borderline cases are flagged instead of cut.")
-@click.option("-v", "--verbose", is_flag=True, default=False, help="Verbose logging.")
-def process(
-    folder: Path,
-    output: Path,
-    config_path: Path | None,
-    min_silence_duration: float | None,
-    filler_words: str | None,
-    max_shot_length: float | None,
-    duplicate_similarity_threshold: float | None,
-    whisper_model: str | None,
-    whisper_language: str | None,
-    conservative: bool | None,
-    verbose: bool,
-) -> None:
-    """Process FOLDER of raw footage into a rough cut in --output."""
-    logging.basicConfig(
-        level=logging.DEBUG if verbose else logging.INFO,
-        format="%(asctime)s %(levelname)s %(message)s",
-        datefmt="%H:%M:%S",
-    )
+def doctor() -> None:
+    """Check ffmpeg, transcription, fonts and optional tools."""
+    from .doctor import run_checks
+    ok = run_checks(Workspace.find() if _has_ws() else None)
+    if not ok:
+        sys.exit(1)
 
-    config = Config.from_file(config_path) if config_path else Config()
 
-    overrides = {
-        "min_silence_duration": min_silence_duration,
-        "filler_words": [w.strip() for w in filler_words.split(",")] if filler_words else None,
-        "max_shot_length": max_shot_length,
-        "duplicate_similarity_threshold": duplicate_similarity_threshold,
-        "whisper_model": whisper_model,
-        "whisper_language": whisper_language,
-        "conservative": conservative,
-    }
-    config = config.merged_with_overrides(overrides)
+def _has_ws() -> bool:
+    try:
+        Workspace.find()
+        return True
+    except WorkspaceNotFound:
+        return False
 
-    output_dir = process_folder(folder, output, config)
-    click.echo(f"Done. Wrote rough_cut.fcpxml, rough_cut.edl, rough_cut_proxy.mp4, cut_report.md to {output_dir}")
+
+@main.group()
+def skill() -> None:
+    """Install the Claude Code skill."""
+
+
+@skill.command("install")
+@click.option("--dest", type=click.Path(path_type=Path), default=Path("~/.claude/skills"), show_default=True)
+@click.option("--copy", is_flag=True, help="Copy instead of symlinking (symlink keeps it updated with the repo).")
+def skill_install(dest: Path, copy: bool) -> None:
+    """Make the roughcut skill available to Claude Code."""
+    import shutil
+    src = Path(__file__).parent / "skill_data" / "roughcut"
+    dest = dest.expanduser() / "roughcut"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.is_symlink() or dest.exists():
+        if dest.is_symlink() or dest.is_file():
+            dest.unlink()
+        else:
+            shutil.rmtree(dest)
+    if copy:
+        shutil.copytree(src, dest)
+    else:
+        dest.symlink_to(src.resolve(), target_is_directory=True)
+    click.echo(f"Installed the roughcut skill at {dest}. Start Claude Code in your workspace and ask it to edit.")
+
+
+# ---------------------------------------------------------------- projects
+
+@main.command()
+@click.argument("name")
+@click.argument("footage", nargs=-1, required=True, type=click.Path(exists=True, path_type=Path))
+@click.option("--order", type=click.Choice(["capture", "name"]), default="capture", show_default=True,
+              help="Clip order: by capture time (mixes cameras correctly) or by file name.")
+def new(name: str, footage: tuple[Path, ...], order: str) -> None:
+    """Create project NAME from footage files/folders (or add more footage to it)."""
+    from .pipeline import new_project
+    proj = new_project(_ws(), name, list(footage), order)
+    total = sum(s.info.duration for s in proj.sources)
+    from .timebase import fmt_seconds
+    click.echo(f"{proj.name}: {len(proj.sources)} clips, {fmt_seconds(total)} of footage")
+    for s in proj.sources[:40]:
+        click.echo(f"  {s.id}  {fmt_seconds(s.info.duration):>8}  {float(s.info.fps):6.3f} fps  "
+                   f"{s.info.width}x{s.info.height}  {s.name}")
+    if len(proj.sources) > 40:
+        click.echo(f"  … {len(proj.sources) - 40} more")
+    click.echo(f"Next: roughcut ingest {proj.name}")
+
+
+@main.command()
+@click.argument("name")
+@click.option("--force", is_flag=True, help="Redo analysis even if cached.")
+@click.option("--no-transcribe", is_flag=True, help="Skip speech-to-text (b-roll only).")
+@click.option("--no-proxy", is_flag=True, help="Don't make low-res proxies (slower sheets/previews).")
+def ingest(name: str, force: bool, no_transcribe: bool, no_proxy: bool) -> None:
+    """Transcribe and analyse every clip (cached per file; re-runs are instant)."""
+    from .pipeline import add_sources, ingest as do_ingest
+    proj = _proj(name)
+    added = add_sources(proj)
+    if added:
+        click.echo(f"found {len(added)} new clip(s): {', '.join(s.id for s in added)}")
+    do_ingest(proj, force=force, transcribe=not no_transcribe, proxy=not no_proxy)
+    click.echo(f"Done. Next: roughcut pack {name}")
+
+
+@main.command()
+@click.argument("name")
+@click.option("--every", type=float, default=4.0, show_default=True, help="Seconds between sheet frames in long shots.")
+@click.option("--no-sheets", is_flag=True)
+def pack(name: str, every: float, no_sheets: bool) -> None:
+    """Write analysis/footage.md (transcripts, cuts, pauses) and contact sheets."""
+    from .pack import pack as do_pack
+    proj = _proj(name)
+    p = do_pack(proj, every=every, sheets=not no_sheets)
+    n = len(list((proj.analysis_dir / "sheets").glob("*.jpg")))
+    click.echo(f"wrote {p.relative_to(proj.workspace.root)} and {n} contact sheets")
+
+
+@main.command()
+@click.argument("name")
+@click.option("--force", is_flag=True, help="Overwrite an existing plan.json.")
+@click.option("--out", type=click.Path(path_type=Path), help="Write somewhere other than plan.json.")
+def draft(name: str, force: bool, out: Path | None) -> None:
+    """Heuristic first plan: all talking (retakes dropped, pauses tightened) + trimmed b-roll."""
+    from .draft import draft as do_draft
+    proj = _proj(name)
+    target = out or proj.plan_file
+    if target.exists() and not force:
+        raise click.ClickException(f"{target} exists; use --force or --out")
+    plan = do_draft(proj)
+    target.write_text(json.dumps(plan, indent=1, ensure_ascii=False))
+    click.echo(f"wrote {target} ({len(plan['items'])} items, {len(plan['rejected'])} rejected)")
+
+
+@main.command()
+@click.argument("name")
+@click.option("--plan", "plan_path", type=click.Path(exists=True, path_type=Path))
+def check(name: str, plan_path: Path | None) -> None:
+    """Validate plan.json and show length, warnings and the style check (fast, writes nothing)."""
+    from .metrics import compare
+    from .pipeline import check as do_check
+    from .timebase import fmt_seconds
+    proj = _proj(name)
+    tl, metrics, eff = do_check(proj, plan_path)
+    click.echo(f"OK: {fmt_seconds(tl.duration)}, {len(tl.pieces)} shots, {len(tl.overlays)} labels, "
+               f"{len(tl.captions)} caption lines, {len(tl.markers)} markers")
+    for w in tl.warnings:
+        click.echo(f"  ! {w}")
+    rows = compare(metrics, eff["targets"])
+    if rows:
+        click.echo("style check:")
+        for label, ours, target, verdict in rows:
+            click.echo(f"  {'✓' if verdict == 'ok' else '·'} {label}: {ours} vs {target} ({verdict})")
+
+
+@main.command()
+@click.argument("name")
+@click.option("--plan", "plan_path", type=click.Path(exists=True, path_type=Path))
+@click.option("--preview/--no-preview", default=None, help="Render a low-res preview of the edit.")
+@click.option("--reel/--no-reel", default=None, help="Render the reel of everything left out.")
+@click.option("--version", "version", help="Output folder name (default: next v1, v2, …; never overwrites).")
+def build(name: str, plan_path: Path | None, preview, reel, version) -> None:
+    """Build the Resolve timeline (FCPXML), captions, labels, preview and report."""
+    from .pipeline import build as do_build
+    proj = _proj(name)
+    outputs = do_build(proj, plan_path, preview=preview, reel=reel, version=version)
+    folder = outputs["fcpxml"].parent
+    click.echo(f"built {folder.relative_to(proj.workspace.root)}/")
+    for k, p in outputs.items():
+        if p:
+            click.echo(f"  {p.name}")
+
+
+@main.command()
+@click.argument("name")
+@click.argument("time")
+@click.option("--version")
+def where(name: str, time: str, version: str | None) -> None:
+    """Map a time in the edit (e.g. 3:12 or 00:03:12:05) to its plan item, source clip and words."""
+    from .pipeline import where as do_where
+    click.echo(do_where(_proj(name), time, version))
+
+
+@main.command()
+@click.argument("name")
+@click.option("--at", help="Comma-separated edit times in seconds instead of every cut.")
+@click.option("--version")
+def frames(name: str, at: str | None, version: str | None) -> None:
+    """Contact sheets of the frames around every cut (from the preview), for checking by eye."""
+    from .pipeline import cut_frames
+    times = [float(x) for x in at.split(",")] if at else None
+    for p in cut_frames(_proj(name), version, times):
+        click.echo(p)
+
+
+@main.command()
+@click.argument("folder", type=click.Path(exists=True, path_type=Path))
+@click.option("--name", default=None, help="Project name (default: folder name).")
+@click.option("--no-transcribe", is_flag=True)
+def process(folder: Path, name: str | None, no_transcribe: bool) -> None:
+    """One shot, no AI: new + ingest + draft + build. Run inside a workspace."""
+    from .draft import draft as do_draft
+    from .pipeline import build as do_build, ingest as do_ingest, new_project
+    ws = _ws()
+    pname = name or folder.resolve().name.replace(" ", "-").lower()
+    proj = new_project(ws, pname, [folder])
+    do_ingest(proj, transcribe=not no_transcribe)
+    proj.plan_file.write_text(json.dumps(do_draft(proj), indent=1, ensure_ascii=False))
+    outputs = do_build(proj)
+    click.echo(f"done: {outputs['fcpxml']}")
+
+
+# ---------------------------------------------------------------- style / taste
+
+@main.group()
+def style() -> None:
+    """Learn a style from reference vlogs."""
+
+
+@style.command("add")
+@click.argument("source")
+@click.option("--name", help="Short name for this reference.")
+@click.option("--weight", type=float, default=1.0, show_default=True, help="How much it counts in the blend.")
+def style_add(source: str, name: str | None, weight: float) -> None:
+    """Analyse a YouTube link or a video file you like the style of."""
+    from .style import add_reference
+    ws = _ws()
+    d = add_reference(ws, source, name, weight)
+    m = json.loads((d / "metrics.json").read_text())["metrics"]
+    click.echo(f"added {d.name}: " + ", ".join(f"{k}={v}" for k, v in m.items()))
+    click.echo(f"Next: read {d.relative_to(ws.root)}/sheets/*.jpg and fill in notes.md, then `roughcut style build`.")
+
+
+@style.command("list")
+def style_list() -> None:
+    """List references and their key metrics."""
+    from .style import list_refs
+    refs = list_refs(_ws())
+    if not refs:
+        click.echo("no references yet: roughcut style add <youtube link>")
+    for r in refs:
+        m = r["metrics"]
+        click.echo(f"{r['slug']}  (weight {r['meta'].get('weight', 1.0)})  median shot {m.get('pacing.median_shot')}s, "
+                   f"{m.get('pacing.cuts_per_min')} cuts/min, punch-ins {m.get('punch.per_min')}/min, "
+                   f"speech {m.get('speech.share')}%  notes: {'filled' if r['notes_filled'] else 'EMPTY'}")
+
+
+@style.command("rm")
+@click.argument("slug")
+def style_rm(slug: str) -> None:
+    """Remove a reference."""
+    import shutil
+    from .style import refs_dir
+    d = refs_dir(_ws()) / slug
+    if not d.is_dir():
+        raise click.ClickException(f"no reference {slug}")
+    shutil.rmtree(d)
+    click.echo(f"removed {slug}; run `roughcut style build` to update the profile")
+
+
+@style.command("weight")
+@click.argument("slug")
+@click.argument("weight", type=float)
+def style_weight(slug: str, weight: float) -> None:
+    """Change how much a reference counts in the blend."""
+    from .style import refs_dir
+    f = refs_dir(_ws()) / slug / "meta.json"
+    if not f.is_file():
+        raise click.ClickException(f"no reference {slug}")
+    meta = json.loads(f.read_text())
+    meta["weight"] = weight
+    f.write_text(json.dumps(meta, indent=1))
+    click.echo(f"{slug} weight = {weight}; run `roughcut style build`")
+
+
+@style.command("build")
+def style_build() -> None:
+    """Blend all references into taste/profile.json (targets for the style check)."""
+    from .style import build_profile
+    prof = build_profile(_ws())
+    click.echo(f"profile from {len(prof['references'])} reference(s):")
+    for k, v in prof["targets"].items():
+        lo, hi = prof["range"][k]
+        click.echo(f"  {k} = {v}   (refs {lo}–{hi})")
+
+
+@main.group()
+def taste() -> None:
+    """Your editing rules and label styles."""
+
+
+@taste.command("show")
+@click.option("--json", "as_json", is_flag=True)
+def taste_show(as_json: bool) -> None:
+    """Effective targets (references + rules), every active rule, label styles."""
+    from . import taste as t
+    ws = _ws()
+    eff = t.effective(ws)
+    data = t.load(ws)
+    if as_json:
+        click.echo(json.dumps({"effective": eff, "rules": t.active_rules(data),
+                               "label_styles": data.get("label_styles", {})}, indent=1, ensure_ascii=False))
+        return
+    click.echo("targets:")
+    for k, v in sorted(eff["targets"].items()):
+        click.echo(f"  {k} = {v}   ({eff['origin'].get(k)})")
+    click.echo("rules:")
+    for r in t.active_rules(data):
+        key = f"  [{r['key']}={r['value']}]" if r.get("key") else ""
+        click.echo(f"  {r['id']} ({r['source']}, {r['added']}): {r['text']}{key}")
+    styles = data.get("label_styles", {})
+    if styles:
+        click.echo("label styles: " + ", ".join(styles))
+    refs = eff.get("references", [])
+    if refs:
+        click.echo("reference notes (read these before editing): " + ", ".join(r["notes"] for r in refs))
+
+
+@taste.command("add")
+@click.argument("text")
+@click.option("--key", help="Optional measurable key this rule sets (see `roughcut taste keys`).")
+@click.option("--value", help="Value for --key (number, true/false, or text).")
+@click.option("--source", default="user", show_default=True, help="user | claude | ref:<slug>")
+@click.option("--replaces", multiple=True, help="Rule id(s) this one replaces.")
+def taste_add(text: str, key: str | None, value: str | None, source: str, replaces: tuple[str, ...]) -> None:
+    """Add a rule, e.g. roughcut taste add "keep captions lowercase" --key captions.case --value lower"""
+    from . import taste as t
+    rule = t.add_rule(_ws(), text, key, _parse_value(value), source, list(replaces))
+    click.echo(f"added {rule['id']}")
+
+
+def _parse_value(v: str | None):
+    if v is None:
+        return None
+    if v.lower() in ("true", "false"):
+        return v.lower() == "true"
+    try:
+        return int(v) if v.lstrip("-").isdigit() else float(v)
+    except ValueError:
+        return v
+
+
+@taste.command("rm")
+@click.argument("rule_id")
+def taste_rm(rule_id: str) -> None:
+    """Delete a rule."""
+    from . import taste as t
+    t.remove_rule(_ws(), rule_id)
+    click.echo(f"removed {rule_id}")
+
+
+@taste.command("keys")
+def taste_keys() -> None:
+    """Keys a rule can set."""
+    from .metrics import METRICS
+    from .taste import EXTRA_KEYS
+    for k, (label, unit) in METRICS.items():
+        click.echo(f"  {k:28} {label} ({unit})")
+    for k, desc in EXTRA_KEYS.items():
+        click.echo(f"  {k:28} {desc}")
+
+
+@taste.command("style")
+@click.argument("name")
+@click.argument("style_json")
+def taste_style(name: str, style_json: str) -> None:
+    """Save a label style, e.g. roughcut taste style place '{"font": "Playfair Display Italic", "size": 0.05}'"""
+    from . import taste as t
+    try:
+        st = json.loads(style_json)
+    except json.JSONDecodeError as e:
+        raise click.ClickException(f"not JSON: {e}")
+    t.set_style(_ws(), name, st)
+    click.echo(f"saved label style {name!r}")
+
+
+@taste.command("lint")
+def taste_lint() -> None:
+    """Find conflicting or stale rules, empty reference notes, an outdated profile."""
+    from . import taste as t
+    issues = t.lint(_ws())
+    if not issues:
+        click.echo("taste is consistent")
+        return
+    for i in issues:
+        click.echo(f"  ! {i}")
+    sys.exit(1)
 
 
 if __name__ == "__main__":

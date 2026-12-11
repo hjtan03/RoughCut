@@ -1,114 +1,299 @@
-"""ffprobe/ffmpeg helpers. ffmpeg is an external Homebrew dependency (proxy render +
-audio extraction only) -- source media is never modified or moved."""
+"""ffprobe/ffmpeg helpers. Source media is only ever read, never modified or moved."""
 from __future__ import annotations
 
 import json
 import logging
+import os
 import shutil
 import subprocess
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from fractions import Fraction
+from functools import lru_cache
 from pathlib import Path
 
-logger = logging.getLogger("roughcut")
+from . import timebase
+from .config import SKIP_DIR_NAMES, SKIP_EXTENSIONS, VIDEO_EXTENSIONS
+
+log = logging.getLogger("roughcut")
 
 
-class FFmpegNotFoundError(RuntimeError):
+class FFmpegNotFound(RuntimeError):
     pass
 
 
 class ProbeError(RuntimeError):
-    """Raised when ffprobe succeeds but returns unusable data (e.g. no duration)."""
+    pass
 
 
 def require_ffmpeg() -> None:
     if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
-        raise FFmpegNotFoundError(
-            "ffmpeg/ffprobe not found on PATH. Install with `brew install ffmpeg`."
-        )
+        raise FFmpegNotFound("ffmpeg/ffprobe not found on PATH. Install with `brew install ffmpeg`.")
 
 
-@dataclass(frozen=True)
+def run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
+    """Run a command, raising with its stderr on failure."""
+    proc = subprocess.run(cmd, capture_output=True, text=kw.pop("text", True), **kw)
+    if proc.returncode != 0:
+        err = proc.stderr if isinstance(proc.stderr, str) else proc.stderr.decode(errors="replace")
+        raise RuntimeError(f"{cmd[0]} failed ({proc.returncode}): {err.strip()[-1500:]}")
+    return proc
+
+
+@dataclass
 class MediaInfo:
+    path: str
     duration: float
-    fps: float
-    has_audio: bool
-    width: int
+    rate: str                 # exact snapped rate, e.g. "30000/1001"
+    rate_measured: float
+    variable_rate: bool
+    width: int                # display width (rotation applied)
     height: int
+    rotation: int
+    has_video: bool
+    has_audio: bool
+    audio_channels: int
+    audio_rate: int
+    timecode: str | None      # embedded start timecode, if any
+    tc_frames: int            # start timecode as a frame count at `rate`
+    creation_time: str | None # ISO capture time, best available
+    codec: str
+    size: int
+    mtime: float
+
+    @property
+    def fps(self) -> Fraction:
+        return Fraction(self.rate)
+
+    @property
+    def tc_seconds(self) -> Fraction:
+        return Fraction(self.tc_frames) / self.fps
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "MediaInfo":
+        return cls(**d)
 
 
 def probe(path: Path) -> MediaInfo:
     require_ffmpeg()
+    proc = subprocess.run(
+        ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)],
+        capture_output=True, text=True,
+    )
+    if proc.returncode != 0:
+        raise ProbeError(f"{path.name}: ffprobe failed ({proc.stderr.strip()[-300:]})")
     try:
-        result = subprocess.run(
-            [
-                "ffprobe", "-v", "error",
-                "-show_entries", "format=duration:stream=codec_type,r_frame_rate,avg_frame_rate,width,height",
-                "-of", "json",
-                str(path),
-            ],
-            capture_output=True, text=True, check=True,
-        )
-    except subprocess.CalledProcessError as e:
-        raise ProbeError(f"{path}: ffprobe failed ({e.stderr.strip() or e})")
-
-    try:
-        data = json.loads(result.stdout)
+        data = json.loads(proc.stdout)
     except json.JSONDecodeError as e:
-        raise ProbeError(f"{path}: ffprobe returned unparseable output ({e})")
-    raw_duration = data.get("format", {}).get("duration")
+        raise ProbeError(f"{path.name}: unparseable ffprobe output ({e})")
+
+    fmt = data.get("format", {})
+    streams = data.get("streams", [])
+    video = next((s for s in streams if s.get("codec_type") == "video"
+                  and not s.get("disposition", {}).get("attached_pic")), None)
+    audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
+
+    duration = _float(fmt.get("duration")) or (_float(video.get("duration")) if video else None)
+    if not duration or duration <= 0:
+        raise ProbeError(f"{path.name}: no usable duration")
+
+    rate = Fraction(25)
+    measured = 25.0
+    variable = False
+    width = height = rotation = 0
+    codec = ""
+    if video:
+        r_rate = timebase.parse_rate(video.get("r_frame_rate"))
+        avg_rate = timebase.parse_rate(video.get("avg_frame_rate"))
+        measured_rate = avg_rate or r_rate or Fraction(25)
+        measured = float(measured_rate)
+        # Phones record VFR: avg drifts off nominal while r_frame_rate holds the nominal value.
+        if r_rate and avg_rate and abs(float(r_rate) - float(avg_rate)) / float(r_rate) > 0.002:
+            variable = True
+        base = avg_rate or r_rate or Fraction(25)
+        rate = timebase.snap_rate(base)
+        if variable and r_rate and avg_rate:
+            # iPhones write r_frame_rate=30/1 with an average of 29.98: the nominal rate is r_frame_rate,
+            # as long as it is a real standard rate and not a timescale artefact (600/1, 90000/1).
+            snapped_r = timebase.snap_rate(r_rate, tolerance=0.001)
+            if snapped_r in timebase.STANDARD_RATES and float(r_rate) <= 1.5 * float(avg_rate):
+                rate = snapped_r
+        width = int(video.get("width") or 0)
+        height = int(video.get("height") or 0)
+        rotation = _rotation(video)
+        if rotation in (90, 270):
+            width, height = height, width
+        codec = video.get("codec_name", "")
+
+    timecode = (fmt.get("tags", {}) or {}).get("timecode")
+    for s in streams:
+        timecode = timecode or (s.get("tags", {}) or {}).get("timecode")
+    tc_frames = 0
+    if timecode:
+        try:
+            tc_frames = timebase.timecode_to_frames(timecode, rate)
+        except ValueError:
+            log.warning("%s: ignoring unparseable timecode %r", path.name, timecode)
+            timecode = None
+
+    stat = path.stat()
+    return MediaInfo(
+        path=str(path.resolve()), duration=float(duration), rate=f"{rate.numerator}/{rate.denominator}",
+        rate_measured=round(measured, 4), variable_rate=variable, width=width, height=height,
+        rotation=rotation, has_video=video is not None, has_audio=audio is not None,
+        audio_channels=int(audio.get("channels") or 0) if audio else 0,
+        audio_rate=int(audio.get("sample_rate") or 0) if audio else 0,
+        timecode=timecode, tc_frames=tc_frames, creation_time=_creation_time(fmt, streams, stat.st_mtime),
+        codec=codec, size=stat.st_size, mtime=stat.st_mtime,
+    )
+
+
+def _float(v) -> float | None:
     try:
-        duration = float(raw_duration)
+        return float(v)
     except (TypeError, ValueError):
-        raise ProbeError(f"{path}: ffprobe returned no usable duration ({raw_duration!r})")
-    if duration <= 0:
-        raise ProbeError(f"{path}: ffprobe reported a non-positive duration ({duration})")
-
-    fps = 24.0
-    width = height = 0
-    has_audio = False
-    for stream in data.get("streams", []):
-        if stream.get("codec_type") == "video" and width == 0:
-            width = int(stream.get("width", 0) or 0)
-            height = int(stream.get("height", 0) or 0)
-            fps = _parse_rate(
-                stream.get("avg_frame_rate") or stream.get("r_frame_rate") or "24/1", path
-            )
-        elif stream.get("codec_type") == "audio":
-            has_audio = True
-
-    return MediaInfo(duration=duration, fps=fps, has_audio=has_audio, width=width, height=height)
+        return None
 
 
-def _parse_rate(rate: str, path: Path) -> float:
-    fallback = 24.0
-    if "/" in rate:
-        num, _, den = rate.partition("/")
+def _rotation(stream: dict) -> int:
+    rot = (stream.get("tags", {}) or {}).get("rotate")
+    for sd in stream.get("side_data_list", []) or []:
+        if "rotation" in sd:
+            rot = sd["rotation"]
+    try:
+        return int(round(float(rot))) % 360 if rot is not None else 0
+    except (TypeError, ValueError):
+        return 0
+
+
+def _creation_time(fmt: dict, streams: list[dict], mtime: float) -> str:
+    """Best capture time: Apple's local creationdate, then container creation_time, then file mtime."""
+    tags = fmt.get("tags", {}) or {}
+    for key in ("com.apple.quicktime.creationdate", "creation_time", "date"):
+        val = tags.get(key)
+        if val:
+            dt = _parse_dt(val)
+            if dt:
+                return dt.astimezone(timezone.utc).isoformat()
+    for s in streams:
+        val = (s.get("tags", {}) or {}).get("creation_time")
+        dt = _parse_dt(val) if val else None
+        if dt:
+            return dt.astimezone(timezone.utc).isoformat()
+    return datetime.fromtimestamp(mtime, tz=timezone.utc).isoformat()
+
+
+def _parse_dt(val: str) -> datetime | None:
+    val = val.strip().replace("Z", "+00:00")
+    for candidate in (val, val[:19]):
         try:
-            num_f, den_f = float(num), float(den)
-            if den_f:
-                return num_f / den_f
+            dt = datetime.fromisoformat(candidate)
+            if dt.year < 1990:  # cameras with unset clocks write 1904/1970
+                return None
+            return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
         except ValueError:
-            pass
-    else:
-        try:
-            return float(rate)
-        except ValueError:
-            pass
-    logger.warning("%s: could not parse frame rate %r, defaulting to %sfps", path, rate, fallback)
-    return fallback
+            continue
+    return None
 
 
-def extract_audio_wav(src: Path, dst: Path, sample_rate: int = 16000) -> Path:
-    """Extract mono PCM16 wav for transcription/VAD. Never touches the source file."""
+def discover(paths: list[Path]) -> list[Path]:
+    """Find video files under the given files/folders, skipping derived-media folders."""
+    found: list[Path] = []
+    for p in paths:
+        p = p.expanduser()
+        if p.is_file():
+            if p.suffix.lower() in VIDEO_EXTENSIONS:
+                found.append(p.resolve())
+            continue
+        if not p.is_dir():
+            raise FileNotFoundError(p)
+        for dirpath, dirnames, filenames in os.walk(p):
+            dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d.lower() not in SKIP_DIR_NAMES)
+            for name in sorted(filenames):
+                if name.startswith("._") or name.startswith("."):
+                    continue
+                ext = os.path.splitext(name)[1].lower()
+                if ext in VIDEO_EXTENSIONS and ext not in SKIP_EXTENSIONS:
+                    found.append(Path(dirpath, name).resolve())
+    seen: set[Path] = set()
+    unique = []
+    for f in found:
+        if f not in seen:
+            seen.add(f)
+            unique.append(f)
+    return unique
+
+
+def extract_audio(src: Path, dst: Path, sample_rate: int = 16000) -> Path:
+    """Mono PCM16 wav for analysis/transcription."""
     require_ffmpeg()
     dst.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(
-        [
-            "ffmpeg", "-y", "-v", "error",
-            "-i", str(src),
-            "-vn", "-ac", "1", "-ar", str(sample_rate), "-sample_fmt", "s16",
-            str(dst),
-        ],
-        check=True,
-    )
+    tmp = dst.with_suffix(".part.wav")
+    run(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-map", "0:a:0", "-vn", "-ac", "1",
+         "-ar", str(sample_rate), "-sample_fmt", "s16", str(tmp)])
+    tmp.replace(dst)
     return dst
+
+
+@lru_cache(maxsize=1)
+def available_encoders() -> frozenset[str]:
+    try:
+        out = run(["ffmpeg", "-hide_banner", "-encoders"]).stdout
+    except Exception:
+        return frozenset()
+    names = set()
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and len(parts[0]) == 6:
+            names.add(parts[1])
+    return frozenset(names)
+
+
+def h264_args(preference: str = "auto", quality: int = 24) -> list[str]:
+    """Fast H.264 encoder args for proxies/previews. No B-frames: segments then join frame-exactly
+    (B-frame reordering adds per-file start offsets that a stream-copy join would ignore)."""
+    enc = available_encoders()
+    if preference in ("auto", "h264_videotoolbox") and "h264_videotoolbox" in enc and preference != "libx264":
+        return ["-c:v", "h264_videotoolbox", "-q:v", str(max(1, min(100, 100 - quality * 2))), "-bf", "0",
+                "-pix_fmt", "yuv420p"]
+    return ["-c:v", "libx264", "-preset", "veryfast", "-crf", str(quality), "-bf", "0", "-pix_fmt", "yuv420p"]
+
+
+def hw_decode() -> list[str]:
+    """Hardware video decoding on macOS (VideoToolbox); falls back to software automatically."""
+    import platform
+    return ["-hwaccel", "videotoolbox"] if platform.system() == "Darwin" else []
+
+
+def make_proxy(src: Path, dst: Path, height: int, encoder: str = "auto") -> Path:
+    """Small H.264 proxy with a keyframe every second (fast, accurate seeks). Keeps the source fps."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_name(dst.stem + ".part.mp4")
+    vf = f"scale=-2:{height}:flags=bilinear,format=yuv420p"
+    run(["ffmpeg", "-y", "-v", "error", *hw_decode(), "-i", str(src), "-map", "0:v:0", "-map", "0:a:0?",
+         "-vf", vf, *h264_args(encoder, 26), "-g", "30", "-keyint_min", "1",
+         "-c:a", "aac", "-b:a", "96k", "-ac", "2", "-movflags", "+faststart", str(tmp)])
+    tmp.replace(dst)
+    return dst
+
+
+def grab_frames(src: Path, times: list[float], width: int) -> list:
+    """Grab one frame per timestamp (accurate seek), scaled to `width`."""
+    from PIL import Image
+    import io
+
+    images = []
+    for t in times:
+        proc = subprocess.run(
+            ["ffmpeg", "-v", "error", "-ss", f"{max(0.0, t):.3f}", "-i", str(src), "-frames:v", "1",
+             "-vf", f"scale={width}:-2", "-f", "image2pipe", "-vcodec", "png", "-"],
+            capture_output=True,
+        )
+        if proc.returncode != 0 or not proc.stdout:
+            images.append(Image.new("RGB", (width, width * 9 // 16), (40, 0, 0)))
+            continue
+        images.append(Image.open(io.BytesIO(proc.stdout)).convert("RGB"))
+    return images

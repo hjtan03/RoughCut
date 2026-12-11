@@ -5,7 +5,5 @@ __pycache__/
 *.egg-info/
 build/
 dist/
-
 samples/raw/
 samples/output/
-samples/.tmp_gen/

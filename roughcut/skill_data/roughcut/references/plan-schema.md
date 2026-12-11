@@ -1,0 +1,89 @@
+# plan.json reference
+
+`projects/<name>/plan.json`. Unknown keys are errors (typos never pass silently). Numbers are
+seconds. Items, labels, markers and music are numbered from 1 in messages and anchors.
+
+```json
+{
+  "schema": "roughcut.plan/1",
+  "title": "Taipei Day 1",
+  "timeline": {"fps": "29.97", "width": 1920, "height": 1080},
+  "captions": "spoken",
+  "items": [
+    {"clip": "C014", "in": 83.4, "out": 86.1, "why": "teaser: 'this is the best tofu'", "section": "teaser"},
+    {"black": 0.7, "why": "teaser -> title"},
+    {"clip": "C002", "in": 12.0, "out": 31.5, "why": "intro to camera"},
+    {"clip": "C003", "in": 4.2, "out": 6.8, "why": "market b-roll", "volume_db": "mute"},
+    {"clip": "C002", "in": 40.1, "out": 52.0, "why": "reaction", "punch": 1.2, "review": "keep the long laugh?"}
+  ],
+  "labels": [
+    {"text": "📍 raohe night market", "at": {"clip": "C003", "t": 4.6}, "dur": 2.5, "style": "place", "chapter": true},
+    {"text": "day 1", "at": {"item": 3}, "dur": 1.5, "style": "day"},
+    {"text": "8/10", "at": {"clip": "C002", "t": 44.2, "item": 5}, "dur": 1.5,
+     "style": {"preset": "note", "color": "#FFE08A", "pos": "top-right"}}
+  ],
+  "markers": [{"at": {"clip": "C002", "t": 50.0}, "note": "add a map graphic here"}],
+  "music": [{"file": "sunny-afternoon", "from": {"item": 3}, "to": {"item": 5}, "gain_db": -20}]
+}
+```
+
+## items
+
+A clip item: `clip`, `in`, `out` (source seconds), `why` (always write one: it becomes the clip name
+in Resolve and the report). Optional:
+
+| key | default | meaning |
+|---|---|---|
+| `tighten` | on if the range has speech | remove pauses ≥ `min_pause` and "um/uh" inside the range; dead air before the first / after the last word. Laughs and loud reactions are kept. Set `false` to keep a range exactly (a moment that needs its silence). |
+| `punch` | `"auto"` | `"auto"`: jump cuts inside talking alternate 100% / punch scale (taste `punch.scale`, default 1.12). A number (1.0–2.0) scales the whole item. `"none"`: never. |
+| `volume_db` | unchanged | a dB change, or `"mute"` (copyrighted music in the room, wind). |
+| `review` | | becomes a REVIEW marker: anything you're unsure about. |
+| `section` | | free label. `"teaser"` / `"intro"` / `"preview"` sections may repeat footage used later. |
+| `allow_repeat` | false | allow reusing footage outside a teaser. |
+| `snap` | true | snap in/out to the quietest nearby frame, never inside a word. `false` = exact times. |
+
+A black beat: `{"black": 0.7, "why": "..."}` (0–30 s).
+
+What the build does for you (don't do it by hand): splits a range at camera cuts inside the file and
+trims slivers of the neighbouring shot; moves an in/out point that falls inside a word to the gap
+before/after it (with a warning); quantises everything to frames without drift.
+
+## anchors (`at`, `from`, `to`)
+
+- `{"clip": "C003", "t": 4.6}`: the frame where source time 4.6 s of C003 appears in the edit. Use
+  this for anything tied to a moment or a word, so it moves with the edit. If C003 4.6 s is used twice
+  (teaser + body), the first use wins; add `"item": n` to pick one. If the time falls inside a removed
+  pause, it snaps to the next kept frame (≤1.5 s later); if it isn't in the edit, the check fails and
+  lists the kept ranges.
+- `{"item": 3, "offset": 0.5}`: 0.5 s after item 3 starts on the timeline.
+- `{"tl": 30.0}`: absolute timeline seconds (avoid; breaks when the edit changes).
+
+## labels
+
+`text` (emoji ok), `at`, `dur` (default 2.5), `style`, `chapter` (true = YouTube chapter title).
+Styles: presets `place`, `day`, `title`, `note`, `caption`, `time`, `reaction`, any style saved with
+`roughcut taste style`, or an object `{"preset": "note", ...overrides}` with keys:
+`font` (family name), `variation` ("Bold"), `size` (fraction of frame height), `color` (#RRGGBB or
+#RRGGBBAA), `pos` (center, top, bottom, left, right, top-left, top-right, bottom-left, bottom-right),
+`x`/`y` (0–1 centre position, overrides pos), `margin`, `shadow` (0–1), `stroke`, `stroke_color`,
+`bg` (pill colour), `pad`, `radius`, `case` (lower/upper/title), `align`, `line_spacing`,
+`animation` (fade, type, pop, none), `fade` (s).
+Labels become transparent ProRes clips on V2+ in Resolve (editable, movable).
+
+## captions
+
+`"spoken"`: every spoken word (fillers dropped) as an .srt for Resolve's subtitle track, split into
+balanced lines (`captions.max_words`). `"none"`. Or a list of hand-written lines
+`[{"text": "we got lost again", "at": {...}, "dur": 2.0}]` (diary-style notes).
+
+## markers / music
+
+Markers: `{"at": anchor, "note": "..."}` (notes for the user, shown in Resolve's marker index).
+Music: `file` (path, or part of a file name inside `music_dirs`), `from`/`to` anchors (`to` is where
+it stops; default: end of the edit), `gain_db` (default -18), `file_in` (start offset in the song).
+Music goes on its own audio track; ducking and the final mix happen in Resolve.
+
+## other keys
+
+`title`, `notes` (free text), `rejected` (list of what you or the draft left out and why: ignored by
+the build, useful to the user), `storyboard`, `style` (free-form notes).

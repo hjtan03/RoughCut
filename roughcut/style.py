@@ -1,0 +1,358 @@
+"""Learn a style from vlogs you love.
+
+`roughcut style add <youtube url or file>` downloads a 720p copy (yt-dlp, for
+analysis only; it stays in your workspace and is never used in an edit) and measures:
+
+- every shot length (camera cuts), teaser pacing, black beats;
+- punch-ins: consecutive shots of the same framing at a different scale;
+- loudness, how much of the video has someone talking, how much of the rest has music/sound;
+- contact sheets of the opening and the whole video, so Claude can read typography,
+  captions, transitions and graphics by eye and write them into `notes.md`.
+
+`roughcut style build` merges all references into `taste/profile.json`: a weighted
+median of every metric, used as targets by `roughcut build`'s style check.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+import shutil
+import statistics
+import subprocess
+from pathlib import Path
+
+import numpy as np
+
+from . import audio as audio_mod
+from . import media, shots as shots_mod
+from .config import Workspace
+from .fonts import load_font
+from .metrics import METRICS, ShotList, shot_metrics
+
+log = logging.getLogger("roughcut")
+
+NOTES_TEMPLATE = """# {title}
+{url}
+
+Filled in by Claude from the contact sheets (`sheets/`) and metrics. Keep each line concrete
+enough to copy: font look, size, position, colour, timing, frequency.
+
+## Structure
+- opening / teaser:
+- title card:
+- chapters / day changes:
+- ending:
+
+## Pacing & cutting
+- talking:
+- b-roll:
+- transitions (and how often):
+
+## Text on screen
+- captions (style, size, position, case, how often):
+- place / time labels:
+- reaction text, stickers, memes:
+
+## Sound
+- music (bed under talking? level? changes?):
+- sound effects (what, when):
+
+## Colour & look
+-
+
+## Steal this
+- the 3 things that make this channel feel like itself:
+"""
+
+
+def slugify(text: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+    return s[:40] or "ref"
+
+
+def refs_dir(ws: Workspace) -> Path:
+    d = ws.taste_dir / "refs"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def add_reference(ws: Workspace, source: str, name: str | None = None, weight: float = 1.0) -> Path:
+    is_url = re.match(r"^https?://", source) is not None
+    if is_url:
+        info = _ytdlp_info(source)
+        title = info.get("title") or source
+        channel = info.get("channel") or info.get("uploader") or ""
+        slug = slugify(name or (f"{channel}-{title}" if channel else title))
+        d = refs_dir(ws) / slug
+        d.mkdir(parents=True, exist_ok=True)
+        video = _ytdlp_download(source, d)
+        meta = {"name": name or title, "title": title, "channel": channel, "url": source,
+                "duration": info.get("duration"), "weight": weight}
+    else:
+        src = Path(source).expanduser().resolve()
+        if not src.is_file():
+            raise FileNotFoundError(src)
+        slug = slugify(name or src.stem)
+        d = refs_dir(ws) / slug
+        d.mkdir(parents=True, exist_ok=True)
+        video = src
+        meta = {"name": name or src.stem, "title": src.stem, "channel": "", "url": str(src), "weight": weight}
+    meta["video"] = str(video)
+    (d / "meta.json").write_text(json.dumps(meta, indent=1))
+    analyze_reference(d)
+    notes = d / "notes.md"
+    if not notes.exists():
+        notes.write_text(NOTES_TEMPLATE.format(title=meta["title"], url=meta["url"]))
+    return d
+
+
+def _ytdlp() -> list[str]:
+    if shutil.which("yt-dlp"):
+        return ["yt-dlp"]
+    try:
+        import yt_dlp  # noqa: F401
+        import sys
+        return [sys.executable, "-m", "yt_dlp"]
+    except ImportError:
+        raise RuntimeError("yt-dlp is needed to analyse YouTube links: `brew install yt-dlp` or `pip install yt-dlp`. "
+                           "You can also pass a downloaded video file instead of a link.")
+
+
+def _ytdlp_info(url: str) -> dict:
+    proc = subprocess.run([*_ytdlp(), "--dump-single-json", "--no-playlist", "--skip-download", url],
+                          capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise RuntimeError(f"yt-dlp could not read {url}: {proc.stderr.strip()[-400:]}")
+    return json.loads(proc.stdout)
+
+
+def _ytdlp_download(url: str, d: Path) -> Path:
+    existing = sorted(d.glob("video.*"))
+    vids = [p for p in existing if p.suffix in (".mp4", ".mkv", ".webm", ".mov")]
+    if vids:
+        return vids[0]
+    media.run([*_ytdlp(), "--no-playlist", "-f", "bv*[height<=720]+ba/b[height<=720]/b",
+               "--merge-output-format", "mp4", "--write-auto-subs", "--write-subs", "--sub-langs", "en.*,en",
+               "--sub-format", "vtt", "-o", str(d / "video.%(ext)s"), url])
+    vids = [p for p in sorted(d.glob("video.*")) if p.suffix in (".mp4", ".mkv", ".webm", ".mov")]
+    if not vids:
+        raise RuntimeError("yt-dlp finished but no video file was written")
+    return vids[0]
+
+
+# ------------------------------------------------------------------ analysis
+
+def analyze_reference(d: Path) -> dict:
+    meta = json.loads((d / "meta.json").read_text())
+    video = Path(meta["video"])
+    info = media.probe(video)
+    log.info("  measuring shots in %s", video.name)
+    stats = shots_mod.decode_stats(video, info.fps, max_fps=30.0)
+    cuts = shots_mod.detect_cuts(stats)
+    shot_list = shots_mod.shots_from(stats, cuts, info.duration)
+    blacks = _black_beats(stats)
+    log.info("  checking %d cuts for punch-ins", len(cuts))
+    punches = _punch_ins(video, shot_list)
+    picture = [s for s in shot_list if s.luma >= 14]  # black beats are counted separately
+    m = shot_metrics(ShotList([s.duration for s in picture], [s.start for s in picture],
+                              [p for p, _ in punches if p > 1.0], len(blacks), info.duration))
+    if punches:  # a punch-out (0.87x) is the same zoom step seen from the other side
+        m["punch.scale"] = round(statistics.median(max(p, 1 / p) for p, _ in punches), 3)
+
+    # Audio: loudness, speech share, music bed.
+    wav = d / "audio16k.wav"
+    if info.has_audio:
+        if not wav.is_file():
+            media.extract_audio(video, wav)
+        feat = audio_mod.analyze_wav(wav)
+        m["audio.integrated_lufs"] = _lufs(video)
+        speech_mask = feat.vad.copy()
+        subs = _subtitle_spans(d)
+        if subs:
+            speech_mask = np.zeros_like(feat.vad)
+            for s, e in subs:
+                speech_mask[feat.idx(s):feat.idx(e) + 1] = True
+        m["speech.share"] = round(100 * float(speech_mask.mean()), 1) if len(speech_mask) else 0.0
+        quiet = ~speech_mask
+        if quiet.any():
+            level = feat.speech_level() - 20
+            m["audio.music_bed"] = round(100 * float((feat.total_db[quiet] > level).mean()), 1)
+    result = {
+        "metrics": m,
+        "shots": [s.to_list() for s in shot_list],
+        "punch_ins": [[round(t, 2), round(sc, 3)] for sc, t in punches],
+        "black_beats": blacks,
+        "duration": info.duration,
+    }
+    (d / "metrics.json").write_text(json.dumps(result, indent=1))
+    _sheets(video, shot_list, d / "sheets")
+    return result
+
+
+def _black_beats(stats: shots_mod.PictureStats, min_s: float = 0.25) -> list[list[float]]:
+    dark = stats.luma < 14
+    out = []
+    i = 0
+    n = len(dark)
+    while i < n:
+        if dark[i]:
+            j = i
+            while j < n and dark[j]:
+                j += 1
+            if (j - i) / stats.fps >= min_s and i > 0 and j < n:
+                out.append([round(i / stats.fps, 2), round(j / stats.fps, 2)])
+            i = j
+        else:
+            i += 1
+    return out
+
+
+def _punch_ins(video: Path, shot_list) -> list[tuple[float, float]]:
+    """(scale, time) for consecutive shots that show the same framing at a different scale."""
+    try:
+        import cv2
+    except ImportError:
+        log.warning("opencv not installed; skipping punch-in detection")
+        return []
+    out = []
+    orb = cv2.ORB_create(800)
+    matcher = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=True)
+    pairs = []
+    for a, b in zip(shot_list, shot_list[1:]):
+        if a.duration < 0.3 or b.duration < 0.3:
+            continue
+        pairs.append((b.start, max(a.start, b.start - 0.08), b.start + 0.08))
+    for t, ta, tb in pairs:
+        fa, fb = media.grab_frames(video, [ta, tb], 480)
+        ga = cv2.cvtColor(np.array(fa), cv2.COLOR_RGB2GRAY)
+        gb = cv2.cvtColor(np.array(fb), cv2.COLOR_RGB2GRAY)
+        ka, da = orb.detectAndCompute(ga, None)
+        kb, db = orb.detectAndCompute(gb, None)
+        if da is None or db is None or len(ka) < 30 or len(kb) < 30:
+            continue
+        matches = matcher.match(da, db)
+        if len(matches) < 30:
+            continue
+        src = np.float32([ka[m.queryIdx].pt for m in matches])
+        dst = np.float32([kb[m.trainIdx].pt for m in matches])
+        M, inliers = cv2.estimateAffinePartial2D(src, dst, method=cv2.RANSAC, ransacReprojThreshold=4.0)
+        if M is None or inliers is None:
+            continue
+        n_in = int(inliers.sum())
+        if n_in < 25 or n_in / len(matches) < 0.35:
+            continue
+        scale = float(np.hypot(M[0, 0], M[1, 0]))
+        if 1.05 <= scale <= 1.9 or 0.5 <= scale <= 0.95:
+            out.append((scale, t))
+    return out
+
+
+def _lufs(video: Path) -> float | None:
+    proc = subprocess.run(["ffmpeg", "-nostats", "-i", str(video), "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"],
+                          capture_output=True, text=True)
+    m = re.findall(r"I:\s+(-?\d+(?:\.\d+)?) LUFS", proc.stderr)
+    return float(m[-1]) if m else None
+
+
+def _subtitle_spans(d: Path) -> list[tuple[float, float]]:
+    vtts = sorted(d.glob("*.vtt"))
+    if not vtts:
+        return []
+    spans = []
+    for line in vtts[0].read_text(errors="replace").splitlines():
+        m = re.match(r"(\d+:)?(\d+):(\d+\.\d+)\s+-->\s+(\d+:)?(\d+):(\d+\.\d+)", line.strip())
+        if m:
+            def secs(h, mm, ss):
+                return (int(h[:-1]) if h else 0) * 3600 + int(mm) * 60 + float(ss)
+            spans.append((secs(m[1], m[2], m[3]), secs(m[4], m[5], m[6])))
+    merged: list[tuple[float, float]] = []
+    for s, e in sorted(spans):
+        if merged and s <= merged[-1][1] + 0.3:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+        else:
+            merged.append((s, e))
+    return merged
+
+
+def _sheets(video: Path, shot_list, out: Path, cols: int = 6, rows: int = 5, tw: int = 320) -> list[Path]:
+    """Opening: one frame per shot for the first 90 s (teaser pacing, title cards).
+    Then one frame every 6 s for the rest, to catch captions, labels and graphics."""
+    from PIL import Image, ImageDraw
+
+    out.mkdir(parents=True, exist_ok=True)
+    for old in out.glob("*.jpg"):
+        old.unlink()
+    opening = [round(s.start + min(0.4, s.duration / 2), 2) for s in shot_list if s.start < 90]
+    end = shot_list[-1].end if shot_list else 0
+    rest = [round(t, 2) for t in np.arange(90, end, 6.0)]
+    font = load_font(None, 15)
+    paths = []
+    for name, times in (("opening", opening), ("body", rest)):
+        per = cols * rows
+        for k in range(0, len(times), per):
+            chunk = times[k:k + per]
+            thumbs = media.grab_frames(video, chunk, tw)
+            th = max(t.height for t in thumbs)
+            sheet = Image.new("RGB", (cols * (tw + 4) + 4, ((len(chunk) + cols - 1) // cols) * (th + 4) + 4), (15, 15, 15))
+            dr = ImageDraw.Draw(sheet)
+            for j, (t, im) in enumerate(zip(chunk, thumbs)):
+                x, y = 4 + (j % cols) * (tw + 4), 4 + (j // cols) * (th + 4)
+                sheet.paste(im, (x, y))
+                lab = f"{int(t // 60)}:{t % 60:04.1f}"
+                dr.rectangle([x, y, x + 10 + 8 * len(lab), y + 19], fill=(0, 0, 0))
+                dr.text((x + 4, y + 1), lab, fill=(255, 220, 0), font=font)
+            p = out / f"{name}_{k // per + 1:02d}.jpg"
+            sheet.save(p, quality=80)
+            paths.append(p)
+    return paths
+
+
+# ------------------------------------------------------------------ profile
+
+def list_refs(ws: Workspace) -> list[dict]:
+    refs = []
+    for d in sorted(refs_dir(ws).iterdir()):
+        if not (d / "meta.json").is_file():
+            continue
+        meta = json.loads((d / "meta.json").read_text())
+        metrics = json.loads((d / "metrics.json").read_text())["metrics"] if (d / "metrics.json").is_file() else {}
+        notes = (d / "notes.md").read_text() if (d / "notes.md").is_file() else ""
+        filled = notes.strip() != NOTES_TEMPLATE.format(title=meta.get("title", ""), url=meta.get("url", "")).strip()
+        refs.append({"slug": d.name, "dir": d, "meta": meta, "metrics": metrics, "notes_filled": filled})
+    return refs
+
+
+def build_profile(ws: Workspace) -> dict:
+    """Weighted median of each metric across references -> taste/profile.json."""
+    refs = list_refs(ws)
+    if not refs:
+        raise RuntimeError("No style references yet. Add some with `roughcut style add <youtube link>`.")
+    targets: dict[str, float] = {}
+    spread: dict[str, list[float]] = {}
+    for key in METRICS:
+        vals = [(r["metrics"][key], float(r["meta"].get("weight", 1.0))) for r in refs
+                if isinstance(r["metrics"].get(key), (int, float))]
+        if not vals:
+            continue
+        targets[key] = round(_weighted_median(vals), 3)
+        spread[key] = [round(min(v for v, _ in vals), 3), round(max(v for v, _ in vals), 3)]
+    profile = {
+        "references": [{"slug": r["slug"], "name": r["meta"].get("name"), "weight": r["meta"].get("weight", 1.0),
+                        "notes": str((r["dir"] / "notes.md").relative_to(ws.root))} for r in refs],
+        "targets": targets,
+        "range": spread,
+    }
+    (ws.taste_dir / "profile.json").write_text(json.dumps(profile, indent=1))
+    return profile
+
+
+def _weighted_median(vals: list[tuple[float, float]]) -> float:
+    vals = sorted(vals)
+    total = sum(w for _, w in vals)
+    acc = 0.0
+    for v, w in vals:
+        acc += w
+        if acc >= total / 2:
+            return v
+    return statistics.median(v for v, _ in vals)

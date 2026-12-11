@@ -4,33 +4,32 @@ build-backend = "hatchling.build"
 
 [project]
 name = "roughcut"
-version = "0.1.0"
-description = "Local macOS CLI that turns raw footage into a clean rough-cut cut list for DaVinci Resolve."
+version = "2.0.0"
+description = "AI-assisted rough cuts for DaVinci Resolve: Claude Code decides the edit from transcripts and contact sheets, RoughCut builds a frame-accurate FCPXML timeline you keep editing."
 readme = "README.md"
-requires-python = ">=3.10,<3.13"
+requires-python = ">=3.10"
 license = { text = "MIT" }
-
 dependencies = [
-    "faster-whisper>=1.0,<2.0",
-    "opentimelineio>=0.17,<0.19",
-    "otio-fcpx-xml-adapter>=1.0,<2.0",
-    "otio-cmx3600-adapter>=1.0,<2.0",
-    "scenedetect>=0.6.4,<0.8",
-    "pydub>=0.25,<0.26",
-    "webrtcvad>=2.0,<3.0",
-    "rapidfuzz>=3.0,<4.0",
-    "click>=8.1,<9.0",
-    "numpy>=1.26,<3.0",
-    "tomli>=2.0,<3.0; python_version < '3.11'",
+    "click>=8.1,<9",
+    "numpy>=1.26,<3",
+    "pillow>=10,<13",
+    "rapidfuzz>=3,<4",
+    "webrtcvad-wheels>=2.0.11,<3",
+    "opencv-python-headless>=4.8,<5",
+    "tomli>=2; python_version < '3.11'",
 ]
 
 [project.optional-dependencies]
-dev = [
-    "pytest>=8.0,<9.0",
-]
+mlx = ["mlx-whisper>=0.4; platform_system == 'Darwin' and platform_machine == 'arm64'"]
+whisper = ["faster-whisper>=1.1,<2"]
+youtube = ["yt-dlp>=2024.1"]
+dev = ["pytest>=8,<9", "lxml>=5", "opentimelineio>=0.17", "otio-fcpx-xml-adapter>=1.0"]
 
 [project.scripts]
 roughcut = "roughcut.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["roughcut"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

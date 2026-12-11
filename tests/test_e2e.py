@@ -108,7 +108,7 @@ def test_outputs_exist(built):
     for name in ("Trip_Day_1.fcpxml", "Trip_Day_1.srt", "chapters.txt", "Trip_Day_1_preview.mp4",
                  "Trip_Day_1_left_out.mp4", "timeline.json", "report.md", "plan.json"):
         assert (v / name).is_file(), name
-    assert len(list((v / "labels").glob("*.mov"))) == 3
+    assert len(list((ws / "projects" / "trip" / "labels").glob("*.mov"))) == 3
 
 
 def test_fcpxml_matches_timeline(built):

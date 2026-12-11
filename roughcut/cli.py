@@ -212,9 +212,13 @@ def check(name: str, plan_path: Path | None) -> None:
         click.echo(f"  ! {w}")
     rows = compare(metrics, eff["targets"])
     if rows:
-        click.echo("style check:")
+        click.echo("style check (this edit vs your taste):")
         for label, ours, target, verdict in rows:
-            click.echo(f"  {'✓' if verdict == 'ok' else '·'} {label}: {ours} vs {target} ({verdict})")
+            click.echo(f"  {'✓' if verdict == 'ok' else '·'} {label}: {ours} vs {target}"
+                       f"{'' if verdict == 'ok' else f' ({verdict})'}")
+    from .metrics import audio_notes
+    for note in audio_notes(eff["targets"]):
+        click.echo(f"  ♪ {note}")
 
 
 @main.command()
@@ -255,6 +259,35 @@ def frames(name: str, at: str | None, version: str | None) -> None:
     times = [float(x) for x in at.split(",")] if at else None
     for p in cut_frames(_proj(name), version, times):
         click.echo(p)
+
+
+@main.command()
+@click.option("--all", "everything", is_flag=True,
+              help="Also delete analysis of files no project uses any more (re-ingest needed to get it back).")
+def clean(everything: bool) -> None:
+    """Free disk space: preview/reel render caches (and with --all, unused analysis)."""
+    import shutil
+    from .project import Project
+    ws = _ws()
+    freed = 0
+
+    def rm(p: Path) -> None:
+        nonlocal freed
+        if p.is_dir():
+            freed += sum(f.stat().st_size for f in p.rglob("*") if f.is_file())
+            shutil.rmtree(p)
+
+    rm(ws.cache_dir / "preview_segments")
+    rm(ws.cache_dir / "reel_segments")
+    if everything:
+        used = set()
+        for d in ws.projects_dir.iterdir() if ws.projects_dir.is_dir() else []:
+            if (d / "project.json").is_file():
+                used |= {s.key for s in Project.load(ws, d.name).sources}
+        for d in ws.cache_dir.iterdir():
+            if d.is_dir() and d.name not in ("preview_segments", "reel_segments") and d.name not in used:
+                rm(d)
+    click.echo(f"freed {freed / 1e9:.2f} GB")
 
 
 @main.command()

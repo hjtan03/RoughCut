@@ -114,7 +114,9 @@ def build(proj: Project, plan_path: Path | None = None, preview: bool | None = N
     tdata = taste.load(ws)
     styles = tdata.get("label_styles", {})
 
-    errors = overlays.render_all(tl, out / "labels", styles)
+    # Labels live in one folder per project with content-hashed names: unchanged labels are reused
+    # by every later build, and the FCPXML of every version keeps pointing at files that exist.
+    errors = overlays.render_all(tl, proj.root / "labels", styles)
     if errors:
         raise RuntimeError("Could not render labels:\n  " + "\n  ".join(errors))
     slug = _slug(tl.title)

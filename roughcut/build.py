@@ -280,51 +280,57 @@ class Builder:
 
     def _snap_edges(self, it: ClipItem, src: Source, a: Analysis, feat: AudioFeatures,
                     tin: float, tout: float) -> tuple[float, float]:
+        """Move in/out to the quietest nearby frame, inside the same shot and never inside a word.
+        Edges with no speech nearby (b-roll) are left exactly where the plan put them."""
         win = self.s.snap_window
         words = a.words
-        shot_in = a.shot_at(tin)
-        shot_out = a.shot_at(max(tin, tout - 1e-3))
-        in_lo, in_hi = (shot_in.start, shot_in.end) if shot_in else (0.0, src.info.duration)
-        out_lo, out_hi = (shot_out.start, shot_out.end) if shot_out else (0.0, src.info.duration)
-        # --- in point ---
-        inside = next((w for w in words if w.start + 0.03 < tin < w.end - 0.03), None)
-        if inside:
-            prev_end = max((w.end for w in words if w.end <= inside.start), default=max(0.0, inside.start - win))
-            new_in = feat.quietest(max(prev_end, inside.start - win), inside.start)
-            self.tl.warnings.append(
-                f"item {it.number}: in point {tin:.2f}s was inside \"{inside.text}\"; moved to {new_in:.2f}s")
-            tin = new_in
-        else:
-            nxt = next((w for w in words if w.start >= tin), None)
-            prv = next((w for w in reversed(words) if w.end <= tin), None)
-            lo = max(prv.end if prv else 0.0, tin - win)
-            hi = min(nxt.start if nxt else src.info.duration, tin + win)
-            if nxt and nxt.start - tin < win + self.s.lead_in:
-                hi = min(hi, nxt.start - min(self.s.lead_in, max(0.0, nxt.start - lo) / 2))
-            lo, hi = max(lo, in_lo), min(hi, in_hi)
-            if hi > lo and feat.n:
-                tin = feat.quietest(lo, hi)
-        # --- out point ---
-        inside = next((w for w in words if w.start + 0.03 < tout < w.end - 0.03), None)
-        if inside:
-            next_start = min((w.start for w in words if w.start >= inside.end), default=inside.end + win)
-            new_out = feat.quietest(inside.end, min(next_start, inside.end + win))
-            self.tl.warnings.append(
-                f"item {it.number}: out point {tout:.2f}s was inside \"{inside.text}\"; moved to {new_out:.2f}s")
-            tout = new_out
-        else:
-            prv = next((w for w in reversed(words) if w.end <= tout), None)
-            nxt = next((w for w in words if w.start >= tout), None)
-            lo = max(prv.end if prv else 0.0, tout - win)
-            hi = min(nxt.start if nxt else src.info.duration, tout + win)
-            if prv and tout - prv.end < win + self.s.tail_out:
-                lo = max(lo, prv.end + min(self.s.tail_out, max(0.0, hi - prv.end) / 2))
-            lo, hi = max(lo, out_lo), min(hi, out_hi)
-            if hi > lo and feat.n:
-                tout = feat.quietest(lo, hi)
-        tout = min(tout, src.info.duration)
+        dur = src.info.duration
+
+        def near_speech(t: float) -> bool:
+            return any(w.start - 1.0 < t < w.end + 1.0 for w in words)
+
+        def shot_bounds(t: float) -> tuple[float, float]:
+            sh = a.shot_at(t)
+            return (sh.start, sh.end) if sh else (0.0, dur)
+
+        def gap_around(t: float) -> tuple[float, float]:
+            prv = max((w.end for w in words if w.end <= t), default=0.0)
+            nxt = min((w.start for w in words if w.start >= t), default=dur)
+            return prv, nxt
+
+        def inside_word(t: float) -> Word | None:
+            return next((w for w in words if w.start + 0.03 < t < w.end - 0.03), None)
+
+        def snap(t: float, edge: str) -> float:
+            if not words or not near_speech(t) or not feat.n:
+                return t
+            lo_shot, hi_shot = shot_bounds(t if edge == "in" else max(0.0, t - 1e-3))
+            w = inside_word(t)
+            if w:
+                # Closer to the word's start: cut before it. Closer to its end: cut after it.
+                before = (t - w.start) <= (w.end - t)
+                anchor = w.start if before else w.end
+                prv, nxt = gap_around(w.start if before else w.end)
+                lo, hi = (max(prv, anchor - win), anchor) if before else (anchor, min(nxt, anchor + win))
+                lo, hi = max(lo, lo_shot), min(hi, hi_shot)
+                new = feat.quietest(lo, hi) if hi > lo else anchor
+                self.tl.warnings.append(
+                    f"item {it.number}: {edge} point {t:.2f}s was inside \"{w.text}\"; moved to {new:.2f}s "
+                    f"({'before' if before else 'after'} the word)")
+                return new
+            prv, nxt = gap_around(t)
+            lo, hi = max(prv, t - win), min(nxt, t + win)
+            if edge == "in" and nxt - t < win + self.s.lead_in:      # keep a breath before the first word
+                hi = min(hi, nxt - min(self.s.lead_in, max(0.0, nxt - lo) / 2))
+            if edge == "out" and t - prv < win + self.s.tail_out:    # and after the last one
+                lo = max(lo, prv + min(self.s.tail_out, max(0.0, hi - prv) / 2))
+            lo, hi = max(lo, lo_shot), min(hi, hi_shot)
+            return feat.quietest(lo, hi) if hi > lo else t
+
+        tin = snap(tin, "in")
+        tout = min(snap(tout, "out"), dur)
         if tout <= tin:
-            tout = min(src.info.duration, tin + 0.5)
+            tout = min(dur, tin + 0.5)
         return tin, tout
 
     def _split_at_cuts(self, it: ClipItem, a: Analysis, tin: float, tout: float) -> list[tuple[float, float]]:
@@ -489,9 +495,15 @@ class Builder:
                         src_out_f = cf
                     if abs(el.src_in_f - cf) <= 1 and src_out_f > cf:
                         el.src_in_f = cf
+                # Never past the last frame of the file (rounding can otherwise reach one frame beyond it).
+                last = int(el.src.info.duration * float(r) + 1e-6)
+                src_out_f = min(src_out_f, last)
+                el.src_in_f = min(el.src_in_f, last - 1)
                 # Derive the timeline length from frame-exact source edges so pieces never drift.
                 src_out_f = max(el.src_in_f + 1, src_out_f)
-                el.tl_dur = max(1, round((src_out_f - el.src_in_f) / r * tl.rate))
+                ideal = (src_out_f - el.src_in_f) / r * tl.rate
+                room = (last - el.src_in_f) / r * tl.rate        # what the file has left from the in point
+                el.tl_dur = max(1, min(round(ideal), int(room + 1e-9)))
                 el.src_in = float(timebase.frames_to_seconds(el.src_in_f, r))
                 el.src_out = el.src_in + el.tl_dur / float(tl.rate)
             else:

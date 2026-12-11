@@ -77,16 +77,37 @@ def timeline_metrics(tl) -> dict[str, float]:
     return m
 
 
+AUDIO_KEYS = {"audio.integrated_lufs", "audio.music_bed"}
+
+
+def label_for(key: str) -> str:
+    label, unit = METRICS[key]
+    return f"{label} ({unit})" if unit else label
+
+
+def audio_notes(target: dict) -> list[str]:
+    """Targets a plan can't be measured against: turn them into instructions for the Resolve mix."""
+    notes = []
+    lufs = target.get("audio.integrated_lufs")
+    if isinstance(lufs, (int, float)):
+        notes.append(f"Master the final mix to about {lufs:.0f} LUFS integrated like your references (YouTube plays "
+                     "everything at -14): watch Fairlight's loudness meter and put a limiter at -1 dBTP on the main bus.")
+    bed = target.get("audio.music_bed")
+    if isinstance(bed, (int, float)):
+        notes.append(f"Your references have sound/music under {bed:.0f}% of the moments nobody talks: "
+                     + ("keep a music bed under b-roll and montages." if bed >= 50 else "leave quiet moments natural."))
+    return notes
+
+
 def compare(ours: dict[str, float], target: dict[str, float]) -> list[tuple[str, float | None, float, str]]:
-    """(label, ours, target, verdict) for every metric the target defines."""
+    """(label, ours, target, verdict) for every measurable metric the target defines."""
     rows = []
     for key, tval in target.items():
-        if key not in METRICS or not isinstance(tval, (int, float)):
+        if key not in METRICS or key in AUDIO_KEYS or not isinstance(tval, (int, float)) or isinstance(tval, bool):
             continue
-        label, unit = METRICS[key]
+        label = label_for(key)
         ov = ours.get(key)
         if ov is None:
-            rows.append((f"{label} ({unit})", None, tval, "n/a"))
             continue
         if tval == 0:
             verdict = "ok" if abs(ov) < 0.5 else "higher"
@@ -94,5 +115,5 @@ def compare(ours: dict[str, float], target: dict[str, float]) -> list[tuple[str,
             ratio = ov / tval
             verdict = "ok" if 0.75 <= ratio <= 1.33 else ("much higher" if ratio > 1.8 else "higher") if ratio > 1 \
                 else ("much lower" if ratio < 0.55 else "lower")
-        rows.append((f"{label} ({unit})", ov, tval, verdict))
+        rows.append((label, ov, tval, verdict))
     return rows

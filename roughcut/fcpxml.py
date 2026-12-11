@@ -174,7 +174,7 @@ def write(tl: Timeline, path: Path, event_name: str = "RoughCut") -> Path:
             node = ET.SubElement(spine, "asset-clip", {
                 "ref": aid, "offset": fcp_time(offset), "name": _clip_name(el), "start": fcp_time(local0),
                 "duration": fcp_time(duration), "format": res.formats[(info.width or 1920, info.height or 1080, info.fps)],
-                "tcFormat": "NDF",
+                "tcFormat": "DF" if info.timecode and ";" in info.timecode else "NDF",
             })
             if el.scale and abs(el.scale - 1.0) > 1e-4:
                 ET.SubElement(node, "adjust-transform", {"scale": f"{el.scale:.4f} {el.scale:.4f}"})

@@ -133,38 +133,42 @@ def render_preview(project, tl: Timeline, out: Path, height: int = 540, encoder:
 
 
 def _composite(tl: Timeline, base: Path, out: Path, width: int, height: int, encoder: str) -> None:
-    """Burn labels (from their PNGs) and music into the preview."""
+    """Burn labels (their real animated ProRes clips) and music into the preview.
+    Each label input is time-shifted to its slot (-itsoffset) so it is only decoded while on screen;
+    labels go in batches so a long vlog doesn't build one enormous filter graph."""
     overlays = [ov for ov in tl.overlays if ov.file is not None]
-    if not overlays and not tl.music:
-        run(["ffmpeg", "-y", "-v", "error", "-i", str(base), "-c:v", "copy", "-c:a", "aac", "-b:a", "160k",
-             "-movflags", "+faststart", str(out)])
-        return
-    cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(base)]
-    filters = []
-    last = "[0:v]"
     rate = float(tl.rate)
-    for k, ov in enumerate(overlays, start=1):
-        cmd += ["-loop", "1", "-i", str(ov.file.with_suffix(".png"))]
-        t0, t1 = ov.tl_start / rate, (ov.tl_start + ov.tl_dur) / rate
-        filters.append(f"[{k}:v]scale={width}:{height}[o{k}]")
-        filters.append(f"{last}[o{k}]overlay=0:0:enable='between(t,{t0:.3f},{t1:.3f})':shortest=1[v{k}]")
-        last = f"[v{k}]"
-    amix_inputs = ["[0:a]"]
-    n_in = len(overlays) + 1
-    for j, mu in enumerate(tl.music):
-        cmd += ["-ss", f"{mu.file_in:.3f}", "-i", str(mu.file)]
-        t0 = mu.tl_start / rate
-        d = mu.tl_dur / rate
-        filters.append(f"[{n_in + j}:a]atrim=0:{d:.3f},volume={mu.gain_db}dB,adelay={int(t0 * 1000)}:all=1,"
-                       f"aresample=48000[m{j}]")
-        amix_inputs.append(f"[m{j}]")
-    if len(amix_inputs) > 1:
-        filters.append("".join(amix_inputs) + f"amix=inputs={len(amix_inputs)}:duration=first:normalize=0[aout]")
-    vmap = last if overlays else "0:v"
-    cmd += ["-filter_complex", ";".join(filters), "-map", vmap,
-            "-map", "[aout]" if len(amix_inputs) > 1 else "0:a",
-            *h264_args(encoder, 24), "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(out)]
-    run(cmd)
+    batch = 24
+    with tempfile.TemporaryDirectory(prefix="roughcut_comp_") as tmp:
+        current = base
+        for k in range(0, len(overlays), batch):
+            chunk = overlays[k:k + batch]
+            cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(current)]
+            filters, last = [], "[0:v]"
+            for j, ov in enumerate(chunk, start=1):
+                cmd += ["-itsoffset", f"{ov.tl_start / rate:.4f}", "-i", str(ov.file)]
+                filters.append(f"[{j}:v]scale={width}:{height},format=yuva420p[o{j}]")
+                filters.append(f"{last}[o{j}]overlay=0:0:eof_action=pass:format=auto[v{j}]")
+                last = f"[v{j}]"
+            nxt = Path(tmp) / f"pass{k // batch}.mov"
+            cmd += ["-filter_complex", ";".join(filters), "-map", last, "-map", "0:a", *h264_args(encoder, 22),
+                    "-c:a", "copy", str(nxt)]
+            run(cmd)
+            current = nxt
+        cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(current)]
+        if tl.music:
+            filters = []
+            inputs = ["[0:a]"]
+            for j, mu in enumerate(tl.music, start=1):
+                cmd += ["-ss", f"{mu.file_in:.3f}", "-i", str(mu.file)]
+                t0, d = mu.tl_start / rate, mu.tl_dur / rate
+                filters.append(f"[{j}:a]atrim=0:{d:.3f},volume={mu.gain_db}dB,aresample=48000,"
+                               f"adelay={int(round(t0 * 1000))}:all=1[m{j}]")
+                inputs.append(f"[m{j}]")
+            filters.append("".join(inputs) + f"amix=inputs={len(inputs)}:duration=first:normalize=0[aout]")
+            cmd += ["-filter_complex", ";".join(filters), "-map", "0:v", "-map", "[aout]"]
+        cmd += ["-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(out)]
+        run(cmd)
 
 
 # ---------------------------------------------------------------- cut reel

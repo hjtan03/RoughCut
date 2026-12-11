@@ -59,14 +59,16 @@ def write_report(project, tl: Timeline, path: Path, outputs: dict[str, Path | No
     if issues:
         L += ["## Check these", ""] + [f"- {w}" for w in issues] + [""]
 
-    if targets:
+    rows = compare(metrics, targets)
+    if rows:
+        from .metrics import METRICS, audio_notes, label_for
+        keys = {label_for(k): k for k in METRICS}
         L += ["## Style check (your edit vs your taste)", "",
               "| metric | this edit | target | | from |", "|---|---|---|---|---|"]
-        for label, ours, target, verdict in compare(metrics, targets):
-            key = next((k for k, v in _labels().items() if label.startswith(v)), "")
-            flag = "✓" if verdict == "ok" else ("–" if verdict == "n/a" else f"**{verdict}**")
-            L.append(f"| {label} | {'' if ours is None else ours} | {target} | {flag} | {origin.get(key, '')} |")
-        L.append("")
+        for label, ours, target, verdict in rows:
+            flag = "✓" if verdict == "ok" else f"**{verdict}**"
+            L.append(f"| {label} | {ours} | {target} | {flag} | {origin.get(keys.get(label, ''), '')} |")
+        L += [""] + [f"- {n}" for n in audio_notes(targets)] + [""]
 
     L += ["## Timeline", "", "| # | at | len | clip | source | why | |", "|---|---|---|---|---|---|---|"]
     for el in tl.elements:
@@ -111,8 +113,3 @@ def write_report(project, tl: Timeline, path: Path, outputs: dict[str, Path | No
         L.append("")
     path.write_text("\n".join(L))
     return path
-
-
-def _labels() -> dict[str, str]:
-    from .metrics import METRICS
-    return {k: v[0] for k, v in METRICS.items()}

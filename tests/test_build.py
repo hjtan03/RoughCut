@@ -54,11 +54,28 @@ def test_laugh_between_lines_is_kept(fake):
     assert len(tl.pieces) == 1  # the 2 s "pause" is a laugh: not removed
 
 
-def test_in_point_inside_word_moves_before_it(fake):
+def test_in_point_inside_word_moves_to_nearer_side(fake):
     fake.add("C001", 12.0, words_from(TALK))
-    tl = fake.builder(plan({"clip": "C001", "in": 2.5, "out": 3.6, "tighten": False})).build()
+    # 2.4 is early in "in" (2.35-2.8): start before the word
+    tl = fake.builder(plan({"clip": "C001", "in": 2.4, "out": 3.6, "tighten": False})).build()
     assert tl.pieces[0].src_in <= 2.35 + 1e-6
-    assert any("inside" in w for w in tl.warnings)
+    assert any("before the word" in w for w in tl.warnings)
+    # 2.75 is late in "in": start after it, before "taipei"
+    tl = fake.builder(plan({"clip": "C001", "in": 2.75, "out": 3.6, "tighten": False})).build()
+    assert 2.8 - 1e-6 <= tl.pieces[0].src_in <= 2.85 + 1e-6
+
+
+def test_out_point_early_in_word_stops_before_it(fake):
+    fake.add("C001", 12.0, words_from(TALK))
+    tl = fake.builder(plan({"clip": "C001", "in": 0.8, "out": 2.9, "tighten": False})).build()
+    assert tl.pieces[0].src_out <= 2.85 + 1 / 29.97
+
+
+def test_broll_edges_are_not_snapped(fake):
+    fake.add("C001", 20.0, [])
+    tl = fake.builder(plan({"clip": "C001", "in": 3.217, "out": 6.583})).build()
+    p = tl.pieces[0]
+    assert p.src_in == pytest.approx(3.217, abs=0.5 / 29.97)
 
 
 def test_range_split_at_camera_cut(fake):

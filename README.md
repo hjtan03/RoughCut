@@ -87,6 +87,7 @@ the start of the timeline. `report.md` in the same folder lists anything to chec
 | `roughcut style add <link\|file>` / `style build` / `style list` / `style weight` | learn taste from references |
 | `roughcut taste show\|add\|rm\|keys\|style\|lint` | your rules and label styles |
 | `roughcut process <folder>` | no-AI one-shot: new + ingest + draft + build |
+| `roughcut clean [--all]` | delete preview/reel render caches (and analysis no project uses) |
 
 ## What the build guarantees
 
@@ -108,8 +109,8 @@ the start of the timeline. `report.md` in the same folder lists anything to chec
 
 - Claude sees frames and transcripts, not motion or audio quality. It can't judge music, voice tone or
   anything that happens between sampled frames; the preview is for you to watch.
-- Labels are rendered as ProRes 4444 clips (about 3 MB/s at 1080p). Style changes need a rebuild,
-  or restyle them in Resolve.
+- Labels are rendered as ProRes 4444 clips (3–5 MB per second at 1080p) into `projects/<name>/labels/`,
+  shared by every build of that project. Style changes need a rebuild, or restyle them in Resolve.
 - Audio crossfades, the final mix and colour happen in Resolve. Music is placed at a fixed gain; duck it
   under talking in Fairlight.
 - FCPXML import is tested against the spec and the DTD, not against every Resolve version: import

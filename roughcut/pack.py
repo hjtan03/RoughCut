@@ -38,17 +38,23 @@ def pack(project: Project, every: float = 4.0, sheets: bool = True) -> Path:
              ""]
     total = 0.0
     talk = 0.0
+    index = ["| clip | file | length | speech | shots | starts with |", "|---|---|---|---|---|---|"]
+    body: list[str] = []
     for src in project.sources:
         if src.missing:
-            lines += [f"## {src.id} — {src.name} (MISSING: file moved or deleted)", ""]
+            body += [f"## {src.id} — {src.name} (MISSING: file moved or deleted)", ""]
+            index.append(f"| {src.id} | {src.name} | missing | | | |")
             continue
         a = load_analysis(project, src)
         total += a.duration
         talk += a.speech_ratio * a.duration
         sheet_paths = make_sheets(project, src, a, every) if sheets else []
-        lines += clip_section(src, a, [p.relative_to(project.root).as_posix() for p in sheet_paths])
-    head = [f"{len(project.sources)} clips · {fmt_seconds(total)} total · {fmt_seconds(talk)} of speech", ""]
-    lines[4:4] = head
+        body += clip_section(src, a, [p.relative_to(project.root).as_posix() for p in sheet_paths])
+        first = " ".join(w.text for w in a.words[:9])
+        index.append(f"| {src.id} | {src.name} | {fmt_seconds(a.duration)} | {a.speech_ratio:.0%} | {len(a.shots)} | "
+                     f"{('“' + first + '…”') if first else '(no speech)'} |")
+    lines += [f"{len(project.sources)} clips · {fmt_seconds(total)} total · {fmt_seconds(talk)} of speech", "",
+              *index, "", *body]
     path = out / "footage.md"
     path.write_text("\n".join(lines))
     return path
@@ -155,8 +161,15 @@ def make_sheets(project: Project, src: Source, a: Analysis, every: float) -> lis
     times = sample_times(a, every)
     per_sheet = s.sheet_columns * s.sheet_rows
     tw = s.sheet_thumb_width
+    box = (tw, tw * 9 // 16)
+
+    def thumb(t: float):
+        img = media.grab_frames(video, [t], tw)[0]
+        img.thumbnail(box)  # portrait frames fit the same 16:9 cell
+        return img
+
     with ThreadPoolExecutor(max_workers=4) as pool:
-        thumbs = list(pool.map(lambda t: media.grab_frames(video, [t], tw)[0], times))
+        thumbs = list(pool.map(thumb, times))
     font = load_font(None, 15)
     small = load_font(None, 13)
     paths = []
@@ -171,9 +184,7 @@ def make_sheets(project: Project, src: Source, a: Analysis, every: float) -> lis
         for j, (t, img) in enumerate(chunk):
             x = 6 + (j % cols) * (tw + 6)
             y = 6 + (j // cols) * (cell_h + 6)
-            if img.height < th:  # portrait thumb in a landscape grid: centre it
-                pass
-            sheet.paste(img, (x + (tw - img.width) // 2, y))
+            sheet.paste(img, (x + (tw - img.width) // 2, y + (th - img.height) // 2))
             label = f"{src.id} {t:.1f}s"
             draw.rectangle([x, y, x + 8 + 9 * len(label), y + 20], fill=(0, 0, 0))
             draw.text((x + 4, y + 2), label, fill=(255, 220, 0), font=font)

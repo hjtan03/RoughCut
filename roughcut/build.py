@@ -363,7 +363,21 @@ class Builder:
         words = [w for w in a.words if w.end > r0 + 0.02 and w.start < r1 - 0.02]
         content = [w for w in words if not self._is_filler(w)]
         if not content:
-            return [(r0, r1)]
+            # No words, but a reaction (laugh, cheer): keep the reaction with a little air, drop the dead air.
+            loud = [(ls, le) for ls, le, _db in a.loud if le > r0 and ls < r1]
+            if not loud:
+                return [(r0, r1)]
+            k0 = max(r0, loud[0][0] - 0.25)
+            k1 = min(r1, loud[-1][1] + 0.35)
+            if k0 - r0 > 0.25:
+                self.tl.removed.append(Removed(src.id, r0, k0, "dead air before a reaction"))
+            else:
+                k0 = r0
+            if r1 - k1 > 0.25:
+                self.tl.removed.append(Removed(src.id, k1, r1, "dead air after a reaction"))
+            else:
+                k1 = r1
+            return [(k0, k1)]
         thr = feat.quiet_threshold()
         loud_level = a.speech_level - 6.0
         removals: list[tuple[float, float, str]] = []

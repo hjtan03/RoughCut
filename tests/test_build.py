@@ -229,3 +229,11 @@ def test_label_overlap_same_position_warns(fake):
                            labels=[{"text": "a", "at": {"tl": 1.0}, "style": "place"},
                                    {"text": "b", "at": {"tl": 2.0}, "style": "place"}])).build()
     assert any("same position" in w for w in tl.warnings)
+
+
+def test_wordless_reaction_piece_is_trimmed_to_the_reaction(fake):
+    words = words_from([(1.0, 2.0, "that's"), (2.0, 2.6, "crazy")])
+    fake.add("C001", 12.0, words, cuts=[3.0], loud=[(4.0, 5.0)])
+    tl = fake.builder(plan({"clip": "C001", "in": 0.8, "out": 6.5})).build()
+    last = tl.pieces[-1]
+    assert last.src_in == pytest.approx(3.75, abs=0.05) and last.src_out == pytest.approx(5.35, abs=0.05)

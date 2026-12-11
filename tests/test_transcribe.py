@@ -1,0 +1,54 @@
+"""Backend output parsing, with fake mlx_whisper / faster_whisper modules shaped like the real ones."""
+import sys
+import types
+from pathlib import Path
+
+from roughcut import transcribe as tr
+from roughcut.config import Settings
+
+
+def test_mlx_backend_parses_words_and_drops_silent_hallucinations(monkeypatch):
+    calls = {}
+
+    def fake_transcribe(audio, **kw):
+        calls.update(kw)
+        return {"language": "en", "segments": [
+            {"no_speech_prob": 0.1, "avg_logprob": -0.2, "words": [
+                {"word": " Hey", "start": 0.5, "end": 0.8, "probability": 0.9},
+                {"word": " um,", "start": 0.9, "end": 1.1, "probability": 0.8}]},
+            {"no_speech_prob": 0.9, "avg_logprob": -1.5, "words": [
+                {"word": " Thanks for watching!", "start": 5.0, "end": 6.0, "probability": 0.3}]},
+        ]}
+
+    monkeypatch.setitem(sys.modules, "mlx_whisper", types.SimpleNamespace(transcribe=fake_transcribe))
+    t = tr.transcribe(Path("a.wav"), Path("a.mov"), Settings(transcriber="mlx"))
+    assert [w.text for w in t.words] == ["Hey", "um,"]
+    assert calls["path_or_hf_repo"] == "mlx-community/whisper-large-v3-turbo"
+    assert calls["word_timestamps"] is True and "um" in calls["initial_prompt"].lower()
+
+
+def test_faster_whisper_backend(monkeypatch):
+    W = types.SimpleNamespace
+    seg = W(no_speech_prob=0.05, avg_logprob=-0.3,
+            words=[W(word=" okay", start=1.0, end=1.3, probability=0.95), W(word=" ", start=1.3, end=1.3, probability=1)])
+
+    class Model:
+        def __init__(self, name, device, compute_type):
+            self.name = name
+
+        def transcribe(self, path, **kw):
+            assert kw["word_timestamps"] and kw["vad_filter"]
+            return iter([seg]), W(language="en")
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=Model))
+    tr._FW_CACHE.clear()
+    t = tr.transcribe(Path("a.wav"), Path("a.mov"), Settings(transcriber="faster-whisper"))
+    assert [w.text for w in t.words] == ["okay"] and t.language == "en"
+
+
+def test_clean_drops_whisper_loops_and_voiceless_low_confidence():
+    words = [tr.Word("hello", 0, 0.5, 0.9), tr.Word("ghost", 10, 10.5, 0.2)] + \
+            [tr.Word("thank you", 20 + k, 20.5 + k, 0.9) for k in range(3)]
+    t = tr.Transcript(words=words, segments=[[0], [1], [2], [3], [4]])
+    c = tr.clean(t, vad_speech=[(0, 1), (19.5, 23)])
+    assert [w.text for w in c.words] == ["hello", "thank you", "thank you"]

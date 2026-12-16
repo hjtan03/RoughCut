@@ -220,3 +220,16 @@ def test_style_reference_from_file(footage, tmp_path):
     assert list((d / "sheets").glob("opening_*.jpg"))
     prof = build_profile(ws)
     assert prof["targets"]["pacing.median_shot"] > 0
+
+
+def test_left_out_reel_is_exact_and_needs_no_ffmpeg_text_filter(built):
+    """The reel's labels are drawn with Pillow: Homebrew's ffmpeg has no drawtext filter."""
+    import roughcut.deliver as deliver
+    src = Path(deliver.__file__).read_text()
+    assert "drawtext" not in src
+    ws, _ = built
+    reel = ws / "projects" / "trip" / "out" / "v1" / "Trip_Day_1_left_out.mp4"
+    probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,duration", "-of", "json",
+                            str(reel)], capture_output=True, text=True).stdout
+    d = {s["codec_type"]: float(s["duration"]) for s in json.loads(probe)["streams"]}
+    assert d["video"] == pytest.approx(d["audio"], abs=0.05)

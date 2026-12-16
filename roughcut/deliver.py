@@ -191,18 +191,43 @@ def unused_ranges(project, tl: Timeline, min_len: float = 1.0) -> list[tuple[obj
     return out
 
 
+def _text_png(text: str, path: Path, size: int, fg: tuple, bg: tuple, canvas: str | None = None) -> None:
+    """A small RGBA image of text on a rounded box (rendered with Pillow, so ffmpeg needs no text filter).
+    `canvas`: lay the image out for this (longer) text, so a sequence of images keeps one fixed size;
+    ffmpeg's overlay stops if a still-image input changes size mid-stream."""
+    from PIL import Image, ImageDraw
+
+    from .fonts import load_font
+
+    font = load_font("Menlo", size) if _has_font("Menlo") else load_font("DejaVu Sans Mono", size)
+    x0, y0, x1, y1 = font.getbbox(canvas or text)
+    pad = max(4, size // 3)
+    img = Image.new("RGBA", (x1 - x0 + 2 * pad, y1 - y0 + 2 * pad), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([0, 0, img.width - 1, img.height - 1], radius=pad, fill=bg)
+    d.text((pad - x0, pad - y0), text, font=font, fill=fg)
+    img.save(path)
+
+
+def _has_font(name: str) -> bool:
+    from .fonts import find_font
+    return find_font(name) is not None
+
+
+REEL_FPS = 30
+COUNTER_FPS = 2  # the running source time updates every 0.5 s
+
+
 def render_cut_reel(project, tl: Timeline, out: Path, height: int = 360, encoder: str = "auto",
                     max_total: float = 3600.0) -> Path | None:
-    """Everything left out, back to back, each part labelled `C003 · 1:23.4–1:31.0` so you can ask for it back."""
-    from .fonts import find_font
-
+    """Everything left out, back to back. Each part shows `C003 · 12.4s–20.1s` at the top and the running
+    source time at the bottom, so you can ask for any moment back by clip + time."""
     ranges = unused_ranges(project, tl)
     if not ranges:
         return None
     seg_dir = project.workspace.cache_dir / "reel_segments"
     seg_dir.mkdir(parents=True, exist_ok=True)
     width = int(round(height * 16 / 9 / 2) * 2)
-    font = find_font("DejaVu Sans Mono") or find_font("Menlo") or find_font(None)
     segs = []
     total = 0.0
     for src, a, b in ranges:
@@ -210,27 +235,42 @@ def render_cut_reel(project, tl: Timeline, out: Path, height: int = 360, encoder
             break
         cache = SourceCache(project, src)
         video = cache.proxy or Path(src.path)
-        label = f"{src.id} · {a:.1f}s–{b:.1f}s ({fmt_seconds(a)}–{fmt_seconds(b)})".replace(":", r"\:")
-        key = _segment_key("reel", str(video), a, b, width, height, SEG_VERSION)
+        key = _segment_key("reel", str(video), a, b, width, height, SEG_VERSION, "pil-labels-5")
         f = seg_dir / f"{key}.mov"
         if not f.is_file():
-            draw = (f"drawtext=fontfile='{font}':text='{label}':x=12:y=12:fontsize={height // 18}:fontcolor=yellow:"
-                    f"box=1:boxcolor=black@0.7:boxborderw=6," if font else "")
-            draw += (f"drawtext=fontfile='{font}':text='%{{pts\\:hms}}':x=12:y=h-th-12:fontsize={height // 22}:"
-                     f"fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=4" if font else "null")
-            vf = (f"scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,"
-                  f"setsar=1,fps=30,setpts=PTS-STARTPTS+{a}/TB,{draw},setpts=PTS-STARTPTS")
-            if not font:
-                vf = vf.replace(",null", "")
-            cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{a:.3f}", "-i", str(video)]
-            if src.info.has_audio:
-                cmd += ["-map", "0:v:0", "-map", "0:a:0"]
-            else:
-                cmd += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-map", "0:v:0", "-map", "1:a:0"]
-            n = max(1, int(round((b - a) * 30)))
-            cmd += ["-t", f"{b - a + 0.5:.3f}", "-vf", vf + f",trim=end_frame={n}", *h264_args(encoder, 30), *PCM,
-                    "-af", f"apad,atrim=0:{n / 30:.6f}", "-dn", "-map_metadata", "-1", str(f)]
-            run(cmd)
+            n = max(1, int(round((b - a) * REEL_FPS)))
+            with tempfile.TemporaryDirectory(prefix="roughcut_reel_lbl_") as tmp:
+                td = Path(tmp)
+                _text_png(f"{src.id} · {a:.1f}s–{b:.1f}s  ({fmt_seconds(a)}–{fmt_seconds(b)})", td / "head.png",
+                          height // 18, (255, 220, 0, 255), (0, 0, 0, 180))
+                steps = int((b - a) * COUNTER_FPS) + 2  # always outlasts the footage; the footage ends the segment
+                texts = [f"{src.id} {a + k / COUNTER_FPS:.1f}s" for k in range(steps)]
+                widest = max(texts, key=len)
+                for k, text in enumerate(texts):
+                    _text_png(text, td / f"c{k:05d}.png", height // 22, (255, 255, 255, 255), (0, 0, 0, 160),
+                              canvas=widest)
+                # The base is cut to exactly n frames first; both overlays end with it (shortest=1), so the
+                # looping header / counter images can never extend the segment past the footage.
+                # The footage is cut to exactly n frames, and both overlays end with it (shortest=1): overlay
+                # otherwise runs until its longest input ends.
+                # The label inputs deliberately outlast the footage and the result is cut to exactly n frames at
+                # the very end. (Ending an overlay on its shortest input drops the last frame or two.)
+                fc = (f"[0:v]scale={width}:{height}:force_original_aspect_ratio=decrease,"
+                      f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={REEL_FPS},setpts=PTS-STARTPTS,"
+                      f"trim=end_frame={n}[base];"
+                      f"[base][1:v]overlay=12:12:eof_action=repeat[h];"
+                      f"[h][2:v]overlay=12:H-h-12:eof_action=repeat,trim=end_frame={n}[v]")
+                cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{a:.3f}", "-t", f"{b - a + 0.5:.3f}", "-i", str(video),
+                       "-loop", "1", "-framerate", str(REEL_FPS), "-i", str(td / "head.png"),
+                       "-framerate", str(COUNTER_FPS), "-i", str(td / "c%05d.png")]
+                if src.info.has_audio:
+                    amap = "0:a:0"
+                else:
+                    cmd += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
+                    amap = "3:a:0"
+                cmd += ["-filter_complex", fc, "-map", "[v]", "-map", amap, *h264_args(encoder, 30), *PCM,
+                        "-af", f"apad,atrim=0:{n / REEL_FPS:.6f}", "-dn", "-map_metadata", "-1", str(f)]
+                run(cmd)
         segs.append(f)
         total += b - a
     with tempfile.TemporaryDirectory(prefix="roughcut_reel_") as tmp:

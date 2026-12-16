@@ -33,9 +33,6 @@ def run_checks(ws: Workspace | None) -> bool:
         _line("prores_ks" in enc, "ProRes 4444 encoder (labels)", "" if "prores_ks" in enc else "your ffmpeg lacks prores_ks")
         good &= "prores_ks" in enc
         _line(True, "preview encoder", "h264_videotoolbox (hardware)" if "h264_videotoolbox" in enc else "libx264")
-        filters = subprocess.run(["ffmpeg", "-hide_banner", "-filters"], capture_output=True, text=True).stdout
-        _line(" drawtext " in filters, "drawtext filter (left-out reel labels)",
-              "" if " drawtext " in filters else "reinstall ffmpeg with freetype; reel will have no labels")
 
     from .config import Settings
     from . import transcribe as tr

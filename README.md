@@ -1,179 +1,134 @@
 # RoughCut
 
-A local macOS CLI that turns a folder of raw footage into a clean rough cut
-you drop into DaVinci Resolve. It only removes the boring/dead material —
-silence, filler words, repeated takes, and (optionally) overly long static
-b-roll shots — and hands off a cut list. All creative decisions (pacing,
-music, color, final polish) stay in Resolve.
+AI-assisted rough cuts of travel vlogs, delivered as a DaVinci Resolve timeline you keep editing.
 
-**Non-goals:** no full auto-edit, no music/transitions/color/render. Source
-media is never modified, moved, or re-encoded — cuts are frame-accurate
-references into the originals.
+**Claude Code makes the editorial decisions. RoughCut does everything that has to be exact.**
+Claude reads your footage as transcripts and contact sheets, asks what the episode is about,
+proposes a storyboard, and writes an edit plan. RoughCut turns that plan into a frame-accurate
+FCPXML timeline for Resolve (free or Studio). Every cut stays on your original files, labels are
+clips on V2 you can move, and captions are a subtitle track. Nothing is baked in.
 
-## How it decides what to cut
+Your taste comes from vlogs you love: give it YouTube links and it measures their pacing, punch-ins,
+black beats, loudness and how much is talking vs music, and Claude studies their contact sheets for
+typography, captions and graphics. The edit is then checked against that blended profile.
 
-Every clip is transcribed locally (faster-whisper, word-level timestamps),
-then run through independent detectors:
+```
+footage folder ──► roughcut ingest ──► footage.md + contact sheets ──► Claude reads, asks, storyboards
+                     (whisper, cuts,                                           │
+                      pauses, proxies)                                         ▼
+Resolve ◄── timeline.fcpxml + .srt + labels/ ◄── roughcut build ◄── plan.json (what, where, why)
+   + preview.mp4, left_out.mp4, report.md (style check vs your taste, warnings, import steps)
+```
 
-| Detector | What it flags | Action |
-|---|---|---|
-| Silence | dead-air gaps longer than a threshold | cut, with a padding guard-band so word onsets/offsets are never clipped |
-| Filler words | um/uh/like/you know/etc. from the transcript | cut if the ASR was confident it heard the word, otherwise flagged for review |
-| Duplicate takes | near-identical sentences repeated in the same clip (false starts / re-recordings) | earlier takes cut if similarity is high, the **last** take is always kept |
-| Long shots | static b-roll shots longer than a max length (PySceneDetect) | **always flagged, never auto-cut** — just a suggestion to trim manually in Resolve |
+## How the pieces fit
 
-A clip is classified as **talking-head** (gets filler-word + duplicate-take
-detection) or **b-roll** (gets long-shot detection) automatically, based on
-what fraction of its duration has transcribed speech — no manual sorting
-into folders required. Silence detection runs on every clip either way.
+- **Your footage** stays where it is (any folder, any number of cameras). RoughCut only reads it.
+- **A workspace** (e.g. `~/Vlogs`) holds your taste, your projects and a cache. You open Claude Code there.
+- **This repo** is installed once as the `roughcut` command plus a Claude Code skill. The skill is
+  what teaches Claude Code the workflow; the command is what Claude runs.
+- Claude Code can't watch video, so ingest turns footage into things it can read: word-level
+  transcripts with pauses, camera cuts and loud moments marked, and labelled contact sheets.
 
-**Low-confidence decisions are never silently removed.** Anything below the
-cut-confidence threshold is kept in the rough cut but flagged: it shows up
-in `cut_report.md` under "Needs Review" *and* as a yellow marker at that
-point on the FCPXML timeline, so it's visible right on the clip in Resolve.
-Pass `--conservative` to raise every threshold at once and bias toward
-flagging over cutting.
-
-## Setup
+## Install (macOS, Apple Silicon)
 
 ```bash
-# 1. ffmpeg (proxy render + audio extraction only — never used to touch source media)
-brew install ffmpeg
-
-# 2. Python env
-python3.11 -m venv .venv
-source .venv/bin/activate
-pip install -e ".[dev]"
+brew install ffmpeg yt-dlp
+git clone https://github.com/hjtan03/RoughCut && cd RoughCut
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e ".[mlx]"            # mlx-whisper runs transcription on the Apple GPU
+roughcut skill install              # makes the skill available to Claude Code
+roughcut init ~/Vlogs && cd ~/Vlogs
+roughcut doctor
 ```
 
-The first run of `roughcut process` downloads the faster-whisper model
-(`small` by default, ~500MB) from Hugging Face and caches it under
-`~/.cache/huggingface` — after that it's fully offline.
+Intel Macs / Linux: `pip install -e ".[whisper]"` (faster-whisper) instead of `[mlx]`. The first
+transcription downloads the Whisper model (`large-v3-turbo`, ~1.5 GB) once.
 
-## Usage
+Label presets look best with these free fonts installed: Playfair Display, Fredoka, Caveat, Jost
+(fonts.google.com). Missing fonts fall back to a system font and `doctor`/the report say so.
+
+## Use it with Claude Code
 
 ```bash
-roughcut process /path/to/footage/folder --output ./output
+cd ~/Vlogs && claude
 ```
 
-Produces in `./output`:
+> Learn my style from these: https://youtu.be/… https://youtu.be/…
 
-- `rough_cut.fcpxml` — import into DaVinci Resolve (File → Import → Timeline).
-  References the original media files at their original paths/timecodes —
-  relink to the originals in Resolve for full quality, no re-encoding.
-- `rough_cut.edl` — CMX3600 EDL fallback, for tools that don't read FCPXML
-  (note: EDL has no concept of full file paths, only reel names, so it's
-  strictly a fallback to the FCPXML).
-- `rough_cut_proxy.mp4` — low-res concatenation of the kept ranges, for a
-  quick sanity-check scrub before opening Resolve.
-- `cut_report.md` — every cut, why, with timestamps, plus a "Needs Review"
-  section for anything flagged instead of auto-cut.
+> Edit my Taipei trip, the footage is in ~/Movies/Taipei 2026. About 15 minutes.
 
-### Overriding thresholds
+Claude runs `ingest`, reads everything, asks its questions, shows a storyboard, writes the plan, builds,
+checks its own cuts on contact sheets, and tells you where the timeline is. Then:
 
-Either flags:
+> 3:12 is too long, and bring back the bit where Sam drops the boba
 
-```bash
-roughcut process ./footage --output ./output \
-  --min-silence-duration 0.5 \
-  --max-shot-length 6 \
-  --duplicate-similarity-threshold 0.85 \
-  --filler-words "um,uh,like,you know,so yeah" \
-  --whisper-model medium \
-  --conservative
-```
+It maps your times back to the plan (`roughcut where`), edits and rebuilds into a new version folder.
 
-...or a config file (`roughcut process ./footage --config myconfig.toml`):
+## Import into Resolve
 
-```toml
-min_silence_duration = 0.5
-max_shot_length = 6.0
-duplicate_similarity_threshold = 0.85
-filler_words = ["um", "uh", "like", "you know"]
-whisper_model = "medium"
-conservative = false
-```
+**File → Import → Timeline…**, pick `out/vN/<title>.fcpxml`, keep *Automatically import source
+clips into media pool* ticked. Captions: **File → Import → Subtitle…**, pick the `.srt` and drop it at
+the start of the timeline. `report.md` in the same folder lists anything to check.
 
-CLI flags take precedence over the config file, which takes precedence over
-built-in defaults. See `roughcut/config.py` for the full list of tunable
-fields (silence, filler, duplicate-take, scene-detection, classification,
-whisper, and proxy-render settings).
+## Commands
 
-### Clip ordering
+| | |
+|---|---|
+| `roughcut init <dir>` | create a workspace |
+| `roughcut doctor` | check ffmpeg, transcription, fonts, yt-dlp, skill |
+| `roughcut new <project> <folders…>` | create a project (clips ordered by capture time across cameras); run again to add footage |
+| `roughcut ingest <project>` | transcribe + analyse every clip (cached per file) |
+| `roughcut pack <project>` | `analysis/footage.md` + contact sheets |
+| `roughcut draft <project>` | heuristic plan: all talking (retakes dropped), b-roll trimmed |
+| `roughcut check <project>` | validate the plan, warnings, style check; writes nothing |
+| `roughcut build <project>` | FCPXML, captions, labels, chapters, preview, left-out reel, report → `out/vN/` |
+| `roughcut where <project> <time>` | which plan item / source clip / words are at a time in the edit |
+| `roughcut frames <project>` | contact sheets of every cut, for checking by eye |
+| `roughcut style add <link\|file>` / `style build` / `style list` / `style weight` | learn taste from references |
+| `roughcut taste show\|add\|rm\|keys\|style\|lint` | your rules and label styles |
+| `roughcut process <folder>` | no-AI one-shot: new + ingest + draft + build |
+| `roughcut clean [--all]` | delete preview/reel render caches (and analysis no project uses) |
 
-Clips are assembled in sorted file-path order (folder is scanned
-recursively). Name your source files so alphabetical order matches shooting
-order (most camera auto-naming already does this).
+## What the build guarantees
 
-## Known limitations
+- Cuts land on the quietest frame near the requested time, never inside a word.
+- Pauses ≥ 0.45 s and true fillers (um, uh, er, hmm) inside talking are removed; laughs and other
+  loud reactions are kept. Words like "like" or "you know" are never auto-removed.
+- A range that crosses a camera cut inside a file is split there; slivers of the neighbouring shot
+  and camera flashes never get through; a cut edge within a frame of a camera cut snaps onto it.
+- Jump cuts in talking alternate 100% / punch-in (scale from your taste).
+- Labels, captions and markers are anchored to source time, so they follow the edit and never appear
+  before the words they belong to.
+- Exact rational frame math: mixed frame rates, drop-frame timecode and embedded start timecode are
+  handled; spine items are frame-contiguous with no drift. Variable-frame-rate phone clips are
+  conformed to their nominal rate.
+- FCPXML 1.9 that validates against Apple's DTD; every build is self-checked before it's written.
+- Builds never overwrite: `out/v1`, `out/v2`, …
 
-- **FCPXML adapter scope**: `rough_cut.fcpxml` is generated via the
-  community-maintained `otio-fcpx-xml-adapter`, which explicitly doesn't
-  implement the full FCPXML spec (no transitions/effects — irrelevant here
-  since RoughCut doesn't add any). It also emits some inert, unreferenced
-  `<asset-clip>` resource declarations alongside the real timeline `<spine>`;
-  these don't affect the actual cut list but are a known quirk of this
-  adapter. **Always test-import the first FCPXML from a new setup into
-  Resolve and confirm clips + audio look right before archiving anything.**
-- **Proxy timing**: `rough_cut_proxy.mp4` is a disposable low-res preview —
-  its concatenation can drift by a couple hundred milliseconds across many
-  short segments. `rough_cut.fcpxml` is the frame-accurate source of truth.
-  (Portrait and landscape source clips are automatically padded to a common
-  resolution so mixed-orientation footage concatenates safely.)
-- **Scene detection** (PySceneDetect) needs actual visual content changes;
-  it won't fire correctly on completely static test patterns without scene
-  cuts, and its threshold may need tuning per camera/lighting setup.
-- **Corrupt/unreadable source files** are skipped (with a warning and a
-  "Skipped files" section in the report) rather than aborting the whole run.
-- **Mixed frame rates across source clips**: the FCPXML handles this
-  correctly per-clip, but the EDL fallback is a single-project-rate format by
-  nature — it uses the first clip's fps for the whole timeline, so clips shot
-  at a different rate will have incorrect EDL timecodes (a warning is logged
-  when this happens). Treat the FCPXML as authoritative in mixed-rate folders.
-- **Duplicate-take detection is per-clip only**, matching the "repeated takes
-  within a clip" scope — if you start a new source file per take, RoughCut
-  won't compare across separate files.
+## Limits
 
-## Sample/test footage
+- Claude sees frames and transcripts, not motion or audio quality. It can't judge music, voice tone or
+  anything that happens between sampled frames; the preview is for you to watch.
+- Labels are rendered as ProRes 4444 clips (3–5 MB per second at 1080p) into `projects/<name>/labels/`,
+  shared by every build of that project. Style changes need a rebuild, or restyle them in Resolve.
+- Audio crossfades, the final mix and colour happen in Resolve. Music is placed at a fixed gain; duck it
+  under talking in Fairlight.
+- FCPXML import is tested against the spec and the DTD, not against every Resolve version: import
+  the first timeline from a new setup and spot-check a few cuts before going further.
+- Photos and stills in the footage folder are not used yet.
 
-`samples/generate_samples.sh` synthesizes a couple of short local test
-clips (macOS `say` for speech + `ffmpeg` lavfi color sources — no external
-media) covering silence gaps, a filler word, a repeated false-start take,
-and long static b-roll shots:
-
-```bash
-./samples/generate_samples.sh          # writes samples/raw/*.mp4
-roughcut process samples/raw --output samples/output
-cat samples/output/cut_report.md
-```
-
-## Tests
+## Development
 
 ```bash
 pip install -e ".[dev]"
-pytest tests/
+pytest                                   # unit + end-to-end on synthesized footage (needs `say` or espeak-ng)
+ROUGHCUT_FCPXML_DTD=/path/FCPXMLv1_9.dtd pytest tests/test_e2e.py   # also validate against Apple's DTD
+python samples/make_test_footage.py samples/raw                    # test clips with true word timings
 ```
 
-Unit tests cover the detector/assembly logic directly (no real media
-needed); the sample flow above is the end-to-end check.
-
-## Project layout
-
-```
-roughcut/
-  models.py         clip + transcript + keep/cut/review data model
-  config.py         defaults + config file/CLI override merging
-  media.py          ffprobe/ffmpeg helpers (probe, audio extraction)
-  transcription.py  faster-whisper wrapper, word-level timestamps + confidence
-  classify.py       talking-head vs b-roll classification
-  silence.py        WebRTC VAD dead-air detection + guard-band padding
-  fillers.py        filler-word matching with confidence-gated cut/review
-  duplicates.py     duplicate/false-start take detection (keeps last take)
-  scenes.py         PySceneDetect long-shot flagging (b-roll, flag-only)
-  assembly.py       merges all detector decisions into KEEP/CUT/REVIEW ranges
-  export.py         builds the OTIO timeline, exports FCPXML + EDL
-  proxy.py          ffmpeg low-res preview render
-  report.py         markdown cut report
-  pipeline.py       orchestrates the full run
-  cli.py            `roughcut process ...`
-```
+Layout: `media` (probe, proxies) · `audio` (voice-band energy, VAD) · `transcribe` (mlx / faster-whisper /
+sidecar) · `shots` (camera cuts, flashes, punch-ins) · `analyze` (cached per file) · `pack` (footage.md,
+sheets) · `plan` (schema) · `build` (snapping, tightening, punch-ins, anchors, frame math) · `draft`
+(heuristic plan, retakes) · `fcpxml` · `overlays` (labels) · `deliver` (srt, chapters, preview, reel) ·
+`style` / `taste` / `metrics` (references, rules, style check) · `report` · `pipeline` / `cli` ·
+`skill_data/roughcut` (the Claude Code skill).

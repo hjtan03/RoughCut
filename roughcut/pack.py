@@ -1,0 +1,201 @@
+"""Turn the analysis into something an editor (Claude or you) can read quickly:
+
+- `analysis/footage.md`: every clip's transcript with times in seconds, pauses,
+  camera cuts, loud non-speech moments, and low-confidence words marked `word?`.
+- `analysis/sheets/<id>_NN.jpg`: contact sheets, one frame per shot plus one
+  every few seconds in long shots, each labelled with its time and the words
+  being said at that moment.
+"""
+from __future__ import annotations
+
+import logging
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from pathlib import Path
+
+from PIL import Image, ImageDraw
+
+from . import media
+from .analyze import Analysis, SourceCache, load_analysis
+from .fonts import load_font
+from .project import Project, Source
+from .timebase import fmt_seconds
+from .transcribe import Word
+
+log = logging.getLogger("roughcut")
+
+UTTERANCE_GAP = 0.6
+SHOW_PAUSE = 0.6
+
+
+def pack(project: Project, every: float = 4.0, sheets: bool = True) -> Path:
+    out = project.analysis_dir
+    (out / "sheets").mkdir(parents=True, exist_ok=True)
+    lines = [f"# Footage: {project.name}", "",
+             "Times are seconds from the start of each file (use them directly in plan.json).",
+             "`word?` = low ASR confidence (check before quoting). `‖ 1.8s` = pause. "
+             "`♪` = loud moment with no speech (laugh, cheer, music, traffic). `── cut ──` = camera cut inside the file.",
+             ""]
+    total = 0.0
+    talk = 0.0
+    index = ["| clip | file | length | speech | shots | starts with |", "|---|---|---|---|---|---|"]
+    body: list[str] = []
+    for src in project.sources:
+        if src.missing:
+            body += [f"## {src.id} — {src.name} (MISSING: file moved or deleted)", ""]
+            index.append(f"| {src.id} | {src.name} | missing | | | |")
+            continue
+        a = load_analysis(project, src)
+        total += a.duration
+        talk += a.speech_ratio * a.duration
+        sheet_paths = make_sheets(project, src, a, every) if sheets else []
+        body += clip_section(src, a, [p.relative_to(project.root).as_posix() for p in sheet_paths])
+        first = " ".join(w.text for w in a.words[:9])
+        index.append(f"| {src.id} | {src.name} | {fmt_seconds(a.duration)} | {a.speech_ratio:.0%} | {len(a.shots)} | "
+                     f"{('“' + first + '…”') if first else '(no speech)'} |")
+    lines += [f"{len(project.sources)} clips · {fmt_seconds(total)} total · {fmt_seconds(talk)} of speech", "",
+              *index, "", *body]
+    path = out / "footage.md"
+    path.write_text("\n".join(lines))
+    return path
+
+
+def clip_section(src: Source, a: Analysis, sheets: list[str]) -> list[str]:
+    info = src.info
+    when = ""
+    if info.creation_time:
+        try:
+            when = datetime.fromisoformat(info.creation_time).strftime("%Y-%m-%d %H:%M UTC · ")
+        except ValueError:
+            pass
+    fps = float(info.fps)
+    flags = []
+    if info.width < info.height:
+        flags.append("portrait")
+    if info.variable_rate:
+        flags.append("VFR")
+    if not info.has_audio:
+        flags.append("no audio")
+    dark = [s for s in a.shots if s.luma < 35]
+    head = (f"{when}{a.duration:.1f}s ({fmt_seconds(a.duration)}) · {fps:.3f} fps · {info.width}x{info.height}"
+            f" · speech {a.speech_ratio:.0%} · {len(a.shots)} shot{'s' if len(a.shots) != 1 else ''}")
+    if flags:
+        head += " · " + ", ".join(flags)
+    out = [f"## {src.id} — {src.name}", head]
+    if sheets:
+        out.append("sheets: " + ", ".join(sheets))
+    if dark:
+        out.append("dark shots: " + ", ".join(f"{s.start:.1f}–{s.end:.1f}" for s in dark))
+    out.append("")
+    out += timeline_lines(a)
+    out.append("")
+    return out
+
+
+def timeline_lines(a: Analysis) -> list[str]:
+    """Merge utterances, pauses, cuts and loud events into one chronological list."""
+    events: list[tuple[float, int, str]] = []
+    for i, shot in enumerate(a.shots):
+        motion = "still" if shot.motion < 2 else ("moving" if shot.motion < 8 else "fast motion")
+        desc = f"shot {i + 1}: {shot.start:.1f}–{shot.end:.1f}s, {motion}, brightness {shot.luma:.0f}"
+        if i == 0:
+            if len(a.shots) > 1:
+                events.append((0.0, -1, f"── {desc} ──"))
+            continue
+        events.append((shot.start, 0, f"── cut {shot.start:.2f} · {desc} ──"))
+    for s, e, db in a.loud:
+        events.append((s, 1, f"   ♪ {s:.1f}–{e:.1f} loud, no speech ({db:.0f} dB)"))
+    utts = utterances(a.words, a.transcript.segments)
+    prev_end = None
+    for utt in utts:
+        start, end = utt[0].start, utt[-1].end
+        if prev_end is not None and start - prev_end >= SHOW_PAUSE:
+            events.append((prev_end + 0.001, 2, f"   ‖ {start - prev_end:.1f}s"))
+        text = " ".join(_word(w) for w in utt)
+        events.append((start, 3, f"[{start:.2f}–{end:.2f}] {text}"))
+        prev_end = end
+    if not utts:
+        events.append((0.0, -2, "(no speech)"))
+    events.sort(key=lambda e: (e[0], e[1]))
+    return [e[2] for e in events]
+
+
+def _word(w: Word) -> str:
+    return f"{w.text}?" if w.prob < 0.5 else w.text
+
+
+def utterances(words: list[Word], segments: list[list[int]], gap: float = UTTERANCE_GAP) -> list[list[Word]]:
+    """Group words into utterances: split on ASR segment boundaries and on pauses >= gap."""
+    seg_of = {}
+    for k, seg in enumerate(segments):
+        for i in seg:
+            seg_of[i] = k
+    out: list[list[Word]] = []
+    for i, w in enumerate(words):
+        if out and (w.start - words[i - 1].end < gap) and seg_of.get(i) == seg_of.get(i - 1):
+            out[-1].append(w)
+        else:
+            out.append([w])
+    return out
+
+
+def sample_times(a: Analysis, every: float) -> list[float]:
+    """One frame per shot (its middle), plus one every `every` seconds within long shots."""
+    times: list[float] = []
+    for shot in a.shots:
+        d = shot.duration
+        if d <= 0:
+            continue
+        n = max(1, int(d // every))
+        step = d / n
+        times += [shot.start + step * (k + 0.5) for k in range(n)]
+    return [round(min(t, a.duration - 0.05), 2) for t in times]
+
+
+def make_sheets(project: Project, src: Source, a: Analysis, every: float) -> list[Path]:
+    s = project.workspace.settings
+    cache = SourceCache(project, src)
+    video = cache.proxy or Path(src.path)
+    if not src.info.has_video:
+        return []
+    times = sample_times(a, every)
+    per_sheet = s.sheet_columns * s.sheet_rows
+    tw = s.sheet_thumb_width
+    box = (tw, tw * 9 // 16)
+
+    def thumb(t: float):
+        img = media.grab_frames(video, [t], tw)[0]
+        img.thumbnail(box)  # portrait frames fit the same 16:9 cell
+        return img
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        thumbs = list(pool.map(thumb, times))
+    font = load_font(None, 15)
+    small = load_font(None, 13)
+    paths = []
+    for k in range(0, len(times), per_sheet):
+        chunk = list(zip(times[k:k + per_sheet], thumbs[k:k + per_sheet]))
+        th = max(img.height for _, img in chunk)
+        cell_h = th + 40
+        cols = s.sheet_columns
+        rows = (len(chunk) + cols - 1) // cols
+        sheet = Image.new("RGB", (cols * (tw + 6) + 6, rows * (cell_h + 6) + 6), (18, 18, 18))
+        draw = ImageDraw.Draw(sheet)
+        for j, (t, img) in enumerate(chunk):
+            x = 6 + (j % cols) * (tw + 6)
+            y = 6 + (j // cols) * (cell_h + 6)
+            sheet.paste(img, (x + (tw - img.width) // 2, y + (th - img.height) // 2))
+            label = f"{src.id} {t:.1f}s"
+            draw.rectangle([x, y, x + 8 + 9 * len(label), y + 20], fill=(0, 0, 0))
+            draw.text((x + 4, y + 2), label, fill=(255, 220, 0), font=font)
+            said = " ".join(w.text for w in a.words_in(t - 1.2, t + 1.2))
+            if said:
+                said = said if len(said) <= 44 else said[:43] + "…"
+                draw.text((x + 2, y + th + 4), f"“{said}”", fill=(210, 210, 210), font=small)
+            shot = a.shot_at(t)
+            if shot and abs(shot.start - t) < shot.duration / 2 and t - shot.start < every:
+                draw.text((x + 2, y + th + 21), f"shot {shot.start:.1f}–{shot.end:.1f}s", fill=(120, 170, 255), font=small)
+        path = project.analysis_dir / "sheets" / f"{src.id}_{k // per_sheet + 1:02d}.jpg"
+        sheet.save(path, quality=82)
+        paths.append(path)
+    return paths

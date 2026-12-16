@@ -1,6 +1,14 @@
-"""Configuration for the whole pipeline: safe defaults + file/CLI overrides.
+"""Workspace + settings.
 
-Precedence: CLI flags > config file > built-in defaults.
+A workspace is a folder with a `roughcut.toml` at its root (like a git repo).
+It holds your taste (style references + rules), your projects, and the
+analysis cache. Footage can live anywhere; projects point at it.
+
+    my-vlogs/
+      roughcut.toml
+      taste/        taste.json, profile.json, refs/<name>/...
+      projects/     <project>/project.json, plan.json, analysis/, out/
+      .cache/       per-source analysis keyed by file identity
 """
 from __future__ import annotations
 
@@ -11,97 +19,177 @@ from typing import Any
 
 if sys.version_info >= (3, 11):
     import tomllib
-else:
+else:  # pragma: no cover
     import tomli as tomllib
 
-DEFAULT_FILLER_WORDS = [
-    "um", "umm", "uh", "uhh", "er", "erm",
-    "like", "you know", "sort of", "kind of", "i mean",
-]
+CONFIG_NAME = "roughcut.toml"
 
-DEFAULT_VIDEO_EXTENSIONS = (".mp4", ".mov", ".m4v", ".mxf", ".avi", ".mts")
+VIDEO_EXTENSIONS = (".mp4", ".mov", ".m4v", ".mxf", ".mts", ".m2ts", ".avi", ".mkv", ".insv", ".360")
+# Folders that hold derived media, never original footage.
+SKIP_DIR_NAMES = {
+    "cacheclip", "proxymedia", "optimizedmedia", ".gallery", "render cache", "renders",
+    "__macosx", ".cache", "roughcut-out", "out", "analysis",
+}
+# GoPro/DJI low-res sidecars and thumbnails are not footage.
+SKIP_EXTENSIONS = {".lrv", ".thm", ".lrf"}
+
+# Only true disfluencies. Words like "like", "you know", "I mean" are real
+# words most of the time; removing them automatically breaks sentences.
+DEFAULT_FILLERS = ("um", "umm", "uh", "uhh", "uhm", "erm", "er", "hmm", "mm", "mhm", "ah")
+
+# Prompt that nudges Whisper to keep disfluencies instead of cleaning them up.
+DISFLUENCY_PROMPT = "Umm, so, uh, I was like, hmm... okay, um, let's go. Uh, yeah."
 
 
 @dataclass
-class Config:
-    # --- silence / dead air ---
-    min_silence_duration: float = 0.75   # gaps >= this many seconds with no speech are cut candidates
-    vad_aggressiveness: int = 2          # webrtcvad 0 (least aggressive) .. 3 (most aggressive)
-    padding_ms: int = 120                # guard band kept before/after speech so cuts don't clip words
-
-    # --- filler words ---
-    filler_words: list[str] = field(default_factory=lambda: list(DEFAULT_FILLER_WORDS))
-    filler_cut_confidence: float = 0.60  # ASR word-confidence >= this -> auto-cut; below -> flag for review
-
-    # --- duplicate / false-start takes ---
-    duplicate_similarity_threshold: float = 0.82        # rapidfuzz ratio (0..1) -> auto-cut earlier take
-    duplicate_review_similarity_threshold: float = 0.65  # below cut threshold but above this -> flag review
-    duplicate_min_words: int = 3          # ignore very short utterances, too noisy to compare reliably
-    duplicate_utterance_gap: float = 0.5   # pause (s) that splits the transcript into separate utterances
-
-    # --- scene / long shot detection (b-roll only, always flag-only, never auto-cut) ---
-    max_shot_length: float = 8.0
-    scene_detector_threshold: float = 27.0
-
-    # --- clip classification ---
-    speech_coverage_threshold: float = 0.20  # >= this fraction of duration has words -> talking-head pipeline
+class Settings:
+    # --- timeline ---
+    timeline_fps: str = "auto"          # "auto" = most common source rate, or e.g. "30", "29.97", "24"
+    timeline_width: int = 1920
+    timeline_height: int = 1080
+    fcpxml_version: str = "1.9"
 
     # --- transcription ---
-    whisper_model: str = "small"
-    whisper_language: str | None = None   # None = auto-detect
+    transcriber: str = "auto"           # auto | mlx | faster-whisper | sidecar | none
+    whisper_model: str = "large-v3-turbo"
+    whisper_language: str | None = None  # None = auto-detect
     whisper_device: str = "auto"
     whisper_compute_type: str = "int8"
+    keep_disfluencies: bool = True
 
-    # --- proxy render ---
-    proxy_height: int = 480
-    proxy_crf: int = 28
-    proxy_preset: str = "veryfast"
+    # --- pause tightening / cut snapping ---
+    min_pause: float = 0.45             # pauses inside talking at least this long get removed
+    pause_keep: float = 0.12            # breath kept on each side of a removed pause
+    lead_in: float = 0.10               # kept before the first word of a talking item
+    tail_out: float = 0.18              # kept after its last word
+    snap_window: float = 0.30           # search window for the quietest cut frame
+    min_piece: float = 0.30             # tightened pieces shorter than this merge into neighbours
+    min_shot: float = 0.75              # shorter shots get a warning (flash risk)
+    sliver: float = 0.20                # source left before/after a camera cut that is trimmed off
+    fillers: list[str] = field(default_factory=lambda: list(DEFAULT_FILLERS))
+    filler_min_confidence: float = 0.50
 
-    # --- misc ---
-    conservative: bool = False
-    video_extensions: tuple[str, ...] = DEFAULT_VIDEO_EXTENSIONS
+    # --- punch-ins ---
+    punch_scale: float = 1.12
 
-    def resolved(self) -> "Config":
-        """Return a copy with --conservative adjustments applied, if enabled."""
-        if not self.conservative:
-            return self
-        new_cut_threshold = min(0.97, self.duplicate_similarity_threshold + 0.10)
-        return replace(
-            self,
-            min_silence_duration=self.min_silence_duration * 1.5,
-            padding_ms=int(self.padding_ms * 1.5),
-            filler_cut_confidence=min(0.95, self.filler_cut_confidence + 0.20),
-            duplicate_similarity_threshold=new_cut_threshold,
-            # Capped against the NEW cut threshold (not the pre-adjustment one) so
-            # the review band can never end up above the cut band, which would
-            # make it unreachable in duplicates.py's cut-checked-first if/elif.
-            duplicate_review_similarity_threshold=min(
-                new_cut_threshold,
-                self.duplicate_review_similarity_threshold + 0.10,
-            ),
+    # --- draft heuristics ---
+    retake_similarity: float = 0.82
+    retake_window_s: float = 90.0
+    retake_lookahead: int = 6
+    broll_max: float = 3.5
+    broll_min: float = 0.9
+    dark_luma: float = 22.0
+
+    # --- analysis ---
+    cut_threshold: float = 0.55         # histogram distance for camera cuts (0..2)
+    sheet_columns: int = 6
+    sheet_rows: int = 5
+    sheet_thumb_width: int = 320
+    proxy_height: int = 540
+    video_encoder: str = "auto"         # auto | libx264 | h264_videotoolbox
+
+    # --- output ---
+    preview: bool = True
+    cut_reel: bool = True
+    captions_max_words: int = 6
+    captions_max_seconds: float = 2.6
+
+    # --- paths ---
+    music_dirs: list[str] = field(default_factory=list)
+    font_dirs: list[str] = field(default_factory=list)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "Settings":
+        valid = {f.name for f in fields(cls)}
+        unknown = sorted(set(data) - valid)
+        if unknown:
+            raise ValueError(f"Unknown setting(s) in {CONFIG_NAME}: {', '.join(unknown)}")
+        return cls(**data)
+
+    def merged(self, overrides: dict[str, Any]) -> "Settings":
+        return replace(self, **{k: v for k, v in overrides.items() if v is not None})
+
+
+DEFAULT_TOML = """# RoughCut workspace settings. Every key is optional; these are the defaults.
+
+# Timeline
+timeline_fps = "auto"        # "auto" picks the most common source frame rate
+timeline_width = 1920
+timeline_height = 1080
+
+# Transcription: "auto" uses mlx-whisper on Apple Silicon if installed, else faster-whisper
+transcriber = "auto"
+whisper_model = "large-v3-turbo"
+# whisper_language = "en"
+
+# Pause tightening inside talking shots
+min_pause = 0.45
+pause_keep = 0.12
+
+# Punch-in scale used to hide jump cuts
+punch_scale = 1.12
+
+# Where your licensed music lives (used when a plan asks for music)
+music_dirs = []
+# Extra font folders for on-screen labels
+font_dirs = []
+"""
+
+
+@dataclass
+class Workspace:
+    root: Path
+    settings: Settings
+
+    @property
+    def taste_dir(self) -> Path:
+        return self.root / "taste"
+
+    @property
+    def projects_dir(self) -> Path:
+        return self.root / "projects"
+
+    @property
+    def cache_dir(self) -> Path:
+        return self.root / ".cache"
+
+    def project_dir(self, name: str) -> Path:
+        return self.projects_dir / name
+
+    @classmethod
+    def find(cls, start: Path | None = None) -> "Workspace":
+        here = (start or Path.cwd()).resolve()
+        for candidate in (here, *here.parents):
+            cfg = candidate / CONFIG_NAME
+            if cfg.is_file():
+                return cls.load(candidate)
+        raise WorkspaceNotFound(
+            f"No {CONFIG_NAME} found in {here} or its parents. Run `roughcut init <folder>` first, "
+            "or cd into your RoughCut workspace."
         )
 
     @classmethod
-    def from_file(cls, path: Path) -> "Config":
-        with open(path, "rb") as f:
-            data = tomllib.load(f)
-        return cls.from_dict(data)
+    def load(cls, root: Path) -> "Workspace":
+        cfg = root / CONFIG_NAME
+        data: dict[str, Any] = {}
+        if cfg.is_file():
+            with open(cfg, "rb") as f:
+                data = tomllib.load(f)
+        return cls(root=root.resolve(), settings=Settings.from_dict(data))
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "Config":
-        valid = {f.name for f in fields(cls)}
-        unknown = set(data) - valid
-        if unknown:
-            raise ValueError(f"Unknown config key(s): {', '.join(sorted(unknown))}")
-        if "filler_words" in data:
-            data = dict(data)
-            data["filler_words"] = list(data["filler_words"])
-        if "video_extensions" in data:
-            data = dict(data)
-            data["video_extensions"] = tuple(data["video_extensions"])
-        return cls(**data)
+    def init(cls, root: Path) -> "Workspace":
+        root.mkdir(parents=True, exist_ok=True)
+        cfg = root / CONFIG_NAME
+        if not cfg.exists():
+            cfg.write_text(DEFAULT_TOML)
+        for sub in ("taste/refs", "projects", ".cache"):
+            (root / sub).mkdir(parents=True, exist_ok=True)
+        gitignore = root / ".gitignore"
+        if not gitignore.exists():
+            gitignore.write_text(".cache/\nprojects/*/out/\nprojects/*/analysis/\ntaste/refs/*/video.*\n")
+        return cls.load(root)
 
-    def merged_with_overrides(self, overrides: dict[str, Any]) -> "Config":
-        """Apply only the keys that are not None (i.e. explicitly passed on the CLI)."""
-        clean = {k: v for k, v in overrides.items() if v is not None}
-        return replace(self, **clean)
+
+class WorkspaceNotFound(RuntimeError):
+    pass

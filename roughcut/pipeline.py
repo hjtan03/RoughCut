@@ -1,97 +1,261 @@
-"""Orchestrates the full pipeline: discover clips -> transcribe -> detect ->
-classify -> assemble -> export + render + report.
-
-Source media is only ever read (ffprobe) or decoded to a temp wav for
-analysis -- never modified, moved, or re-encoded in place.
-"""
+"""High-level operations shared by the CLI and tests."""
 from __future__ import annotations
 
+import json
 import logging
+import shutil
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from . import assembly, classify, duplicates, export, fillers, media, proxy, report, scenes, silence, transcription
-from .config import Config
-from .models import Clip, ClipKind, Transcript
+from PIL import Image, ImageDraw
 
-logger = logging.getLogger("roughcut")
+from . import deliver, fcpxml, media, overlays, report, taste
+from .build import Builder, Timeline
+from .config import Workspace
+from .fonts import add_font_dirs, load_font
+from .metrics import timeline_metrics
+from .plan import Plan
+from .project import Project, Source, next_id, sort_key
+from .timebase import fmt_seconds, frames_to_timecode, parse_time
+
+log = logging.getLogger("roughcut")
 
 
-def discover_clips(folder: Path, config: Config) -> list[Path]:
-    return sorted(
-        p for p in folder.rglob("*")
-        if p.is_file() and p.suffix.lower() in config.video_extensions
-    )
-
-
-def build_clip(path: Path, order_index: int, tmp_dir: Path, config: Config) -> Clip:
-    info = media.probe(path)
-    clip = Clip(
-        path=path, duration=info.duration, order_index=order_index,
-        fps=info.fps, has_audio=info.has_audio,
-    )
-
-    if info.has_audio:
-        wav_path = tmp_dir / f"{order_index:04d}_{path.stem}.wav"
-        media.extract_audio_wav(path, wav_path)
-        clip.transcript = transcription.transcribe(wav_path, config)
-        clip.decisions.extend(silence.detect_silence(wav_path, clip.duration, config))
+def new_project(ws: Workspace, name: str, footage: list[Path], order: str = "capture") -> Project:
+    root = ws.project_dir(name)
+    if (root / "project.json").exists():
+        proj = Project.load(ws, name)
     else:
-        clip.transcript = Transcript(words=[])
+        proj = Project(name=name, root=root, workspace=ws, order=order)
+    for f in footage:
+        if str(f.resolve()) not in proj.footage:
+            proj.footage.append(str(f.resolve()))
+    add_sources(proj)
+    return proj
 
-    classify.classify_clip(clip, config)
 
-    if clip.kind == ClipKind.TALKING_HEAD:
-        clip.decisions.extend(fillers.detect_fillers(clip.transcript, config))
-        clip.decisions.extend(duplicates.detect_duplicate_takes(clip.transcript, config))
+def add_sources(proj: Project) -> list[Source]:
+    """(Re)scan the project's footage folders; new files get new ids, existing ids never change."""
+    files = media.discover([Path(p) for p in proj.footage])
+    known = {s.path: s for s in proj.sources}
+    added: list[Source] = []
+    infos = []
+    for f in files:
+        if str(f) in known:
+            continue
+        try:
+            infos.append(media.probe(f))
+        except media.ProbeError as e:
+            log.warning("skipping %s: %s", f.name, e)
+    infos.sort(key=lambda i: sort_key(i, proj.order))
+    for info in infos:
+        src = Source(id=next_id(proj.sources), path=info.path, info=info)
+        proj.sources.append(src)
+        added.append(src)
+    proj.save()
+    return added
+
+
+def ingest(proj: Project, force: bool = False, transcribe: bool = True, proxy: bool = True) -> None:
+    """Analyse every source. Picture work (proxies, cut detection: ffmpeg) runs in the background
+    while transcription (GPU / CPU-heavy) runs in the foreground, one file at a time."""
+    from concurrent.futures import ThreadPoolExecutor
+    from . import transcribe as tr
+    from .analyze import SourceCache, _old_meta, finalize, stage_audio, stage_picture, stage_transcript
+
+    if transcribe and proj.workspace.settings.transcriber != "none":
+        backend = tr.pick_backend(proj.workspace.settings)
+        if backend == "missing":
+            raise tr.TranscriberUnavailable(
+                "No transcription backend installed. On Apple Silicon: `pip install 'roughcut[mlx]'`; "
+                "otherwise `pip install 'roughcut[whisper]'`. Or run with --no-transcribe.")
+    sources = [s for s in proj.sources if not s.missing]
+    for s in proj.sources:
+        if s.missing:
+            log.warning("%s missing: %s", s.id, s.path)
+    olds = {s.id: _old_meta(SourceCache(proj, s), force) for s in sources}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pictures = {s.id: pool.submit(stage_picture, proj, s, olds[s.id], force, proxy) for s in sources}
+        for i, src in enumerate(sources, start=1):
+            log.info("[%d/%d] %s %s (%s)", i, len(sources), src.id, src.name, fmt_seconds(src.info.duration))
+            params = dict(olds[src.id].get("params", {}))
+            feat = stage_audio(proj, src, force)
+            transcript, tp = stage_transcript(proj, src, feat, params, force, transcribe)
+            shots, pp = pictures[src.id].result()
+            if tp is not None:
+                params["transcript"] = tp
+            if pp is not None:
+                params["picture"] = pp
+            finalize(proj, src, feat, transcript, shots, params)
+
+
+def check(proj: Project, plan_path: Path | None = None) -> tuple[Timeline, dict, dict]:
+    """Build the timeline in memory (no files) and compute metrics vs taste."""
+    ws = proj.workspace
+    plan = Plan.load(plan_path or proj.plan_file)
+    settings = taste.apply_to_settings(ws, ws.settings)
+    b = Builder(proj, plan, settings=settings)
+    b.label_styles = taste.load(ws).get("label_styles", {})
+    tl = b.build()
+    eff = taste.effective(ws)
+    return tl, timeline_metrics(tl), eff
+
+
+def build(proj: Project, plan_path: Path | None = None, preview: bool | None = None,
+          reel: bool | None = None, version: str | None = None) -> dict[str, Path | None]:
+    ws = proj.workspace
+    add_font_dirs(ws.settings.font_dirs)
+    plan_path = plan_path or proj.plan_file
+    if not plan_path.is_file():
+        raise FileNotFoundError(f"No plan at {plan_path}. Write one, or run `roughcut draft {proj.name}`.")
+    tl, metrics, eff = check(proj, plan_path)
+    out = proj.out_dir / (version or _next_version(proj))
+    out.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(plan_path, out / "plan.json")
+    tdata = taste.load(ws)
+    styles = tdata.get("label_styles", {})
+
+    # Labels live in one folder per project with content-hashed names: unchanged labels are reused
+    # by every later build, and the FCPXML of every version keeps pointing at files that exist.
+    errors = overlays.render_all(tl, proj.root / "labels", styles)
+    if errors:
+        raise RuntimeError("Could not render labels:\n  " + "\n  ".join(errors))
+    slug = _slug(tl.title)
+    outputs: dict[str, Path | None] = {}
+    outputs["fcpxml"] = fcpxml.write(tl, out / f"{slug}.fcpxml")
+    case = eff["targets"].get("captions.case")
+    outputs["srt"] = deliver.write_srt(tl, out / f"{slug}.srt", case=case if isinstance(case, str) else None)
+    outputs["chapters"] = deliver.write_chapters(tl, out / "chapters.txt")
+    s = ws.settings
+    if preview if preview is not None else s.preview:
+        log.info("rendering preview (%s)…", fmt_seconds(tl.duration))
+        outputs["preview"] = deliver.render_preview(proj, tl, out / f"{slug}_preview.mp4", encoder=s.video_encoder)
+    unused = deliver.unused_ranges(proj, tl)
+    if reel if reel is not None else s.cut_reel:
+        log.info("rendering left-out reel…")
+        outputs["reel"] = deliver.render_cut_reel(proj, tl, out / f"{slug}_left_out.mp4", encoder=s.video_encoder)
+    stats = {
+        "duration": round(tl.duration, 3), "fps": str(tl.rate), "metrics": metrics,
+        "targets": eff["targets"], "warnings": tl.warnings,
+        "elements": [_el_dict(tl, e) for e in tl.elements],
+        "labels": [{"n": o.number, "text": o.text, "at": round(o.tl_start / float(tl.rate), 3),
+                    "dur": round(o.tl_dur / float(tl.rate), 3)} for o in tl.overlays],
+        "captions": [[round(c.start, 3), round(c.end, 3), c.text] for c in tl.captions],
+    }
+    outputs["stats"] = out / "timeline.json"
+    outputs["stats"].write_text(json.dumps(stats, indent=1))
+    outputs["report"] = report.write_report(proj, tl, out / "report.md", outputs, metrics, eff["targets"],
+                                            eff["origin"], unused, overlays.missing_fonts(tl, styles))
+    _latest(proj, out)
+    return outputs
+
+
+def _el_dict(tl: Timeline, e) -> dict:
+    from .build import Black
+
+    d = {"item": e.item, "at": round(e.tl_start / float(tl.rate), 3), "dur": round(e.tl_dur / float(tl.rate), 3)}
+    if isinstance(e, Black):
+        d["black"] = True
     else:
-        clip.decisions.extend(scenes.detect_long_shots(path, config))
+        d.update(clip=e.clip, src_in=round(e.src_in, 3), src_out=round(e.src_out, 3), scale=e.scale,
+                 words=" ".join(w.text for w in e.words))
+    return d
 
-    return clip
+
+def _next_version(proj: Project) -> str:
+    n = 1
+    if proj.out_dir.is_dir():
+        nums = [int(p.name[1:]) for p in proj.out_dir.iterdir() if p.is_dir() and p.name[1:].isdigit() and p.name[0] == "v"]
+        n = max(nums, default=0) + 1
+    return f"v{n}"
 
 
-def process_folder(folder: Path, output_dir: Path, config: Config) -> Path:
-    config = config.resolved()
-    output_dir.mkdir(parents=True, exist_ok=True)
+def _latest(proj: Project, out: Path) -> None:
+    (proj.out_dir / "LATEST").write_text(out.name + "\n")
 
-    paths = discover_clips(folder, config)
-    if not paths:
-        raise ValueError(f"No video files found in {folder} (looked for {config.video_extensions})")
 
-    clips: list[Clip] = []
-    skipped: list[str] = []
-    with TemporaryDirectory(prefix="roughcut_audio_") as tmp:
-        tmp_dir = Path(tmp)
-        for i, path in enumerate(paths):
-            logger.info("[%d/%d] Processing %s", i + 1, len(paths), path.name)
-            try:
-                clips.append(build_clip(path, i, tmp_dir, config))
-            except media.ProbeError as e:
-                logger.warning("Skipping %s: %s", path.name, e)
-                skipped.append(path.name)
+def latest_out(proj: Project) -> Path:
+    f = proj.out_dir / "LATEST"
+    if not f.is_file():
+        raise FileNotFoundError(f"No build yet for {proj.name}. Run `roughcut build {proj.name}`.")
+    return proj.out_dir / f.read_text().strip()
 
-        if not clips:
-            raise ValueError("Every file failed to probe -- nothing to build a rough cut from")
 
-        rates = {c.fps for c in clips}
-        if len(rates) > 1:
-            logger.warning(
-                "Source clips have mixed frame rates (%s). The FCPXML handles this "
-                "correctly per-clip, but the EDL fallback uses a single project rate "
-                "(%.3ffps) and will have incorrect timecodes for other-rate clips -- "
-                "treat the FCPXML as authoritative.",
-                sorted(rates), clips[0].fps,
-            )
+def _slug(title: str) -> str:
+    import re
+    return re.sub(r"[^A-Za-z0-9]+", "_", title).strip("_")[:60] or "roughcut"
 
-        timeline_data = assembly.assemble(clips)
 
-        otio_timeline = export.build_timeline(timeline_data.sequence)
-        export.export_fcpxml(otio_timeline, output_dir / "rough_cut.fcpxml")
-        export.export_edl(otio_timeline, output_dir / "rough_cut.edl", clips[0].fps)
+# ---------------------------------------------------------------- feedback helpers
 
-        logger.info("Rendering proxy preview...")
-        proxy.render_proxy(timeline_data.sequence, output_dir / "rough_cut_proxy.mp4", config)
+def where(proj: Project, when: str, version: str | None = None) -> str:
+    """Map a time in the built edit (as you see it in Resolve or the preview) back to the plan and source."""
+    out = proj.out_dir / version if version else latest_out(proj)
+    data = json.loads((out / "timeline.json").read_text())
+    from fractions import Fraction
+    rate = Fraction(data["fps"])
+    t = parse_time(when, rate)
+    note = ""
+    if t >= data["duration"] and t - 3600 >= 0 and t - 3600 < data["duration"]:
+        t -= 3600  # Resolve timelines usually start at 01:00:00:00
+        note = " (read as an hour-offset Resolve timecode)"
+    for e in data["elements"]:
+        if e["at"] <= t < e["at"] + e["dur"]:
+            if e.get("black"):
+                return f"{when}{note} → item {e['item']} (black beat)"
+            src_t = e["src_in"] + (t - e["at"])
+            line = f"{when}{note} → item {e['item']}: {e['clip']} at {src_t:.2f}s (piece {e['src_in']:.2f}–{e['src_out']:.2f}s"
+            if e.get("scale", 1) > 1.001:
+                line += f", punched {e['scale']:.2f}x"
+            line += ")"
+            if e.get("words"):
+                line += f"\n   words: “{e['words'][:160]}”"
+            near = [lb for lb in data.get("labels", []) if lb["at"] <= t < lb["at"] + lb["dur"]]
+            for lb in near:
+                line += f"\n   label {lb['n']} on screen: “{lb['text']}”"
+            return line
+    return f"{when} is past the end of the edit ({fmt_seconds(data['duration'])})"
 
-    report.write_report(clips, timeline_data, config, folder, output_dir / "cut_report.md", skipped)
 
-    return output_dir
+def cut_frames(proj: Project, version: str | None = None, at: list[float] | None = None,
+               width: int = 320) -> list[Path]:
+    """Contact sheets of the frames just before/after every cut (or given times), taken from the
+    preview, so cut points, flashes, labels and punch-ins can be checked by eye."""
+    out = proj.out_dir / version if version else latest_out(proj)
+    previews = sorted(out.glob("*_preview.mp4"))
+    if not previews:
+        raise FileNotFoundError(f"{out.name} has no preview. Rebuild with --preview.")
+    video = previews[0]
+    data = json.loads((out / "timeline.json").read_text())
+    from fractions import Fraction
+    fd = 1 / float(Fraction(data["fps"]))
+    pairs: list[tuple[str, float]] = []
+    if at:
+        for t in at:
+            pairs += [(f"{t:.2f}s", t)]
+    else:
+        for prev, cur in zip(data["elements"], data["elements"][1:]):
+            c = cur["at"]
+            pairs += [(f"#{prev['item']} end", max(0.0, c - 2 * fd)), (f"#{cur['item']} start", c + fd)]
+    frames = media.grab_frames(video, [t for _, t in pairs], width)
+    font = load_font(None, 14)
+    cols = 6
+    sheets = []
+    qa = out / "qa"
+    qa.mkdir(exist_ok=True)
+    for old in qa.glob("cuts_*.jpg"):
+        old.unlink()
+    per = cols * 5
+    for k in range(0, len(frames), per):
+        chunk = list(zip(pairs[k:k + per], frames[k:k + per]))
+        th = max(f.height for _, f in chunk)
+        sheet = Image.new("RGB", (cols * (width + 4) + 4, ((len(chunk) + cols - 1) // cols) * (th + 24) + 4), (20, 20, 20))
+        d = ImageDraw.Draw(sheet)
+        for j, ((label, t), img) in enumerate(chunk):
+            x, y = 4 + (j % cols) * (width + 4), 4 + (j // cols) * (th + 24)
+            sheet.paste(img, (x, y))
+            tc = frames_to_timecode(int(round(t / fd)), Fraction(data["fps"]))
+            d.text((x + 2, y + th + 4), f"{tc} {label}", fill=(255, 220, 0), font=font)
+        p = qa / f"cuts_{k // per + 1:02d}.jpg"
+        sheet.save(p, quality=85)
+        sheets.append(p)
+    return sheets

@@ -92,6 +92,32 @@ class SourceCache:
         return p if p.is_file() else None
 
 
+ERROR_FILE = "ingest_error.txt"
+
+
+def one_line(exc: BaseException, limit: int = 160) -> str:
+    """The useful last line of an error (ffmpeg puts the reason at the end of a long stderr dump)."""
+    lines = [ln.strip() for ln in str(exc).splitlines() if ln.strip()]
+    text = lines[-1] if lines else type(exc).__name__
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def record_error(project: Project, src: Source, reason: str | None) -> None:
+    """Remember why a source could not be analysed (None clears it)."""
+    f = SourceCache(project, src).p(ERROR_FILE)
+    if reason is None:
+        f.unlink(missing_ok=True)
+    else:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(reason + "\n")
+
+
+def analysis_error(project: Project, src: Source) -> str | None:
+    """Why the last ingest skipped this source, if it did."""
+    f = SourceCache(project, src).p(ERROR_FILE)
+    return f.read_text().strip() if f.is_file() else None
+
+
 def _transcript_params(s: Settings) -> dict:
     return {"transcriber": tr.pick_backend(s), "model": s.whisper_model, "lang": s.whisper_language,
             "disfluency": s.keep_disfluencies}

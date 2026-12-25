@@ -22,7 +22,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from . import timebase
-from .analyze import Analysis, load_analysis, load_audio
+from .analyze import Analysis, analysis_error, load_analysis, load_audio
 from .audio import AudioFeatures
 from .config import Settings
 from .media import MediaInfo, probe
@@ -215,6 +215,10 @@ class Builder:
                 continue
             if src.missing:
                 tl.errors.append(f"item {it.number}: {src.id} file is missing ({src.path})")
+                continue
+            if src.id not in self._analysis and analysis_error(self.p, src):
+                tl.errors.append(f"item {it.number}: {src.id} could not be analysed "
+                                 f"({analysis_error(self.p, src)}); take it out of the plan")
                 continue
             tl.elements.extend(self._clip_pieces(it, src))
         if tl.errors:

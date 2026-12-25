@@ -108,5 +108,6 @@ def test_preview_segment_is_rendered_again_when_the_file_under_it_changes(ws, tm
     st = (footage / "a.mp4").stat()
     _make_clip(footage / "a.mp4", "smptebars")
     os.utime(footage / "a.mp4", ns=(st.st_atime_ns, st.st_mtime_ns + 2_000_000_000))
+    rc("ingest", "trip", "--no-proxy")       # a replaced file has to be analysed again before a build
     rc("build", "trip", "--no-reel")
     assert len(_segments(root, "preview_segments") - first) == 1

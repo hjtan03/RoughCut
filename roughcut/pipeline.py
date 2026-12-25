@@ -26,9 +26,12 @@ def new_project(ws: Workspace, name: str, footage: list[Path], order: str = "cap
         proj = Project.load(ws, name)
     else:
         proj = Project(name=name, root=root, workspace=ws, order=order)
+    listed = {media.file_identity(p) or p for p in proj.footage}
     for f in footage:
-        if str(f.resolve()) not in proj.footage:
-            proj.footage.append(str(f.resolve()))
+        f = media.canonical_path(f)
+        if (media.file_identity(f) or str(f)) not in listed:      # the same folder, however it was typed
+            proj.footage.append(str(f))
+            listed.add(media.file_identity(f) or str(f))
     add_sources(proj)
     return proj
 
@@ -36,11 +39,13 @@ def new_project(ws: Workspace, name: str, footage: list[Path], order: str = "cap
 def add_sources(proj: Project) -> list[Source]:
     """(Re)scan the project's footage folders; new files get new ids, existing ids never change."""
     files = media.discover([Path(p) for p in proj.footage])
-    known = {s.path: s for s in proj.sources}
+    # Known by what the path points at, not by how it is spelled: a project made before paths were
+    # canonical may hold `Footage/A.MP4` for what is now found as `footage/a.mp4`.
+    known = {s.path for s in proj.sources} | {media.file_identity(s.path) for s in proj.sources}
     added: list[Source] = []
     infos = []
     for f in files:
-        if str(f) in known:
+        if str(f) in known or media.file_identity(f) in known:
             continue
         try:
             infos.append(media.probe(f))
@@ -53,6 +58,34 @@ def add_sources(proj: Project) -> list[Source]:
         added.append(src)
     proj.save()
     return added
+
+
+def refresh_changed(proj: Project, unreadable: dict[str, str] | None = None) -> list[Source]:
+    """Probe again every source whose file was replaced on disk (same path, new content). The clip
+    keeps its id; its new size and time give it a new cache key, so it is analysed from scratch
+    instead of silently reusing the analysis of the old file.
+
+    A replacement that cannot be read is left out; its one-line reason goes into `unreadable`
+    ({clip id: reason}) so ingest reports it with the other skipped clips."""
+    from .analyze import one_line
+    refreshed: list[Source] = []
+    for src in proj.sources:
+        if src.missing or not src.changed:
+            continue
+        try:
+            src.info = media.probe(Path(src.path))
+        except media.ProbeError as e:
+            log.warning("%s was replaced on disk and the new file cannot be read: %s", src.id, e)
+            if unreadable is not None:
+                unreadable[src.id] = one_line(e)
+            continue
+        src.changed = False
+        refreshed.append(src)
+        log.warning("%s (%s) was replaced on disk: analysing the new file. Plan ranges written for the "
+                    "old one may no longer fit.", src.id, src.name)
+    if refreshed:
+        proj.save()
+    return refreshed
 
 
 def ingest(proj: Project, force: bool = False, transcribe: bool = True, proxy: bool = True) -> dict[str, str]:
@@ -72,11 +105,14 @@ def ingest(proj: Project, force: bool = False, transcribe: bool = True, proxy: b
             raise tr.TranscriberUnavailable(
                 "No transcription backend installed. On Apple Silicon: `pip install 'roughcut[mlx]'`; "
                 "otherwise `pip install 'roughcut[whisper]'`. Or run with --no-transcribe.")
-    sources = [s for s in proj.sources if not s.missing]
+    failed: dict[str, str] = {}
+    refresh_changed(proj, failed)
+    for sid, reason in failed.items():      # replaced by a file that cannot be read: skipped like any bad clip
+        record_error(proj, proj.source(sid), reason)
+    sources = [s for s in proj.sources if not s.missing and not s.changed]
     for s in proj.sources:
         if s.missing:
             log.warning("%s missing: %s", s.id, s.path)
-    failed: dict[str, str] = {}
 
     olds = {s.id: _old_meta(SourceCache(proj, s), force) for s in sources}
     pool = ThreadPoolExecutor(max_workers=2)
@@ -158,6 +194,9 @@ def build(proj: Project, plan_path: Path | None = None, preview: bool | None = N
         "labels": [{"n": o.number, "text": o.text, "at": round(o.tl_start / float(tl.rate), 3),
                     "dur": round(o.tl_dur / float(tl.rate), 3)} for o in tl.overlays],
         "captions": [[round(c.start, 3), round(c.end, 3), c.text] for c in tl.captions],
+        "gains": {g.clip: {"speech_lufs": g.lufs, "gain_db": g.gain_db, "capped": g.capped,
+                          "limit": g.limit, "true_peak": g.peak}
+                  for g in tl.gains.values()},
     }
     outputs["stats"] = out / "timeline.json"
     outputs["stats"].write_text(json.dumps(stats, indent=1))
@@ -211,13 +250,13 @@ def where(proj: Project, when: str, version: str | None = None) -> str:
     data = json.loads((out / "timeline.json").read_text())
     from fractions import Fraction
     rate = Fraction(data["fps"])
-    t = parse_time(when, rate)
-    note = ""
-    if t >= data["duration"] and t - 3600 >= 0 and t - 3600 < data["duration"]:
-        t -= 3600  # Resolve timelines usually start at 01:00:00:00
-        note = " (read as an hour-offset Resolve timecode)"
+    frame, note = edit_frame(when, rate, round(data["duration"] * float(rate)))
+    t = frame / float(rate)
     for e in data["elements"]:
-        if e["at"] <= t < e["at"] + e["dur"]:
+        # Compare whole frames: the stored seconds are rounded, and a playhead parked on a cut
+        # must land in the shot that starts there.
+        f0 = round(e["at"] * float(rate))
+        if f0 <= frame < f0 + round(e["dur"] * float(rate)):
             if e.get("black"):
                 return f"{when}{note} → item {e['item']} (black beat)"
             src_t = e["src_in"] + (t - e["at"])
@@ -232,6 +271,33 @@ def where(proj: Project, when: str, version: str | None = None) -> str:
                 line += f"\n   label {lb['n']} on screen: “{lb['text']}”"
             return line
     return f"{when} is past the end of the edit ({fmt_seconds(data['duration'])})"
+
+
+def edit_frame(when: str, rate, total_frames: int) -> tuple[int, str]:
+    """A time the user read off Resolve or the preview, as a frame of the edit.
+
+    Resolve timelines start at 01:00:00:00, and its timecode counts frames, not seconds: on a
+    29.97 timeline "01:00:10:00" is frame 300 (10.01 s), not 10.00 s. So an hour-offset time is
+    converted through frame counts. Times without the offset ("3:12", "192.5") are real seconds,
+    as a video player shows them."""
+    from .timebase import _TC_RE, nominal_fps, timecode_to_frames
+
+    text = when.strip()
+    base = nominal_fps(rate)
+    if _TC_RE.match(text) and text.count(":") + text.count(";") == 3:
+        frame = timecode_to_frames(text, rate)
+        hour = timecode_to_frames("01:00:00;00" if ";" in text else "01:00:00:00", rate)
+    else:
+        seconds = parse_time(text, rate)
+        frame = int(seconds * float(rate) + 1e-6)
+        if frame < total_frames:
+            return frame, ""
+        # h:mm:ss read off Resolve's timecode display: timecode seconds, `base` frames each.
+        frame = int(round(seconds * base))
+        hour = 3600 * base
+    if frame >= total_frames and 0 <= frame - hour < total_frames:
+        return frame - hour, " (read as an hour-offset Resolve timecode)"
+    return frame, ""
 
 
 def cut_frames(proj: Project, version: str | None = None, at: list[float] | None = None,

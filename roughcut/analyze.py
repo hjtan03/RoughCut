@@ -17,6 +17,7 @@ from pathlib import Path
 
 from . import audio as audio_mod
 from . import cachefile
+from . import loudness
 from . import media, shots as shots_mod, transcribe as tr
 from .config import Settings
 from .project import Project, Source
@@ -35,6 +36,8 @@ class Analysis:
     loud: list[tuple[float, float, float]] = field(default_factory=list)
     shots: list[Shot] = field(default_factory=list)
     speech_level: float = -30.0
+    speech_lufs: float | None = None     # BS.1770 integrated loudness of the talking; None = no speech to measure
+    true_peak: float | None = None       # dBTP of the whole clip's audio; None = unknown or silent
     params: dict = field(default_factory=dict)
 
     @property
@@ -71,7 +74,8 @@ class Analysis:
         return {
             "version": ANALYSIS_VERSION, "duration": self.duration, "speech": self.speech,
             "loud": self.loud, "shots": [s.to_list() for s in self.shots],
-            "speech_level": self.speech_level, "params": self.params,
+            "speech_level": self.speech_level, "speech_lufs": self.speech_lufs,
+            "true_peak": self.true_peak, "params": self.params,
         }
 
 
@@ -115,9 +119,19 @@ def analysis_error(project: Project, src: Source) -> str | None:
     return f.read_text().strip() if f.is_file() else None
 
 
-def _transcript_params(s: Settings) -> dict:
-    return {"transcriber": tr.pick_backend(s), "model": s.whisper_model, "lang": s.whisper_language,
-            "disfluency": s.keep_disfluencies}
+def _transcript_params(s: Settings, src: Source | None = None) -> dict:
+    """What a cached transcript depends on. For sidecar transcripts that includes the sidecar file
+    itself (size and modified time, or None when there is none): one added or edited after the
+    first ingest must be read on the next."""
+    params = {"transcriber": tr.pick_backend(s), "model": s.whisper_model, "lang": s.whisper_language,
+              "disfluency": s.keep_disfluencies}
+    if src is not None and params["transcriber"] == "sidecar":
+        try:
+            st = tr.sidecar_path(Path(src.path)).stat()
+            params["sidecar"] = [st.st_size, st.st_mtime_ns]
+        except OSError:
+            params["sidecar"] = None
+    return params
 
 
 def _old_meta(cache: "SourceCache", force: bool) -> dict:
@@ -150,7 +164,7 @@ def stage_transcript(project: Project, src: Source, feat: audio_mod.AudioFeature
     s = project.workspace.settings
     cache = SourceCache(project, src)
     tjson = cache.p("transcript.json")
-    want = _transcript_params(s)
+    want = _transcript_params(s, src)
     vad_speech = audio_mod.intervals(feat.vad, min_len_s=0.2, merge_gap_s=0.3)
     speech_seconds = sum(e - b for b, e in vad_speech)
     cached = _read_transcript(tjson) if not force else None
@@ -197,7 +211,9 @@ def stage_picture(project: Project, src: Source, old: dict, force: bool = False,
     if proxy and (cache.proxy is None or force):
         log.info("  %s: making %dp proxy", src.id, s.proxy_height)
         media.make_proxy(Path(src.path), cache.p("proxy.mp4"), s.proxy_height, s.video_encoder)
-    pic_params = {"cut_threshold": s.cut_threshold}
+    # "rate" and "grid": cuts found with another frame rate, or before frames were resampled onto
+    # the clip's own grid, are found again.
+    pic_params = {"cut_threshold": s.cut_threshold, "rate": info.rate, "grid": "fps"}
     pnpz = cache.p("picture.npz")
     if pnpz.is_file() and not force and old.get("params", {}).get("picture") == pic_params and old.get("shots"):
         return [Shot.from_list(v) for v in old["shots"]], None
@@ -208,13 +224,30 @@ def stage_picture(project: Project, src: Source, old: dict, force: bool = False,
     return shots, pic_params
 
 
+def measure_speech_lufs(project: Project, src: Source, transcript: tr.Transcript,
+                        vad_speech: list[tuple[float, float]]) -> float | None:
+    """Loudness of the talking in a source, from its cached analysis audio. None if nobody talks
+    (or the audio is gone from the cache)."""
+    wav = SourceCache(project, src).p("audio16k.wav")
+    if not src.info.has_audio or not wav.is_file():
+        return None
+    regions = loudness.speech_regions(transcript.spans, vad_speech)
+    return loudness.speech_lufs(audio_mod.read_wav(wav), audio_mod.SAMPLE_RATE, regions)
+
+
+def measure_true_peak(src: Source) -> float | None:
+    return media.true_peak(Path(src.path)) if src.info.has_audio else None
+
+
 def finalize(project: Project, src: Source, feat: audio_mod.AudioFeatures, transcript: tr.Transcript,
              shots: list[Shot], params: dict) -> Analysis:
+    speech = audio_mod.intervals(feat.vad, min_len_s=0.2, merge_gap_s=0.3)
     analysis = Analysis(
-        duration=src.info.duration, transcript=transcript,
-        speech=audio_mod.intervals(feat.vad, min_len_s=0.2, merge_gap_s=0.3),
+        duration=src.info.duration, transcript=transcript, speech=speech,
         loud=audio_mod.loud_events(feat, transcript.spans) if src.info.has_audio else [],
-        shots=shots, speech_level=round(feat.speech_level(), 1), params=params,
+        shots=shots, speech_level=round(feat.speech_level(), 1),
+        speech_lufs=measure_speech_lufs(project, src, transcript, speech),
+        true_peak=measure_true_peak(src), params=params,
     )
     cachefile.write_json(SourceCache(project, src).p("analysis.json"), analysis.to_dict())
     return analysis
@@ -236,6 +269,9 @@ def ingest_source(project: Project, src: Source, *, force: bool = False, transcr
 
 
 def load_analysis(project: Project, src: Source) -> Analysis:
+    if src.changed:
+        raise FileNotFoundError(f"{src.id} ({src.name}) was replaced on disk after it was analysed. "
+                                f"Run `roughcut ingest {project.name}` to analyse the new file.")
     cache = SourceCache(project, src)
     meta = cache.p("analysis.json")
     if not meta.is_file():
@@ -249,11 +285,19 @@ def load_analysis(project: Project, src: Source) -> Analysis:
     tjson = cache.p("transcript.json")
     cached = _read_transcript(tjson)
     transcript = cached[0] if cached else tr.Transcript()
+    speech = [tuple(x) for x in d.get("speech", [])]
+    if "speech_lufs" not in d:
+        # Analysed before loudness was measured: add it now from the cached audio (no re-ingest needed).
+        d["speech_lufs"] = measure_speech_lufs(project, src, transcript, speech)
+        cachefile.write_json(meta, d)
+    if "true_peak" not in d:
+        d["true_peak"] = measure_true_peak(src)
+        cachefile.write_json(meta, d)
     return Analysis(
         duration=d["duration"], transcript=transcript,
-        speech=[tuple(x) for x in d.get("speech", [])], loud=[tuple(x) for x in d.get("loud", [])],
+        speech=speech, loud=[tuple(x) for x in d.get("loud", [])],
         shots=[Shot.from_list(v) for v in d.get("shots", [])], speech_level=d.get("speech_level", -30.0),
-        params=d.get("params", {}),
+        speech_lufs=d.get("speech_lufs"), true_peak=d.get("true_peak"), params=d.get("params", {}),
     )
 
 

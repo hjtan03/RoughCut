@@ -84,6 +84,8 @@ def clip_section(src: Source, a: Analysis, sheets: list[str]) -> list[str]:
     dark = [s for s in a.shots if s.luma < 35]
     head = (f"{when}{a.duration:.1f}s ({fmt_seconds(a.duration)}) · {fps:.3f} fps · {info.width}x{info.height}"
             f" · speech {a.speech_ratio:.0%} · {len(a.shots)} shot{'s' if len(a.shots) != 1 else ''}")
+    if a.speech_lufs is not None:
+        head += f" · talking {a.speech_lufs:.0f} LUFS"
     if flags:
         head += " · " + ", ".join(flags)
     out = [f"## {src.id} — {src.name}", head]

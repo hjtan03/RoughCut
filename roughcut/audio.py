@@ -20,6 +20,7 @@ HOP_S = 0.01           # analysis frame = 10 ms
 _WIN = 480             # 30 ms window at 16 kHz
 _HOP = 160
 _SR = 16000
+SAMPLE_RATE = _SR
 _FLOOR_DB = -96.0
 
 

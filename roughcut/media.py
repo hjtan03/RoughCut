@@ -40,6 +40,12 @@ def run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
     return proc
 
 
+def concat_line(path: Path) -> str:
+    """One `file` line for an ffmpeg concat list. Inside single quotes ffmpeg treats everything
+    literally except the quote itself, which has to be closed, escaped and reopened."""
+    return "file '" + Path(path).as_posix().replace("'", "'\\''") + "'"
+
+
 @dataclass
 class MediaInfo:
     path: str

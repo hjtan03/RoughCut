@@ -17,6 +17,8 @@ from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
 
+from .timebase import parse_rate
+
 if sys.version_info >= (3, 11):
     import tomllib
 else:  # pragma: no cover
@@ -39,6 +41,44 @@ DEFAULT_FILLERS = ("um", "umm", "uh", "uhh", "uhm", "erm", "er", "hmm", "mm", "m
 
 # Prompt that nudges Whisper to keep disfluencies instead of cleaning them up.
 DISFLUENCY_PROMPT = "Umm, so, uh, I was like, hmm... okay, um, let's go. Uh, yeah."
+
+
+def _coerce(name: str, kind: str, value: Any) -> Any:
+    """Check one setting against the type of its field, so a wrong type is one clear line when the
+    workspace loads and not a traceback deep inside a build. TOML has real types: `30` is a number
+    and `"30"` is text."""
+    def bad(want: str) -> ValueError:
+        shown = f'"{value}"' if isinstance(value, str) else str(value).lower() if isinstance(value, bool) else value
+        return ValueError(f"{name} must be {want}, got {shown}")
+
+    is_number = isinstance(value, (int, float)) and not isinstance(value, bool)
+    if name == "timeline_fps":
+        # Writing the rate as a number is the natural thing to do: accept it.
+        text = str(value) if is_number else value
+        if not isinstance(text, str) or (text != "auto" and parse_rate(text) is None):
+            raise bad('"auto" or a frame rate such as "29.97", "30" or "30000/1001"')
+        return text
+    if kind == "bool":
+        if not isinstance(value, bool):
+            raise bad("true or false")
+    elif kind == "int":
+        if not is_number or int(value) != value:
+            raise bad("a whole number")
+        return int(value)
+    elif kind == "float":
+        if not is_number:
+            raise bad("a number (no quotes)")
+        return float(value)
+    elif kind == "list[str]":
+        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+            raise bad('a list of text values, like ["a", "b"]')
+    elif kind == "str":
+        if not isinstance(value, str):
+            raise bad("text in quotes")
+    elif kind == "str | None":
+        if not isinstance(value, str):
+            raise bad("text in quotes (leave the line out for the default)")
+    return value
 
 
 @dataclass
@@ -68,6 +108,12 @@ class Settings:
     sliver: float = 0.20                # source left before/after a camera cut that is trimmed off
     fillers: list[str] = field(default_factory=lambda: list(DEFAULT_FILLERS))
     filler_min_confidence: float = 0.50
+
+    # --- dialogue loudness ---
+    normalize_loudness: bool = True     # one gain per clip so talking lands near the target
+    loudness_target: float = -16.0      # LUFS integrated, measured on speech only
+    loudness_max_gain: float = 12.0     # never boost or cut a clip by more than this (dB)
+    loudness_peak_ceiling: float = -1.0 # and never boost a clip's true peak above this (dBTP)
 
     # --- punch-ins ---
     punch_scale: float = 1.12
@@ -104,7 +150,17 @@ class Settings:
         unknown = sorted(set(data) - valid)
         if unknown:
             raise ValueError(f"Unknown setting(s) in {CONFIG_NAME}: {', '.join(unknown)}")
-        return cls(**data)
+        kinds = {f.name: f.type for f in fields(cls)}
+        clean: dict[str, Any] = {}
+        problems: list[str] = []
+        for name, value in data.items():
+            try:
+                clean[name] = _coerce(name, kinds[name], value)
+            except ValueError as e:
+                problems.append(str(e))
+        if problems:
+            raise ValueError(f"{CONFIG_NAME}: " + "; ".join(problems))
+        return cls(**clean)
 
     def merged(self, overrides: dict[str, Any]) -> "Settings":
         return replace(self, **{k: v for k, v in overrides.items() if v is not None})
@@ -125,6 +181,12 @@ whisper_model = "large-v3-turbo"
 # Pause tightening inside talking shots
 min_pause = 0.45
 pause_keep = 0.12
+
+# Dialogue loudness: one gain per clip so talking lands near the target (LUFS, speech only)
+normalize_loudness = true
+loudness_target = -16.0
+loudness_max_gain = 12.0
+loudness_peak_ceiling = -1.0
 
 # Punch-in scale used to hide jump cuts
 punch_scale = 1.12

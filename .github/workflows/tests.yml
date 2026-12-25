@@ -16,9 +16,12 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
+      # Pull requests: Ubuntu on both Pythons and one macOS job. macOS runners are scarce, and a job
+      # that never gets one fails the check. Pushes to main run every combination.
       matrix:
-        os: [macos-latest, ubuntu-latest]
-        python: ["3.11", "3.12"]
+        include: ${{ fromJSON(github.event_name == 'pull_request'
+          && '[{"os":"ubuntu-latest","python":"3.11"},{"os":"ubuntu-latest","python":"3.12"},{"os":"macos-latest","python":"3.12"}]'
+          || '[{"os":"ubuntu-latest","python":"3.11"},{"os":"ubuntu-latest","python":"3.12"},{"os":"macos-latest","python":"3.11"},{"os":"macos-latest","python":"3.12"}]') }}
     env:
       # Apple's FCPXML 1.9 DTD, fetched from a pinned commit (it is not ours to vendor).
       DTD_URL: https://raw.githubusercontent.com/CommandPost/CommandPost/eba9bf48dcf1b0a15c9a6effe9a1dff534d60a67/src/extensions/cp/apple/fcpxml/dtd/FCPXMLv1_9.dtd

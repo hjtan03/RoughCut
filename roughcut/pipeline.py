@@ -196,13 +196,13 @@ def where(proj: Project, when: str, version: str | None = None) -> str:
     data = json.loads((out / "timeline.json").read_text())
     from fractions import Fraction
     rate = Fraction(data["fps"])
-    t = parse_time(when, rate)
-    note = ""
-    if t >= data["duration"] and t - 3600 >= 0 and t - 3600 < data["duration"]:
-        t -= 3600  # Resolve timelines usually start at 01:00:00:00
-        note = " (read as an hour-offset Resolve timecode)"
+    frame, note = edit_frame(when, rate, round(data["duration"] * float(rate)))
+    t = frame / float(rate)
     for e in data["elements"]:
-        if e["at"] <= t < e["at"] + e["dur"]:
+        # Compare whole frames: the stored seconds are rounded, and a playhead parked on a cut
+        # must land in the shot that starts there.
+        f0 = round(e["at"] * float(rate))
+        if f0 <= frame < f0 + round(e["dur"] * float(rate)):
             if e.get("black"):
                 return f"{when}{note} → item {e['item']} (black beat)"
             src_t = e["src_in"] + (t - e["at"])
@@ -217,6 +217,33 @@ def where(proj: Project, when: str, version: str | None = None) -> str:
                 line += f"\n   label {lb['n']} on screen: “{lb['text']}”"
             return line
     return f"{when} is past the end of the edit ({fmt_seconds(data['duration'])})"
+
+
+def edit_frame(when: str, rate, total_frames: int) -> tuple[int, str]:
+    """A time the user read off Resolve or the preview, as a frame of the edit.
+
+    Resolve timelines start at 01:00:00:00, and its timecode counts frames, not seconds: on a
+    29.97 timeline "01:00:10:00" is frame 300 (10.01 s), not 10.00 s. So an hour-offset time is
+    converted through frame counts. Times without the offset ("3:12", "192.5") are real seconds,
+    as a video player shows them."""
+    from .timebase import _TC_RE, nominal_fps, timecode_to_frames
+
+    text = when.strip()
+    base = nominal_fps(rate)
+    if _TC_RE.match(text) and text.count(":") + text.count(";") == 3:
+        frame = timecode_to_frames(text, rate)
+        hour = timecode_to_frames("01:00:00;00" if ";" in text else "01:00:00:00", rate)
+    else:
+        seconds = parse_time(text, rate)
+        frame = int(seconds * float(rate) + 1e-6)
+        if frame < total_frames:
+            return frame, ""
+        # h:mm:ss read off Resolve's timecode display: timecode seconds, `base` frames each.
+        frame = int(round(seconds * base))
+        hour = 3600 * base
+    if frame >= total_frames and 0 <= frame - hour < total_frames:
+        return frame - hour, " (read as an hour-offset Resolve timecode)"
+    return frame, ""
 
 
 def cut_frames(proj: Project, version: str | None = None, at: list[float] | None = None,

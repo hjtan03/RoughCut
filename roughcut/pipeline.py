@@ -55,6 +55,28 @@ def add_sources(proj: Project) -> list[Source]:
     return added
 
 
+def refresh_changed(proj: Project) -> list[Source]:
+    """Probe again every source whose file was replaced on disk (same path, new content). The clip
+    keeps its id; its new size and time give it a new cache key, so it is analysed from scratch
+    instead of silently reusing the analysis of the old file."""
+    refreshed: list[Source] = []
+    for src in proj.sources:
+        if src.missing or not src.changed:
+            continue
+        try:
+            src.info = media.probe(Path(src.path))
+        except media.ProbeError as e:
+            log.warning("%s was replaced on disk and the new file cannot be read: %s", src.id, e)
+            continue
+        src.changed = False
+        refreshed.append(src)
+        log.warning("%s (%s) was replaced on disk: analysing the new file. Plan ranges written for the "
+                    "old one may no longer fit.", src.id, src.name)
+    if refreshed:
+        proj.save()
+    return refreshed
+
+
 def ingest(proj: Project, force: bool = False, transcribe: bool = True, proxy: bool = True) -> None:
     """Analyse every source. Picture work (proxies, cut detection: ffmpeg) runs in the background
     while transcription (GPU / CPU-heavy) runs in the foreground, one file at a time."""
@@ -68,7 +90,8 @@ def ingest(proj: Project, force: bool = False, transcribe: bool = True, proxy: b
             raise tr.TranscriberUnavailable(
                 "No transcription backend installed. On Apple Silicon: `pip install 'roughcut[mlx]'`; "
                 "otherwise `pip install 'roughcut[whisper]'`. Or run with --no-transcribe.")
-    sources = [s for s in proj.sources if not s.missing]
+    refresh_changed(proj)
+    sources = [s for s in proj.sources if not s.missing and not s.changed]
     for s in proj.sources:
         if s.missing:
             log.warning("%s missing: %s", s.id, s.path)

@@ -190,6 +190,9 @@ def ingest_source(project: Project, src: Source, *, force: bool = False, transcr
 
 
 def load_analysis(project: Project, src: Source) -> Analysis:
+    if src.changed:
+        raise FileNotFoundError(f"{src.id} ({src.name}) was replaced on disk after it was analysed. "
+                                f"Run `roughcut ingest {project.name}` to analyse the new file.")
     cache = SourceCache(project, src)
     meta = cache.p("analysis.json")
     if not meta.is_file():

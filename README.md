@@ -86,6 +86,7 @@ the start of the timeline. `report.md` in the same folder lists anything to chec
 | `roughcut frames <project>` | contact sheets of every cut, for checking by eye |
 | `roughcut style add <link\|file>` / `style build` / `style list` / `style weight` | learn taste from references |
 | `roughcut taste show\|add\|rm\|keys\|style\|lint` | your rules and label styles |
+| `roughcut selftest <clip or folder>` | 9-second Resolve import check: cuts at known frames, punch-in, mute, black gap, label, marker, with a checklist |
 | `roughcut process <folder>` | no-AI one-shot: new + ingest + draft + build |
 | `roughcut clean [--all]` | delete preview/reel render caches (and analysis no project uses) |
 
@@ -120,7 +121,8 @@ the start of the timeline. `report.md` in the same folder lists anything to chec
 - Audio crossfades, the final mix and colour happen in Resolve. Music is placed at a fixed gain; duck it
   under talking in Fairlight.
 - FCPXML import is tested against the spec and the DTD, not against every Resolve version: import
-  the first timeline from a new setup and spot-check a few cuts before going further.
+  the first timeline from a new setup and spot-check a few cuts before going further. `roughcut selftest`
+  builds a two-minute check for exactly this.
 - Photos and stills in the footage folder are not used yet.
 
 ## Development

@@ -241,6 +241,22 @@ def build(name: str, plan_path: Path | None, preview, reel, version) -> None:
 
 @main.command()
 @click.argument("name")
+@click.option("--count", type=click.IntRange(1, 50), default=10, show_default=True, help="How many of each.")
+def broll(name: str, count: int) -> None:
+    """Rank every b-roll candidate by picture quality and make a sheet of the best and worst picks."""
+    from .broll import picks_sheet
+    proj = _proj(name)
+    path, top, bottom = picks_sheet(proj, count)
+    for title, rows in (("best", top), ("worst", bottom)):
+        if rows:
+            click.echo(f"{title}:")
+        for c in rows:
+            click.echo(f"  {c.clip} {c.best.start:7.1f}–{c.best.end:<7.1f} {c.best.text()}")
+    click.echo(f"wrote {path.relative_to(proj.workspace.root)}")
+
+
+@main.command()
+@click.argument("name")
 @click.argument("time")
 @click.option("--version")
 def where(name: str, time: str, version: str | None) -> None:

@@ -17,6 +17,7 @@ from PIL import Image, ImageDraw
 
 from . import media
 from .analyze import Analysis, SourceCache, load_analysis
+from .broll import candidates
 from .fonts import load_font
 from .project import Project, Source
 from .timebase import fmt_seconds
@@ -35,6 +36,9 @@ def pack(project: Project, every: float = 4.0, sheets: bool = True) -> Path:
              "Times are seconds from the start of each file (use them directly in plan.json).",
              "`word?` = low ASR confidence (check before quoting). `‖ 1.8s` = pause. "
              "`♪` = loud moment with no speech (laugh, cheer, music, traffic). `── cut ──` = camera cut inside the file.",
+             "`b-roll a–b: best c–d` = a stretch nobody talks over and the best-looking 1–3.5 s inside it, scored "
+             "0–100 (higher is better): sharp = in focus, steady = no shake, exposure = no blown or crushed areas, "
+             "smooth = even camera movement. Compare scores within a clip; across clips sharpness depends on the subject.",
              ""]
     total = 0.0
     talk = 0.0
@@ -49,7 +53,8 @@ def pack(project: Project, every: float = 4.0, sheets: bool = True) -> Path:
         total += a.duration
         talk += a.speech_ratio * a.duration
         sheet_paths = make_sheets(project, src, a, every) if sheets else []
-        body += clip_section(src, a, [p.relative_to(project.root).as_posix() for p in sheet_paths])
+        body += clip_section(src, a, [p.relative_to(project.root).as_posix() for p in sheet_paths],
+                             [c.line() for c in candidates(project, src, a)])
         first = " ".join(w.text for w in a.words[:9])
         index.append(f"| {src.id} | {src.name} | {fmt_seconds(a.duration)} | {a.speech_ratio:.0%} | {len(a.shots)} | "
                      f"{('“' + first + '…”') if first else '(no speech)'} |")
@@ -60,7 +65,7 @@ def pack(project: Project, every: float = 4.0, sheets: bool = True) -> Path:
     return path
 
 
-def clip_section(src: Source, a: Analysis, sheets: list[str]) -> list[str]:
+def clip_section(src: Source, a: Analysis, sheets: list[str], broll: list[str] = ()) -> list[str]:
     info = src.info
     when = ""
     if info.creation_time:
@@ -86,6 +91,7 @@ def clip_section(src: Source, a: Analysis, sheets: list[str]) -> list[str]:
         out.append("sheets: " + ", ".join(sheets))
     if dark:
         out.append("dark shots: " + ", ".join(f"{s.start:.1f}–{s.end:.1f}" for s in dark))
+    out += list(broll)
     out.append("")
     out += timeline_lines(a)
     out.append("")

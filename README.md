@@ -84,6 +84,7 @@ the start of the timeline. `report.md` in the same folder lists anything to chec
 | `roughcut build <project>` | FCPXML, captions, labels, chapters, preview, left-out reel, report → `out/vN/` |
 | `roughcut where <project> <time>` | which plan item / source clip / words are at a time in the edit |
 | `roughcut frames <project>` | contact sheets of every cut, for checking by eye |
+| `roughcut broll <project> [--count 10]` | rank every b-roll candidate by picture quality; sheet of the best and worst picks |
 | `roughcut style add <link\|file>` / `style build` / `style list` / `style weight` | learn taste from references |
 | `roughcut taste show\|add\|rm\|keys\|style\|lint` | your rules and label styles |
 | `roughcut process <folder>` | no-AI one-shot: new + ingest + draft + build |
@@ -94,6 +95,9 @@ the start of the timeline. `report.md` in the same folder lists anything to chec
 - Cuts land on the quietest frame near the requested time, never inside a word.
 - Pauses ≥ 0.45 s and true fillers (um, uh, er, hmm) inside talking are removed; laughs and other
   loud reactions are kept. Words like "like" or "you know" are never auto-removed.
+- B-roll is taken from the best-looking 1–3.5 s of each stretch nobody talks over, not from its start:
+  every candidate is scored for sharpness, shake, exposure and smoothness of movement (0–100, in
+  `footage.md` and in the draft's `why`).
 - A range that crosses a camera cut inside a file is split there; slivers of the neighbouring shot
   and camera flashes never get through; a cut edge within a frame of a camera cut snaps onto it.
 - Jump cuts in talking alternate 100% / punch-in (scale from your taste).
@@ -126,7 +130,7 @@ ROUGHCUT_FCPXML_DTD=/path/FCPXMLv1_9.dtd pytest tests/test_e2e.py   # also valid
 python samples/make_test_footage.py samples/raw                    # test clips with true word timings
 ```
 
-Layout: `media` (probe, proxies) · `audio` (voice-band energy, VAD) · `transcribe` (mlx / faster-whisper /
+Layout: `quality` / `broll` (picture scores, b-roll candidates) · `media` (probe, proxies) · `audio` (voice-band energy, VAD) · `transcribe` (mlx / faster-whisper /
 sidecar) · `shots` (camera cuts, flashes, punch-ins) · `analyze` (cached per file) · `pack` (footage.md,
 sheets) · `plan` (schema) · `build` (snapping, tightening, punch-ins, anchors, frame math) · `draft`
 (heuristic plan, retakes) · `fcpxml` · `overlays` (labels) · `deliver` (srt, chapters, preview, reel) ·

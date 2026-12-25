@@ -6,6 +6,7 @@ Cache layout (workspace/.cache/<source key>/):
     transcript.json  words with timestamps + confidence
     proxy.mp4        small H.264 proxy (sheets, previews, fast seeking)
     picture.npz      per-frame luma / motion / histogram distance
+    quality.npz      sharpness / exposure / global motion at 15 fps (b-roll scoring)
     analysis.json    summary: shots, speech, loud events, parameters used
 """
 from __future__ import annotations
@@ -16,6 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import audio as audio_mod
+from . import quality as quality_mod
 from . import media, shots as shots_mod, transcribe as tr
 from .config import Settings
 from .project import Project, Source
@@ -205,6 +207,28 @@ def load_analysis(project: Project, src: Source) -> Analysis:
         shots=[Shot.from_list(v) for v in d.get("shots", [])], speech_level=d.get("speech_level", -30.0),
         params=d.get("params", {}),
     )
+
+
+def load_quality(project: Project, src: Source, force: bool = False) -> "quality_mod.Quality":
+    """Per-frame picture quality for a source, measured once and cached (see quality.py). Empty when
+    the file has no picture or cannot be decoded: scoring is an extra, never a reason to stop."""
+    cache = SourceCache(project, src)
+    f = cache.p("quality.npz")
+    q = None if force else (quality_mod.load(f) if f.is_file() else None)
+    if q is not None:
+        return q
+    video = cache.proxy or Path(src.path)
+    if not src.info.has_video or not video.is_file():
+        return quality_mod.empty()
+    try:
+        log.info("  %s: scoring picture quality", src.id)
+        q = quality_mod.measure(video)
+    except (RuntimeError, OSError) as e:
+        log.warning("  %s: picture quality not measured (%s)", src.id, str(e).strip().splitlines()[-1][:120])
+        return quality_mod.empty()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    quality_mod.save(q, f)
+    return q
 
 
 def load_audio(project: Project, src: Source) -> audio_mod.AudioFeatures:

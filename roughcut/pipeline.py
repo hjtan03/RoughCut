@@ -60,7 +60,8 @@ def ingest(proj: Project, force: bool = False, transcribe: bool = True, proxy: b
     while transcription (GPU / CPU-heavy) runs in the foreground, one file at a time."""
     from concurrent.futures import ThreadPoolExecutor
     from . import transcribe as tr
-    from .analyze import SourceCache, _old_meta, finalize, stage_audio, stage_picture, stage_transcript
+    from .analyze import (SourceCache, _old_meta, finalize, load_quality, stage_audio, stage_picture,
+                          stage_transcript)
 
     if transcribe and proj.workspace.settings.transcriber != "none":
         backend = tr.pick_backend(proj.workspace.settings)
@@ -73,8 +74,13 @@ def ingest(proj: Project, force: bool = False, transcribe: bool = True, proxy: b
         if s.missing:
             log.warning("%s missing: %s", s.id, s.path)
     olds = {s.id: _old_meta(SourceCache(proj, s), force) for s in sources}
+    def picture(s: Source):
+        result = stage_picture(proj, s, olds[s.id], force, proxy)
+        load_quality(proj, s, force)                # measured once, from the proxy just made
+        return result
+
     with ThreadPoolExecutor(max_workers=2) as pool:
-        pictures = {s.id: pool.submit(stage_picture, proj, s, olds[s.id], force, proxy) for s in sources}
+        pictures = {s.id: pool.submit(picture, s) for s in sources}
         for i, src in enumerate(sources, start=1):
             log.info("[%d/%d] %s %s (%s)", i, len(sources), src.id, src.name, fmt_seconds(src.info.duration))
             params = dict(olds[src.id].get("params", {}))

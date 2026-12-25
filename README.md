@@ -84,6 +84,7 @@ the start of the timeline. `report.md` in the same folder lists anything to chec
 | `roughcut build <project>` | FCPXML, captions, labels, chapters, preview, left-out reel, report → `out/vN/` |
 | `roughcut where <project> <time>` | which plan item / source clip / words are at a time in the edit |
 | `roughcut frames <project>` | contact sheets of every cut, for checking by eye |
+| `roughcut eval <project> <labels.fcpxml> [--accept]` | score tightening against markers you placed by ear; fails if worse than the stored baseline |
 | `roughcut style add <link\|file>` / `style build` / `style list` / `style weight` | learn taste from references |
 | `roughcut taste show\|add\|rm\|keys\|style\|lint` | your rules and label styles |
 | `roughcut process <folder>` | no-AI one-shot: new + ingest + draft + build |
@@ -126,7 +127,33 @@ ROUGHCUT_FCPXML_DTD=/path/FCPXMLv1_9.dtd pytest tests/test_e2e.py   # also valid
 python samples/make_test_footage.py samples/raw                    # test clips with true word timings
 ```
 
-Layout: `media` (probe, proxies) · `audio` (voice-band energy, VAD) · `transcribe` (mlx / faster-whisper /
+### Measuring tightening against your ear
+
+Put two or three clips on a Resolve timeline, whole, and add markers. The marker **name** is the label:
+
+| name | meaning |
+|---|---|
+| `um` (or `uh`, `filler`) | a filler. Put the marker inside it, or stretch it over it. |
+| `dead` (or `pause`) | dead air that should go. Inside it, or stretched over it. |
+| `cut` | a cut belongs on this frame. |
+| `keep` (or `no cut`) | nothing here may be removed and no cut may land within 3 frames. |
+
+Anything after the first word is a free note (`keep - breath before the punchline`). Other markers are
+ignored. Mark every one of each kind in the clips you label: precision counts a removal no label asks
+for as wrong. Export with File > Export > Timeline (FCPXML), then:
+
+```bash
+roughcut eval <project> labels.fcpxml
+```
+
+Each labelled clip is tightened whole, start to end, whatever plan.json says, and scored: recall and
+precision for fillers and for dead air, cuts within 3 frames of a `cut` label, and how many `keep`
+labels were cut into. The first run is stored as the baseline in `projects/<project>/eval/<labels name>/`
+(`baseline.json`, `history.jsonl` with every run, `report.md` with every label and removal). A later
+run that does worse on any label, or removes something new that no label asks for, prints
+`REGRESSION` with the list and exits 1. `--accept` stores the current result as the baseline.
+
+Layout: `evaluate` (labels, scoring, baseline) · `media` (probe, proxies) · `audio` (voice-band energy, VAD) · `transcribe` (mlx / faster-whisper /
 sidecar) · `shots` (camera cuts, flashes, punch-ins) · `analyze` (cached per file) · `pack` (footage.md,
 sheets) · `plan` (schema) · `build` (snapping, tightening, punch-ins, anchors, frame math) · `draft`
 (heuristic plan, retakes) · `fcpxml` · `overlays` (labels) · `deliver` (srt, chapters, preview, reel) ·

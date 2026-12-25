@@ -241,6 +241,24 @@ def build(name: str, plan_path: Path | None, preview, reel, version) -> None:
 
 @main.command()
 @click.argument("name")
+def mics(name: str) -> None:
+    """Show the separate audio files (an external mic's recording) and the clips they line up with."""
+    from . import micsync
+    proj = _proj(name)
+    rows = micsync.report(proj)
+    if not rows:
+        click.echo("no audio files in the footage folder")
+        return
+    for line in rows:
+        click.echo(line)
+    for src in proj.sources:
+        text = micsync.describe(micsync.load_link(proj, src))
+        if text:
+            click.echo(f"{src.id}: {text}")
+
+
+@main.command()
+@click.argument("name")
 @click.argument("time")
 @click.option("--version")
 def where(name: str, time: str, version: str | None) -> None:

@@ -87,6 +87,7 @@ the start of the timeline. `report.md` in the same folder lists anything to chec
 | `roughcut style add <link\|file>` / `style build` / `style list` / `style weight` | learn taste from references |
 | `roughcut taste show\|add\|rm\|keys\|style\|lint` | your rules and label styles |
 | `roughcut process <folder>` | no-AI one-shot: new + ingest + draft + build |
+| `roughcut mics <project>` | separate audio files (an external mic's recording) and the clips they line up with |
 | `roughcut clean [--all]` | delete preview/reel render caches (and analysis no project uses) |
 
 ## What the build guarantees
@@ -104,6 +105,19 @@ the start of the timeline. `report.md` in the same folder lists anything to chec
   conformed to their nominal rate.
 - FCPXML 1.9 that validates against Apple's DTD; every build is self-checked before it's written.
 - Builds never overwrite: `out/v1`, `out/v2`, …
+
+## A separate mic
+
+Put the mic's own recording (wav, m4a, mp3, flac…) in the footage folder with the video. `ingest`
+lines each audio file up with every clip it was recording during, by matching it against the
+camera's sound: any offset, exact to well under a frame, with a confidence. One long mic file can
+serve many clips. Unrelated audio, music with a steady beat and clips under about four seconds are
+reported as "no match" rather than guessed. Transcripts come from whichever of the two is cleaner
+(speech furthest above the background), and from the camera when the mic does not cover the whole
+clip. `footage.md` and `roughcut mics <project>` show what was matched and why.
+
+**Not yet:** the timeline and preview still play the camera's audio. Placing the mic in the
+Resolve timeline with the camera muted is not built.
 
 ## Limits
 
@@ -126,7 +140,7 @@ ROUGHCUT_FCPXML_DTD=/path/FCPXMLv1_9.dtd pytest tests/test_e2e.py   # also valid
 python samples/make_test_footage.py samples/raw                    # test clips with true word timings
 ```
 
-Layout: `media` (probe, proxies) · `audio` (voice-band energy, VAD) · `transcribe` (mlx / faster-whisper /
+Layout: `micsync` (external mic alignment) · `media` (probe, proxies) · `audio` (voice-band energy, VAD) · `transcribe` (mlx / faster-whisper /
 sidecar) · `shots` (camera cuts, flashes, punch-ins) · `analyze` (cached per file) · `pack` (footage.md,
 sheets) · `plan` (schema) · `build` (snapping, tightening, punch-ins, anchors, frame math) · `draft`
 (heuristic plan, retakes) · `fcpxml` · `overlays` (labels) · `deliver` (srt, chapters, preview, reel) ·

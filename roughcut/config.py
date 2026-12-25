@@ -32,6 +32,8 @@ SKIP_DIR_NAMES = {
 }
 # GoPro/DJI low-res sidecars and thumbnails are not footage.
 SKIP_EXTENSIONS = {".lrv", ".thm", ".lrf"}
+# Sound recorded on its own (an external mic's internal recording).
+AUDIO_EXTENSIONS = (".wav", ".m4a", ".mp3", ".aac", ".flac", ".aif", ".aiff")
 
 # Only true disfluencies. Words like "like", "you know", "I mean" are real
 # words most of the time; removing them automatically breaks sentences.
@@ -96,6 +98,7 @@ class Settings:
 
     # --- paths ---
     music_dirs: list[str] = field(default_factory=list)
+    mic_sync: bool = True               # line audio files in the footage folder up with their clips
     font_dirs: list[str] = field(default_factory=list)
 
     @classmethod
@@ -128,6 +131,9 @@ pause_keep = 0.12
 
 # Punch-in scale used to hide jump cuts
 punch_scale = 1.12
+
+# Audio files in the footage folder (an external mic's own recording) are lined up with their clips
+# mic_sync = true
 
 # Where your licensed music lives (used when a plan asks for music)
 music_dirs = []

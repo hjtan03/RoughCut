@@ -118,10 +118,16 @@ def stage_audio(project: Project, src: Source, force: bool = False) -> audio_mod
 def stage_transcript(project: Project, src: Source, feat: audio_mod.AudioFeatures, old_params: dict,
                      force: bool = False, transcribe: bool = True) -> tuple[tr.Transcript, dict | None]:
     """Returns the transcript and the params to record (None = nothing new computed)."""
+    from . import micsync
     s = project.workspace.settings
     cache = SourceCache(project, src)
     tjson = cache.p("transcript.json")
     want = _transcript_params(s)
+    # An external mic's recording of this clip, if there is one and it is the cleaner of the two.
+    link = micsync.link_source(project, src, feat, force)
+    wav, feat, heard = micsync.transcription_audio(project, src, feat, link)
+    if heard != "camera":
+        want["audio"] = heard          # a different source (or a different offset) is a different transcript
     vad_speech = audio_mod.intervals(feat.vad, min_len_s=0.2, merge_gap_s=0.3)
     speech_seconds = sum(e - b for b, e in vad_speech)
     if not src.info.has_audio or not transcribe or s.transcriber == "none":
@@ -136,7 +142,9 @@ def stage_transcript(project: Project, src: Source, feat: audio_mod.AudioFeature
         transcript = tr.Transcript(backend="skipped-no-speech")
     else:
         log.info("  %s: transcribing %.0f s of speech (%s)", src.id, speech_seconds, want["transcriber"])
-        transcript = tr.clean(tr.transcribe(cache.p("audio16k.wav"), Path(src.path), s), vad_speech)
+        if heard != "camera":
+            log.info("  %s: using %s", src.id, micsync.describe(link))
+        transcript = tr.clean(tr.transcribe(wav, Path(src.path), s), vad_speech)
     tjson.write_text(json.dumps(transcript.to_dict()))
     return transcript, want
 

@@ -60,6 +60,34 @@ def add_sources(proj: Project) -> list[Source]:
     return added
 
 
+def refresh_changed(proj: Project, unreadable: dict[str, str] | None = None) -> list[Source]:
+    """Probe again every source whose file was replaced on disk (same path, new content). The clip
+    keeps its id; its new size and time give it a new cache key, so it is analysed from scratch
+    instead of silently reusing the analysis of the old file.
+
+    A replacement that cannot be read is left out; its one-line reason goes into `unreadable`
+    ({clip id: reason}) so ingest reports it with the other skipped clips."""
+    from .analyze import one_line
+    refreshed: list[Source] = []
+    for src in proj.sources:
+        if src.missing or not src.changed:
+            continue
+        try:
+            src.info = media.probe(Path(src.path))
+        except media.ProbeError as e:
+            log.warning("%s was replaced on disk and the new file cannot be read: %s", src.id, e)
+            if unreadable is not None:
+                unreadable[src.id] = one_line(e)
+            continue
+        src.changed = False
+        refreshed.append(src)
+        log.warning("%s (%s) was replaced on disk: analysing the new file. Plan ranges written for the "
+                    "old one may no longer fit.", src.id, src.name)
+    if refreshed:
+        proj.save()
+    return refreshed
+
+
 def ingest(proj: Project, force: bool = False, transcribe: bool = True, proxy: bool = True) -> dict[str, str]:
     """Analyse every source. Picture work (proxies, cut detection: ffmpeg) runs in the background
     while transcription (GPU / CPU-heavy) runs in the foreground, one file at a time.
@@ -77,11 +105,14 @@ def ingest(proj: Project, force: bool = False, transcribe: bool = True, proxy: b
             raise tr.TranscriberUnavailable(
                 "No transcription backend installed. On Apple Silicon: `pip install 'roughcut[mlx]'`; "
                 "otherwise `pip install 'roughcut[whisper]'`. Or run with --no-transcribe.")
-    sources = [s for s in proj.sources if not s.missing]
+    failed: dict[str, str] = {}
+    refresh_changed(proj, failed)
+    for sid, reason in failed.items():      # replaced by a file that cannot be read: skipped like any bad clip
+        record_error(proj, proj.source(sid), reason)
+    sources = [s for s in proj.sources if not s.missing and not s.changed]
     for s in proj.sources:
         if s.missing:
             log.warning("%s missing: %s", s.id, s.path)
-    failed: dict[str, str] = {}
 
     def old_meta(src) -> dict:
         try:

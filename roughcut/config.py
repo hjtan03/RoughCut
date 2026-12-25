@@ -76,6 +76,8 @@ class Settings:
     retake_similarity: float = 0.82
     retake_window_s: float = 90.0
     retake_lookahead: int = 6
+    render_workers: int = 0             # preview / reel pieces rendered at once; 0 = half the cores (2 to 8)
+    ingest_workers: int = 0             # clips whose picture is processed at once; 0 = 4 (2 on small machines)
     broll_max: float = 3.5
     broll_min: float = 0.9
     dark_luma: float = 22.0
@@ -121,6 +123,10 @@ timeline_height = 1080
 transcriber = "auto"
 whisper_model = "large-v3-turbo"
 # whisper_language = "en"
+
+# How much runs at once. 0 = decide from the machine (ingest: 4 clips; rendering: half the cores).
+# ingest_workers = 0
+# render_workers = 0
 
 # Pause tightening inside talking shots
 min_pause = 0.45

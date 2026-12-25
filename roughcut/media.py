@@ -256,6 +256,8 @@ def h264_args(preference: str = "auto", quality: int = 24) -> list[str]:
     """Fast H.264 encoder args for proxies/previews. No B-frames: segments then join frame-exactly
     (B-frame reordering adds per-file start offsets that a stream-copy join would ignore)."""
     enc = available_encoders()
+    if preference == "libx264" and "libx264" not in enc and "h264_videotoolbox" in enc:
+        preference = "h264_videotoolbox"              # an ffmpeg built without x264
     if preference in ("auto", "h264_videotoolbox") and "h264_videotoolbox" in enc and preference != "libx264":
         return ["-c:v", "h264_videotoolbox", "-q:v", str(max(1, min(100, 100 - quality * 2))), "-bf", "0",
                 "-pix_fmt", "yuv420p"]

@@ -12,6 +12,9 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
+import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -120,6 +123,22 @@ def _transcript_params(s: Settings) -> dict:
             "disfluency": s.keep_disfluencies}
 
 
+# Seconds of work per stage in this process, for the summary `roughcut ingest` prints. Picture
+# stages run on two threads beside transcription, so the stages can add up to more than the wall time.
+STAGE_SECONDS: dict[str, float] = {}
+_stage_lock = threading.Lock()
+
+
+@contextmanager
+def timed(stage: str):
+    t0 = time.perf_counter()
+    try:
+        yield
+    finally:
+        with _stage_lock:
+            STAGE_SECONDS[stage] = STAGE_SECONDS.get(stage, 0.0) + time.perf_counter() - t0
+
+
 def _old_meta(cache: "SourceCache", force: bool) -> dict:
     old = cachefile.read_json(cache.p("analysis.json")) if not force else None
     return old if isinstance(old, dict) and old.get("version") == ANALYSIS_VERSION else {}
@@ -132,15 +151,17 @@ def stage_audio(project: Project, src: Source, force: bool = False) -> audio_mod
     wav = cache.p("audio16k.wav")
     if not wav.is_file() or force:
         log.info("  %s: extracting audio", src.id)
-        media.extract_audio(Path(src.path), wav)
+        with timed("audio"):
+            media.extract_audio(Path(src.path), wav)
     npz = cache.p("audio.npz")
     if npz.is_file() and not force:
         try:
             return audio_mod.load(npz)
         except cachefile.DAMAGED:
             log.info("  %s: audio analysis in the cache is damaged, making it again", src.id)
-    feat = audio_mod.analyze_wav(wav)
-    audio_mod.save(feat, npz)
+    with timed("audio"):
+        feat = audio_mod.analyze_wav(wav)
+        audio_mod.save(feat, npz)
     return feat
 
 
@@ -170,7 +191,8 @@ def stage_transcript(project: Project, src: Source, feat: audio_mod.AudioFeature
         transcript = tr.Transcript(backend="skipped-no-speech")
     else:
         log.info("  %s: transcribing %.0f s of speech (%s)", src.id, speech_seconds, want["transcriber"])
-        transcript = tr.clean(tr.transcribe(cache.p("audio16k.wav"), Path(src.path), s), vad_speech)
+        with timed("transcription"):
+            transcript = tr.clean(tr.transcribe(cache.p("audio16k.wav"), Path(src.path), s), vad_speech)
     # The transcript carries what it was made with, so it stands on its own if this run stops here.
     cachefile.write_json(tjson, {**transcript.to_dict(), "params": want})
     return transcript, want
@@ -196,15 +218,28 @@ def stage_picture(project: Project, src: Source, old: dict, force: bool = False,
         return [Shot(0.0, info.duration, 0.0, 0.0)], None
     if proxy and (cache.proxy is None or force):
         log.info("  %s: making %dp proxy", src.id, s.proxy_height)
-        media.make_proxy(Path(src.path), cache.p("proxy.mp4"), s.proxy_height, s.video_encoder)
+        with timed("proxies"):
+            media.make_proxy(Path(src.path), cache.p("proxy.mp4"), s.proxy_height, s.video_encoder)
     pic_params = {"cut_threshold": s.cut_threshold}
     pnpz = cache.p("picture.npz")
     if pnpz.is_file() and not force and old.get("params", {}).get("picture") == pic_params and old.get("shots"):
         return [Shot.from_list(v) for v in old["shots"]], None
+    if pnpz.is_file() and not force:
+        # Found by a run that stopped before the clip was finished (Ctrl-C while a later clip was
+        # being transcribed): analysis.json never recorded them. Keep them.
+        kept = cachefile.read_json(cache.p("shots.json"))
+        if isinstance(kept, dict) and kept.get("params") == pic_params and kept.get("shots"):
+            try:
+                return [Shot.from_list(v) for v in kept["shots"]], pic_params
+            except (TypeError, ValueError, IndexError):
+                pass
     log.info("  %s: finding camera cuts", src.id)
     decode_from = cache.proxy or Path(src.path)
-    shots, stats = shots_mod.analyze_picture(decode_from, info.fps, info.duration, s.cut_threshold)
+    with timed("camera cuts"):
+        shots, stats = shots_mod.analyze_picture(decode_from, info.fps, info.duration, s.cut_threshold)
     shots_mod.save_stats(stats, pnpz)
+    # The shots stand on their own from here, whatever happens to the rest of this run.
+    cachefile.write_json(cache.p("shots.json"), {"params": pic_params, "shots": [sh.to_list() for sh in shots]})
     return shots, pic_params
 
 

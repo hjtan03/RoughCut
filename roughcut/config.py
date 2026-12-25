@@ -76,6 +76,8 @@ class Settings:
     retake_similarity: float = 0.82
     retake_window_s: float = 90.0
     retake_lookahead: int = 6
+    scene_gap_minutes: float = 20.0     # camera off this long = a new scene
+    scene_distance_m: float = 400.0     # moved this far (clips with GPS) = a new scene
     broll_max: float = 3.5
     broll_min: float = 0.9
     dark_luma: float = 22.0
@@ -121,6 +123,10 @@ timeline_height = 1080
 transcriber = "auto"
 whisper_model = "large-v3-turbo"
 # whisper_language = "en"
+
+# A new scene starts when the camera was off this long, or moved this far (clips with GPS)
+# scene_gap_minutes = 20
+# scene_distance_m = 400
 
 # Pause tightening inside talking shots
 min_pause = 0.45

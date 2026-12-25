@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import shutil
+import re
 import subprocess
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -239,6 +240,19 @@ def extract_audio(src: Path, dst: Path, sample_rate: int = 16000) -> Path:
 
 
 @lru_cache(maxsize=1)
+def true_peak(src: Path) -> float | None:
+    """True peak of a file's audio in dBTP (BS.1770 oversampled peak, loudest channel), or None if
+    it cannot be measured (no audio, digital silence, unreadable)."""
+    res = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(src), "-vn", "-map", "0:a:0",
+                          "-af", "ebur128=peak=true", "-f", "null", "-"], capture_output=True, text=True)
+    if res.returncode != 0:
+        return None
+    found = re.findall(r"True peak:\s*Peak:\s*(-?[\d.]+|-?inf) dBFS", res.stderr)
+    if not found or "inf" in found[-1]:
+        return None
+    return round(float(found[-1]), 2)
+
+
 def available_encoders() -> frozenset[str]:
     try:
         out = run(["ffmpeg", "-hide_banner", "-encoders"]).stdout

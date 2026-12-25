@@ -47,13 +47,27 @@ jobs:
       - name: Install RoughCut
         run: pip install -e ".[dev]"
 
+      # The DTD never changes (pinned commit), so keep it in the cache and only download on a miss.
+      # The download retries: one 503 from raw.githubusercontent.com must not fail the job.
+      - name: Cache the FCPXML DTD
+        id: dtd
+        uses: actions/cache@v4
+        with:
+          path: .ci/FCPXMLv1_9.dtd
+          key: fcpxml-dtd-${{ runner.os }}-eba9bf48
+
       - name: Fetch the FCPXML DTD
-        run: curl -fsSL "$DTD_URL" -o "$RUNNER_TEMP/FCPXMLv1_9.dtd"
+        if: steps.dtd.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          mkdir -p .ci
+          curl -fsSL --retry 6 --retry-all-errors --retry-delay 5 --max-time 60 "$DTD_URL" -o .ci/FCPXMLv1_9.dtd
+          grep -q "<!ELEMENT fcpxml" .ci/FCPXMLv1_9.dtd
 
       - name: Run tests
         shell: bash
         env:
-          ROUGHCUT_FCPXML_DTD: ${{ runner.temp }}/FCPXMLv1_9.dtd
+          ROUGHCUT_FCPXML_DTD: ${{ github.workspace }}/.ci/FCPXMLv1_9.dtd
         run: |
           pytest -q -rs | tee pytest.log
           # The end-to-end and DTD tests must really run here, not skip.

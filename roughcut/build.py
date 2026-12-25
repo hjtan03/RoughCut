@@ -27,10 +27,13 @@ from .audio import AudioFeatures
 from .config import Settings
 from .media import MediaInfo, probe
 from .plan import Anchor, BlackItem, ClipItem, Plan
+from . import loudness
 from .project import Project, Source
 from .transcribe import Word, normalize
 
 log = logging.getLogger("roughcut")
+
+MUTE_DB = -90.0   # plan volume at or below this is a mute
 
 
 @dataclass
@@ -106,6 +109,20 @@ class MarkerCue:
 
 
 @dataclass
+class ClipGain:
+    """Loudness levelling for one source clip."""
+    clip: str
+    lufs: float | None     # measured speech loudness; None = no speech, left alone
+    gain_db: float
+    limit: str = ""        # "" | "gain" (the +/- dB limit) | "peak" (the true-peak ceiling)
+    peak: float | None = None   # the clip's true peak before the gain (dBTP); None = unknown
+
+    @property
+    def capped(self) -> bool:
+        return bool(self.limit)
+
+
+@dataclass
 class Removed:
     clip: str
     start: float
@@ -125,6 +142,7 @@ class Timeline:
     music: list[MusicCue] = field(default_factory=list)
     markers: list[MarkerCue] = field(default_factory=list)
     removed: list[Removed] = field(default_factory=list)
+    gains: dict[str, ClipGain] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
 
@@ -267,7 +285,7 @@ class Builder:
                 words = [w for w in a.words if w.start >= k0 - 0.02 and w.end <= k1 + 0.02]
                 pieces.append(Piece(
                     item=it.number, clip=src.id, src=src, src_in=k0, src_out=k1,
-                    volume_db=it.volume_db, words=words, why=it.why, section=it.section,
+                    volume_db=self._volume(it, src, a), words=words, why=it.why, section=it.section,
                     review=it.review if (k == 0 and j == 0) else "",
                     jump=j > 0,
                 ))
@@ -276,6 +294,29 @@ class Builder:
         for pc in pieces:
             pc.scale = self._item_scale(it)
         return pieces
+
+    def _volume(self, it: ClipItem, src: Source, a: Analysis) -> float | None:
+        """Clip volume: the levelling gain that brings this clip's talking to the target, plus any
+        change the plan asks for. A mute in the plan stays a mute."""
+        if it.volume_db is not None and it.volume_db <= MUTE_DB:
+            return it.volume_db
+        s = self.s
+        gain = 0.0
+        if s.normalize_loudness and src.info.has_audio:
+            if src.id not in self.tl.gains:
+                g, limit = loudness.gain_for(a.speech_lufs, s.loudness_target, s.loudness_max_gain,
+                                             a.true_peak, s.loudness_peak_ceiling)
+                self.tl.gains[src.id] = ClipGain(src.id, a.speech_lufs, g, limit, a.true_peak)
+                if limit:
+                    why = (f"the {s.loudness_max_gain:g} dB gain limit" if limit == "gain" else
+                           f"its {a.true_peak:.1f} dBTP peak (ceiling {s.loudness_peak_ceiling:g} dBTP)")
+                    self.tl.warnings.append(
+                        f"{src.id}: talking measures {a.speech_lufs:.1f} LUFS; {why} holds the gain at {g:+.1f} dB, "
+                        f"so it lands at {a.speech_lufs + g:.1f} LUFS instead of {s.loudness_target:.0f}")
+            gain = self.tl.gains[src.id].gain_db
+        if it.volume_db is None and abs(gain) < 0.05:
+            return None
+        return round(gain + (it.volume_db or 0.0), 1)
 
     def _item_scale(self, it: ClipItem) -> float:
         if isinstance(it.punch, (int, float)):

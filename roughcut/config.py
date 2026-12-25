@@ -109,6 +109,12 @@ class Settings:
     fillers: list[str] = field(default_factory=lambda: list(DEFAULT_FILLERS))
     filler_min_confidence: float = 0.50
 
+    # --- dialogue loudness ---
+    normalize_loudness: bool = True     # one gain per clip so talking lands near the target
+    loudness_target: float = -16.0      # LUFS integrated, measured on speech only
+    loudness_max_gain: float = 12.0     # never boost or cut a clip by more than this (dB)
+    loudness_peak_ceiling: float = -1.0 # and never boost a clip's true peak above this (dBTP)
+
     # --- punch-ins ---
     punch_scale: float = 1.12
 
@@ -175,6 +181,12 @@ whisper_model = "large-v3-turbo"
 # Pause tightening inside talking shots
 min_pause = 0.45
 pause_keep = 0.12
+
+# Dialogue loudness: one gain per clip so talking lands near the target (LUFS, speech only)
+normalize_loudness = true
+loudness_target = -16.0
+loudness_max_gain = 12.0
+loudness_peak_ceiling = -1.0
 
 # Punch-in scale used to hide jump cuts
 punch_scale = 1.12

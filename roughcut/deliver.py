@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .analyze import SourceCache
 from .build import Black, Piece, Timeline
-from .media import h264_args, run
+from .media import concat_line, h264_args, run
 from .timebase import fmt_seconds
 
 log = logging.getLogger("roughcut")
@@ -124,7 +124,7 @@ def render_preview(project, tl: Timeline, out: Path, height: int = 540, encoder:
 
     with tempfile.TemporaryDirectory(prefix="roughcut_preview_") as tmp:
         lst = Path(tmp) / "list.txt"
-        lst.write_text("\n".join(f"file '{p.as_posix()}'" for p in segs))
+        lst.write_text("\n".join(concat_line(p) for p in segs))
         base = Path(tmp) / "base.mov"
         run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", str(base)])
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -275,7 +275,7 @@ def render_cut_reel(project, tl: Timeline, out: Path, height: int = 360, encoder
         total += b - a
     with tempfile.TemporaryDirectory(prefix="roughcut_reel_") as tmp:
         lst = Path(tmp) / "list.txt"
-        lst.write_text("\n".join(f"file '{p.as_posix()}'" for p in segs))
+        lst.write_text("\n".join(concat_line(p) for p in segs))
         out.parent.mkdir(parents=True, exist_ok=True)
         run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(lst), "-c:v", "copy",
              "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(out)])

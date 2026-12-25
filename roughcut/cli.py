@@ -262,6 +262,24 @@ def frames(name: str, at: str | None, version: str | None) -> None:
 
 
 @main.command()
+@click.argument("footage", nargs=-1, type=click.Path(exists=True, path_type=Path))
+@click.option("--project", "from_project", help="Take the clip from this project instead of a path.")
+def selftest(footage: tuple[Path, ...], from_project: str | None) -> None:
+    """Build a tiny timeline for checking a Resolve import: cuts at known frames, a punch-in, a muted
+    piece, a black gap, a label and a marker, with a checklist of what to see at each timecode.
+
+    FOOTAGE is a clip or a folder (the clip with embedded timecode / 59.94 fps is preferred)."""
+    from .selftest import run_selftest
+    if not footage and not from_project:
+        raise click.ClickException("give a clip or folder, or --project NAME")
+    ws = _ws()
+    outputs = run_selftest(ws, list(footage), from_project)
+    folder = outputs["fcpxml"].parent
+    click.echo(f"built {folder.relative_to(ws.root)}/")
+    click.echo(f"  import {outputs['fcpxml'].name} into Resolve, then follow report.md (about two minutes)")
+
+
+@main.command()
 @click.option("--all", "everything", is_flag=True,
               help="Also delete analysis of files no project uses any more (re-ingest needed to get it back).")
 def clean(everything: bool) -> None:

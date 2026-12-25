@@ -26,9 +26,12 @@ def new_project(ws: Workspace, name: str, footage: list[Path], order: str = "cap
         proj = Project.load(ws, name)
     else:
         proj = Project(name=name, root=root, workspace=ws, order=order)
+    listed = {media.file_identity(p) or p for p in proj.footage}
     for f in footage:
-        if str(f.resolve()) not in proj.footage:
-            proj.footage.append(str(f.resolve()))
+        f = media.canonical_path(f)
+        if (media.file_identity(f) or str(f)) not in listed:      # the same folder, however it was typed
+            proj.footage.append(str(f))
+            listed.add(media.file_identity(f) or str(f))
     add_sources(proj)
     return proj
 
@@ -36,11 +39,13 @@ def new_project(ws: Workspace, name: str, footage: list[Path], order: str = "cap
 def add_sources(proj: Project) -> list[Source]:
     """(Re)scan the project's footage folders; new files get new ids, existing ids never change."""
     files = media.discover([Path(p) for p in proj.footage])
-    known = {s.path: s for s in proj.sources}
+    # Known by what the path points at, not by how it is spelled: a project made before paths were
+    # canonical may hold `Footage/A.MP4` for what is now found as `footage/a.mp4`.
+    known = {s.path for s in proj.sources} | {media.file_identity(s.path) for s in proj.sources}
     added: list[Source] = []
     infos = []
     for f in files:
-        if str(f) in known:
+        if str(f) in known or media.file_identity(f) in known:
             continue
         try:
             infos.append(media.probe(f))

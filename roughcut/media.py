@@ -148,7 +148,7 @@ def probe(path: Path) -> MediaInfo:
 
     stat = path.stat()
     return MediaInfo(
-        path=str(path.resolve()), duration=float(duration), rate=f"{rate.numerator}/{rate.denominator}",
+        path=str(canonical_path(path)), duration=float(duration), rate=f"{rate.numerator}/{rate.denominator}",
         rate_measured=round(measured, 4), variable_rate=variable, width=width, height=height,
         rotation=rotation, has_video=video is not None, has_audio=audio is not None,
         audio_channels=int(audio.get("channels") or 0) if audio else 0,
@@ -206,14 +206,46 @@ def _parse_dt(val: str) -> datetime | None:
     return None
 
 
+def canonical_path(path: Path) -> Path:
+    """The one true spelling of a path: absolute, symlinks followed, and with the upper/lower case
+    and Unicode form the disk itself uses. On a case-insensitive disk (the macOS default)
+    `Footage/A.MP4` and `footage/a.mp4` are the same file, but `Path.resolve()` keeps whatever was
+    typed, so the same clip could enter a project twice and be analysed twice."""
+    resolved = Path(os.path.realpath(path))
+    try:
+        import fcntl
+        if not hasattr(fcntl, "F_GETPATH"):        # only macOS can ask the kernel for the real name
+            return resolved
+        fd = os.open(resolved, os.O_RDONLY)
+        try:
+            raw = fcntl.fcntl(fd, fcntl.F_GETPATH, b"\0" * 1024)
+        finally:
+            os.close(fd)
+        name = raw.split(b"\0", 1)[0].decode()
+        return Path(os.path.realpath(name)) if name else resolved
+    except (ImportError, OSError, UnicodeDecodeError):
+        return resolved
+
+
+def file_identity(path: Path | str) -> tuple[int, int] | None:
+    """What a path points at (device, inode), however it is spelled or linked. None if it is gone."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino)
+
+
 def discover(paths: list[Path]) -> list[Path]:
-    """Find video files under the given files/folders, skipping derived-media folders."""
+    """Find video files under the given files/folders, skipping derived-media folders. Each file
+    is returned once, under its canonical path, even when the folders overlap or reach it through
+    different spellings or links."""
     found: list[Path] = []
     for p in paths:
         p = p.expanduser()
         if p.is_file():
             if p.suffix.lower() in VIDEO_EXTENSIONS:
-                found.append(p.resolve())
+                found.append(p)
             continue
         if not p.is_dir():
             raise FileNotFoundError(p)
@@ -224,13 +256,14 @@ def discover(paths: list[Path]) -> list[Path]:
                     continue
                 ext = os.path.splitext(name)[1].lower()
                 if ext in VIDEO_EXTENSIONS and ext not in SKIP_EXTENSIONS:
-                    found.append(Path(dirpath, name).resolve())
-    seen: set[Path] = set()
+                    found.append(Path(dirpath, name))
+    seen: set = set()
     unique = []
     for f in found:
-        if f not in seen:
-            seen.add(f)
-            unique.append(f)
+        ident = file_identity(f) or f
+        if ident not in seen:
+            seen.add(ident)
+            unique.append(canonical_path(f))
     return unique
 
 

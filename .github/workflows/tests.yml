@@ -1,0 +1,59 @@
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pytest:
+    name: ${{ matrix.os }} · py${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+        python: ["3.11", "3.12"]
+    env:
+      # Apple's FCPXML 1.9 DTD, fetched from a pinned commit (it is not ours to vendor).
+      DTD_URL: https://raw.githubusercontent.com/CommandPost/CommandPost/eba9bf48dcf1b0a15c9a6effe9a1dff534d60a67/src/extensions/cp/apple/fcpxml/dtd/FCPXMLv1_9.dtd
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      # Test footage is synthesized: ffmpeg for pictures, `say` (macOS) or espeak-ng (Linux) for speech.
+      - name: Install ffmpeg (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg espeak-ng
+
+      - name: Install ffmpeg (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
+
+      # No whisper extra: tests use sidecar transcripts, so no model is ever downloaded.
+      - name: Install RoughCut
+        run: pip install -e ".[dev]"
+
+      - name: Fetch the FCPXML DTD
+        run: curl -fsSL "$DTD_URL" -o "$RUNNER_TEMP/FCPXMLv1_9.dtd"
+
+      - name: Run tests
+        shell: bash
+        env:
+          ROUGHCUT_FCPXML_DTD: ${{ runner.temp }}/FCPXMLv1_9.dtd
+        run: |
+          pytest -q -rs | tee pytest.log
+          # The end-to-end and DTD tests must really run here, not skip.
+          if grep -E "SKIPPED.*(test_e2e|conftest)" pytest.log; then
+            echo "::error::end-to-end tests were skipped"; exit 1
+          fi

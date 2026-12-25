@@ -96,7 +96,10 @@ def probe(path: Path) -> MediaInfo:
                   and not s.get("disposition", {}).get("attached_pic")), None)
     audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
 
-    duration = _float(fmt.get("duration")) or (_float(video.get("duration")) if video else None)
+    # A clip is as long as its picture. The container's duration is that of its longest stream, and
+    # camera audio often outlasts the video by a fraction of a frame (or more): going by the
+    # container, a piece that runs to the end of the clip asks for a frame that does not exist.
+    duration = (_stream_duration(video) if video else None) or _float(fmt.get("duration"))
     if not duration or duration <= 0:
         raise ProbeError(f"{path.name}: no usable duration")
 
@@ -149,6 +152,23 @@ def probe(path: Path) -> MediaInfo:
         timecode=timecode, tc_frames=tc_frames, creation_time=_creation_time(fmt, streams, stat.st_mtime),
         codec=codec, size=stat.st_size, mtime=stat.st_mtime,
     )
+
+
+def _stream_duration(stream: dict) -> float | None:
+    """A stream's own duration in seconds: the `duration` field (mp4/mov), or the DURATION tag
+    Matroska writes ("00:00:04.004000000")."""
+    d = _float(stream.get("duration"))
+    if d and d > 0:
+        return d
+    tag = (stream.get("tags", {}) or {}).get("DURATION") or (stream.get("tags", {}) or {}).get("duration")
+    if isinstance(tag, str):
+        try:
+            h, m, sec = tag.strip().split(":")
+            d = int(h) * 3600 + int(m) * 60 + float(sec)
+            return d if d > 0 else None
+        except ValueError:
+            return None
+    return None
 
 
 def _float(v) -> float | None:

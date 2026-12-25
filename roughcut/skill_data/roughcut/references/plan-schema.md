@@ -2,6 +2,8 @@
 
 `projects/<name>/plan.json`. Unknown keys are errors (typos never pass silently). Numbers are
 seconds. Items, labels, markers and music are numbered from 1 in messages and anchors.
+Types are checked: a number in quotes (`"2.5"`), `"false"` in quotes, or a list where an object
+belongs is a plan error that names the key. `null` on an optional key means "not set".
 
 ```json
 {

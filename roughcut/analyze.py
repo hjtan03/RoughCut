@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import audio as audio_mod
+from . import loudness
 from . import media, shots as shots_mod, transcribe as tr
 from .config import Settings
 from .project import Project, Source
@@ -34,6 +35,8 @@ class Analysis:
     loud: list[tuple[float, float, float]] = field(default_factory=list)
     shots: list[Shot] = field(default_factory=list)
     speech_level: float = -30.0
+    speech_lufs: float | None = None     # BS.1770 integrated loudness of the talking; None = no speech to measure
+    true_peak: float | None = None       # dBTP of the whole clip's audio; None = unknown or silent
     params: dict = field(default_factory=dict)
 
     @property
@@ -70,7 +73,8 @@ class Analysis:
         return {
             "version": ANALYSIS_VERSION, "duration": self.duration, "speech": self.speech,
             "loud": self.loud, "shots": [s.to_list() for s in self.shots],
-            "speech_level": self.speech_level, "params": self.params,
+            "speech_level": self.speech_level, "speech_lufs": self.speech_lufs,
+            "true_peak": self.true_peak, "params": self.params,
         }
 
 
@@ -86,6 +90,32 @@ class SourceCache:
     def proxy(self) -> Path | None:
         p = self.p("proxy.mp4")
         return p if p.is_file() else None
+
+
+ERROR_FILE = "ingest_error.txt"
+
+
+def one_line(exc: BaseException, limit: int = 160) -> str:
+    """The useful last line of an error (ffmpeg puts the reason at the end of a long stderr dump)."""
+    lines = [ln.strip() for ln in str(exc).splitlines() if ln.strip()]
+    text = lines[-1] if lines else type(exc).__name__
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def record_error(project: Project, src: Source, reason: str | None) -> None:
+    """Remember why a source could not be analysed (None clears it)."""
+    f = SourceCache(project, src).p(ERROR_FILE)
+    if reason is None:
+        f.unlink(missing_ok=True)
+    else:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(reason + "\n")
+
+
+def analysis_error(project: Project, src: Source) -> str | None:
+    """Why the last ingest skipped this source, if it did."""
+    f = SourceCache(project, src).p(ERROR_FILE)
+    return f.read_text().strip() if f.is_file() else None
 
 
 def _transcript_params(s: Settings) -> dict:
@@ -162,13 +192,30 @@ def stage_picture(project: Project, src: Source, old: dict, force: bool = False,
     return shots, pic_params
 
 
+def measure_speech_lufs(project: Project, src: Source, transcript: tr.Transcript,
+                        vad_speech: list[tuple[float, float]]) -> float | None:
+    """Loudness of the talking in a source, from its cached analysis audio. None if nobody talks
+    (or the audio is gone from the cache)."""
+    wav = SourceCache(project, src).p("audio16k.wav")
+    if not src.info.has_audio or not wav.is_file():
+        return None
+    regions = loudness.speech_regions(transcript.spans, vad_speech)
+    return loudness.speech_lufs(audio_mod.read_wav(wav), audio_mod.SAMPLE_RATE, regions)
+
+
+def measure_true_peak(src: Source) -> float | None:
+    return media.true_peak(Path(src.path)) if src.info.has_audio else None
+
+
 def finalize(project: Project, src: Source, feat: audio_mod.AudioFeatures, transcript: tr.Transcript,
              shots: list[Shot], params: dict) -> Analysis:
+    speech = audio_mod.intervals(feat.vad, min_len_s=0.2, merge_gap_s=0.3)
     analysis = Analysis(
-        duration=src.info.duration, transcript=transcript,
-        speech=audio_mod.intervals(feat.vad, min_len_s=0.2, merge_gap_s=0.3),
+        duration=src.info.duration, transcript=transcript, speech=speech,
         loud=audio_mod.loud_events(feat, transcript.spans) if src.info.has_audio else [],
-        shots=shots, speech_level=round(feat.speech_level(), 1), params=params,
+        shots=shots, speech_level=round(feat.speech_level(), 1),
+        speech_lufs=measure_speech_lufs(project, src, transcript, speech),
+        true_peak=measure_true_peak(src), params=params,
     )
     SourceCache(project, src).p("analysis.json").write_text(json.dumps(analysis.to_dict()))
     return analysis
@@ -202,11 +249,19 @@ def load_analysis(project: Project, src: Source) -> Analysis:
         raise FileNotFoundError(f"{src.id}: analysis is from an older RoughCut. Run `roughcut ingest {project.name}`.")
     tjson = cache.p("transcript.json")
     transcript = tr.Transcript.from_dict(json.loads(tjson.read_text())) if tjson.is_file() else tr.Transcript()
+    speech = [tuple(x) for x in d.get("speech", [])]
+    if "speech_lufs" not in d:
+        # Analysed before loudness was measured: add it now from the cached audio (no re-ingest needed).
+        d["speech_lufs"] = measure_speech_lufs(project, src, transcript, speech)
+        meta.write_text(json.dumps(d))
+    if "true_peak" not in d:
+        d["true_peak"] = measure_true_peak(src)
+        meta.write_text(json.dumps(d))
     return Analysis(
         duration=d["duration"], transcript=transcript,
-        speech=[tuple(x) for x in d.get("speech", [])], loud=[tuple(x) for x in d.get("loud", [])],
+        speech=speech, loud=[tuple(x) for x in d.get("loud", [])],
         shots=[Shot.from_list(v) for v in d.get("shots", [])], speech_level=d.get("speech_level", -30.0),
-        params=d.get("params", {}),
+        speech_lufs=d.get("speech_lufs"), true_peak=d.get("true_peak"), params=d.get("params", {}),
     )
 
 

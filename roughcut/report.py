@@ -13,6 +13,29 @@ def _tc(tl: Timeline, frames: int) -> str:
     return frames_to_timecode(frames, tl.rate)
 
 
+def loudness_lines(tl: Timeline) -> list[str]:
+    """The "Dialogue loudness" section: one row per clip, with the limit it hit, if any."""
+    if not tl.gains:
+        return []
+    L: list[str] = []
+    L += ["## Dialogue loudness", "",
+          "One gain per clip so talking lands near the target (measured on speech only, BS.1770 gated). "
+          "It is the clip volume in Resolve; change it there like any other. A gain is held back by two "
+          "limits: the largest change allowed, and the clip's own true peak, which must stay at or under the "
+          "ceiling. ⚑ marks clips that hit one, so their talking is off the target.", "",
+          "| clip | talking | true peak | gain | lands at | limit hit |", "|---|---|---|---|---|---|"]
+    limits = {"gain": "⚑ gain limit", "peak": "⚑ true-peak ceiling"}
+    for g in sorted(tl.gains.values(), key=lambda g: g.clip):
+        peak = "" if g.peak is None else f"{g.peak:.1f} dBTP"
+        if g.lufs is None:
+            L.append(f"| {g.clip} | no speech | {peak} | unchanged | | |")
+        else:
+            L.append(f"| {g.clip} | {g.lufs:.1f} LUFS | {peak} | {g.gain_db:+.1f} dB | "
+                     f"{g.lufs + g.gain_db:.1f} LUFS | {limits.get(g.limit, '')} |")
+    L.append("")
+    return L
+
+
 def write_report(project, tl: Timeline, path: Path, outputs: dict[str, Path | None], metrics: dict,
                  targets: dict, origin: dict, unused: list, fonts_missing: list[str]) -> Path:
     L: list[str] = [f"# {tl.title}", ""]
@@ -81,12 +104,14 @@ def write_report(project, tl: Timeline, path: Path, outputs: dict[str, Path | No
         if el.scale > 1.001:
             flags.append(f"{el.scale:.2f}x")
         if el.volume_db is not None:
-            flags.append("muted" if el.volume_db <= -90 else f"{el.volume_db:+.0f} dB")
+            flags.append("muted" if el.volume_db <= -90 else f"{el.volume_db:+.1f} dB")
         if el.review:
             flags.append("⚑ " + el.review)
         why = "" if el.jump else el.why
         L.append(f"| {el.item} | {at} | {ln} | {el.clip} | {el.src_in:.2f}–{el.src_out:.2f} | {why} | {' · '.join(flags)} |")
     L.append("")
+
+    L += loudness_lines(tl)
 
     if tl.overlays:
         L += ["## Labels", ""] + [f"- {_tc(tl, ov.tl_start)} ({ov.tl_dur / float(tl.rate):.1f}s) “{ov.text}” · "

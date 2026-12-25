@@ -7,3 +7,6 @@ build/
 dist/
 samples/raw/
 samples/output/
+CLAUDE.local.md
+BACKLOG.md
+.ci/

@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import shutil
+import re
 import subprocess
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -38,6 +39,12 @@ def run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
         err = proc.stderr if isinstance(proc.stderr, str) else proc.stderr.decode(errors="replace")
         raise RuntimeError(f"{cmd[0]} failed ({proc.returncode}): {err.strip()[-1500:]}")
     return proc
+
+
+def concat_line(path: Path) -> str:
+    """One `file` line for an ffmpeg concat list. Inside single quotes ffmpeg treats everything
+    literally except the quote itself, which has to be closed, escaped and reopened."""
+    return "file '" + Path(path).as_posix().replace("'", "'\\''") + "'"
 
 
 @dataclass
@@ -141,7 +148,7 @@ def probe(path: Path) -> MediaInfo:
 
     stat = path.stat()
     return MediaInfo(
-        path=str(path.resolve()), duration=float(duration), rate=f"{rate.numerator}/{rate.denominator}",
+        path=str(canonical_path(path)), duration=float(duration), rate=f"{rate.numerator}/{rate.denominator}",
         rate_measured=round(measured, 4), variable_rate=variable, width=width, height=height,
         rotation=rotation, has_video=video is not None, has_audio=audio is not None,
         audio_channels=int(audio.get("channels") or 0) if audio else 0,
@@ -199,14 +206,46 @@ def _parse_dt(val: str) -> datetime | None:
     return None
 
 
+def canonical_path(path: Path) -> Path:
+    """The one true spelling of a path: absolute, symlinks followed, and with the upper/lower case
+    and Unicode form the disk itself uses. On a case-insensitive disk (the macOS default)
+    `Footage/A.MP4` and `footage/a.mp4` are the same file, but `Path.resolve()` keeps whatever was
+    typed, so the same clip could enter a project twice and be analysed twice."""
+    resolved = Path(os.path.realpath(path))
+    try:
+        import fcntl
+        if not hasattr(fcntl, "F_GETPATH"):        # only macOS can ask the kernel for the real name
+            return resolved
+        fd = os.open(resolved, os.O_RDONLY)
+        try:
+            raw = fcntl.fcntl(fd, fcntl.F_GETPATH, b"\0" * 1024)
+        finally:
+            os.close(fd)
+        name = raw.split(b"\0", 1)[0].decode()
+        return Path(os.path.realpath(name)) if name else resolved
+    except (ImportError, OSError, UnicodeDecodeError):
+        return resolved
+
+
+def file_identity(path: Path | str) -> tuple[int, int] | None:
+    """What a path points at (device, inode), however it is spelled or linked. None if it is gone."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino)
+
+
 def discover(paths: list[Path]) -> list[Path]:
-    """Find video files under the given files/folders, skipping derived-media folders."""
+    """Find video files under the given files/folders, skipping derived-media folders. Each file
+    is returned once, under its canonical path, even when the folders overlap or reach it through
+    different spellings or links."""
     found: list[Path] = []
     for p in paths:
         p = p.expanduser()
         if p.is_file():
             if p.suffix.lower() in VIDEO_EXTENSIONS:
-                found.append(p.resolve())
+                found.append(p)
             continue
         if not p.is_dir():
             raise FileNotFoundError(p)
@@ -217,13 +256,14 @@ def discover(paths: list[Path]) -> list[Path]:
                     continue
                 ext = os.path.splitext(name)[1].lower()
                 if ext in VIDEO_EXTENSIONS and ext not in SKIP_EXTENSIONS:
-                    found.append(Path(dirpath, name).resolve())
-    seen: set[Path] = set()
+                    found.append(Path(dirpath, name))
+    seen: set = set()
     unique = []
     for f in found:
-        if f not in seen:
-            seen.add(f)
-            unique.append(f)
+        ident = file_identity(f) or f
+        if ident not in seen:
+            seen.add(ident)
+            unique.append(canonical_path(f))
     return unique
 
 
@@ -239,6 +279,19 @@ def extract_audio(src: Path, dst: Path, sample_rate: int = 16000) -> Path:
 
 
 @lru_cache(maxsize=1)
+def true_peak(src: Path) -> float | None:
+    """True peak of a file's audio in dBTP (BS.1770 oversampled peak, loudest channel), or None if
+    it cannot be measured (no audio, digital silence, unreadable)."""
+    res = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(src), "-vn", "-map", "0:a:0",
+                          "-af", "ebur128=peak=true", "-f", "null", "-"], capture_output=True, text=True)
+    if res.returncode != 0:
+        return None
+    found = re.findall(r"True peak:\s*Peak:\s*(-?[\d.]+|-?inf) dBFS", res.stderr)
+    if not found or "inf" in found[-1]:
+        return None
+    return round(float(found[-1]), 2)
+
+
 def available_encoders() -> frozenset[str]:
     try:
         out = run(["ffmpeg", "-hide_banner", "-encoders"]).stdout

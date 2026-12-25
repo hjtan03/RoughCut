@@ -18,7 +18,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from .fonts import emoji_font_path, load_font, split_emoji
-from .media import run
+from .media import concat_line, run
 
 log = logging.getLogger("roughcut")
 
@@ -291,8 +291,8 @@ def render_label(text: str, style: str | dict, out_dir: Path, rate: Fraction, wi
         for i, (img, hold) in enumerate(frames):
             f = tmpd / f"f{i:04d}.png"
             img.save(f, compress_level=1)
-            lines += [f"file '{f.as_posix()}'", f"duration {hold * fd:.6f}"]
-        lines.append(f"file '{(tmpd / f'f{len(frames) - 1:04d}.png').as_posix()}'")
+            lines += [concat_line(f), f"duration {hold * fd:.6f}"]
+        lines.append(concat_line(tmpd / f"f{len(frames) - 1:04d}.png"))
         (tmpd / "list.txt").write_text("\n".join(lines))
         full = max(frames, key=lambda p: p[1])[0]
         full.save(png)

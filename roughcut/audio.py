@@ -48,6 +48,33 @@ class AudioFeatures:
         noise = float(np.percentile(self.voice_db, 10)) if self.n else _FLOOR_DB
         return max(noise + 6.0, self.speech_level() - 22.0)
 
+    def silent(self) -> np.ndarray:
+        """One flag per 10 ms: nothing is sounding. Quiet in the voice band AND across the whole
+        band, so the unvoiced parts of words ("s", "t", "f": hiss above the voice band) are not
+        mistaken for silence."""
+        if not self.n:
+            return np.zeros(0, bool)
+        noise = float(np.percentile(self.total_db, 10))
+        talking = self.total_db[self.vad]
+        level = float(np.median(talking)) if len(talking) >= 50 else self.speech_level()
+        return (self.voice_db <= self.quiet_threshold()) & (self.total_db <= max(noise + 6.0, level - 22.0))
+
+    def silent_runs(self, lo: float, hi: float, min_len_s: float) -> list[tuple[float, float]]:
+        """Unbroken silent stretches of at least `min_len_s` inside [lo, hi]."""
+        a, b = self.idx(lo), self.idx(hi)
+        if b <= a:
+            return []
+        flags = self.silent()[a:b + 1]
+        out, start = [], None
+        for i, on in enumerate([*flags, False]):
+            if on and start is None:
+                start = i
+            elif not on and start is not None:
+                if (i - start) * HOP_S >= min_len_s - 1e-9:
+                    out.append(((a + start) * HOP_S, (a + i) * HOP_S))
+                start = None
+        return out
+
     def quietest(self, lo: float, hi: float) -> float:
         """Time of the quietest 10 ms frame in [lo, hi] (voice band, lightly smoothed)."""
         a, b = self.idx(lo), self.idx(hi)

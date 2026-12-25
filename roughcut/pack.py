@@ -34,7 +34,8 @@ def pack(project: Project, every: float = 4.0, sheets: bool = True) -> Path:
     lines = [f"# Footage: {project.name}", "",
              "Times are seconds from the start of each file (use them directly in plan.json).",
              "`word?` = low ASR confidence (check before quoting). `‖ 1.8s` = pause. "
-             "`♪` = loud moment with no speech (laugh, cheer, music, traffic). `── cut ──` = camera cut inside the file.",
+             "`♪` = loud moment with no speech (laugh, cheer, music, traffic). `── cut ──` = camera cut inside the file. "
+             "`~ filler?` = steady voice with no word on it (an \"ummm\" the transcript left out); tightening cuts it.",
              ""]
     total = 0.0
     talk = 0.0
@@ -105,6 +106,9 @@ def timeline_lines(a: Analysis) -> list[str]:
         events.append((shot.start, 0, f"── cut {shot.start:.2f} · {desc} ──"))
     for s, e, db in a.loud:
         events.append((s, 1, f"   ♪ {s:.1f}–{e:.1f} loud, no speech ({db:.0f} dB)"))
+    for s, e, _hz in a.hums:
+        if not any(min(e, w.end) - max(s, w.start) > 0.05 for w in a.words):
+            events.append((s, 1, f"   ~ {s:.1f}–{e:.1f} filler?"))
     utts = utterances(a.words, a.transcript.segments)
     prev_end = None
     for utt in utts:

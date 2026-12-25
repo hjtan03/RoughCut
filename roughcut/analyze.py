@@ -34,6 +34,7 @@ class Analysis:
     loud: list[tuple[float, float, float]] = field(default_factory=list)
     shots: list[Shot] = field(default_factory=list)
     speech_level: float = -30.0
+    hums: list[tuple[float, float, float]] = field(default_factory=list)   # steady voiced stretches (start, end, Hz)
     params: dict = field(default_factory=dict)
 
     @property
@@ -70,7 +71,7 @@ class Analysis:
         return {
             "version": ANALYSIS_VERSION, "duration": self.duration, "speech": self.speech,
             "loud": self.loud, "shots": [s.to_list() for s in self.shots],
-            "speech_level": self.speech_level, "params": self.params,
+            "speech_level": self.speech_level, "hums": self.hums, "params": self.params,
         }
 
 
@@ -174,13 +175,21 @@ def stage_picture(project: Project, src: Source, old: dict, force: bool = False,
     return shots, pic_params
 
 
+def measure_hums(project: Project, src: Source, feat: audio_mod.AudioFeatures) -> list[tuple[float, float, float]]:
+    """Steady voiced stretches in a source ("ummm"), from its cached analysis audio."""
+    wav = SourceCache(project, src).p("audio16k.wav")
+    if not src.info.has_audio or not wav.is_file():
+        return []
+    return audio_mod.find_hums(audio_mod.read_wav(wav), feat)
+
+
 def finalize(project: Project, src: Source, feat: audio_mod.AudioFeatures, transcript: tr.Transcript,
              shots: list[Shot], params: dict) -> Analysis:
     analysis = Analysis(
         duration=src.info.duration, transcript=transcript,
         speech=audio_mod.intervals(feat.vad, min_len_s=0.2, merge_gap_s=0.3),
         loud=audio_mod.loud_events(feat, transcript.spans) if src.info.has_audio else [],
-        shots=shots, speech_level=round(feat.speech_level(), 1), params=params,
+        shots=shots, speech_level=round(feat.speech_level(), 1), hums=measure_hums(project, src, feat), params=params,
     )
     SourceCache(project, src).p("analysis.json").write_text(json.dumps(analysis.to_dict()))
     return analysis
@@ -211,11 +220,15 @@ def load_analysis(project: Project, src: Source) -> Analysis:
         raise FileNotFoundError(f"{src.id}: analysis is from an older RoughCut. Run `roughcut ingest {project.name}`.")
     tjson = cache.p("transcript.json")
     transcript = tr.Transcript.from_dict(json.loads(tjson.read_text())) if tjson.is_file() else tr.Transcript()
+    if "hums" not in d:
+        # Analysed before steady voiced stretches were looked for: add them from the cached audio.
+        d["hums"] = measure_hums(project, src, load_audio(project, src))
+        meta.write_text(json.dumps(d))
     return Analysis(
         duration=d["duration"], transcript=transcript,
         speech=[tuple(x) for x in d.get("speech", [])], loud=[tuple(x) for x in d.get("loud", [])],
         shots=[Shot.from_list(v) for v in d.get("shots", [])], speech_level=d.get("speech_level", -30.0),
-        params=d.get("params", {}),
+        hums=[tuple(x) for x in d.get("hums", [])], params=d.get("params", {}),
     )
 
 

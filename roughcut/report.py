@@ -23,6 +23,23 @@ def cut_frames(tl: Timeline, clip: str, start: float, end: float) -> list[int]:
     return sorted(p.tl_start + p.tl_dur for p in tl.pieces if p.clip == clip and abs(p.src_out - start) < 0.06)
 
 
+def filler_check_lines(tl: Timeline) -> list[str]:
+    """Possible fillers that were left in because a word sits on them. Each has a REVIEW marker."""
+    rows = []
+    for chk in tl.filler_checks:
+        frames = [p.tl_start + min(p.tl_dur - 1, round((chk.start - p.src_in) * float(tl.rate)))
+                  for p in tl.pieces if p.clip == chk.clip and p.src_in <= chk.start < p.src_out]
+        for f in frames:
+            rows.append((f, f"| {chk.clip} | {chk.start:.2f}–{chk.end:.2f}s | “{chk.word}” | {_tc(tl, f)} |"))
+    if not rows:
+        return []
+    return ["### Possible fillers left in", "",
+            "A steady \"uhh\"-like sound inside a word that is much longer than its letters. It could be a filler "
+            "run into the word or just a slow word, so it was not cut. Each has a REVIEW marker in the timeline.", "",
+            "| clip | source time | inside | marker at |", "|---|---|---|---|",
+            *[row for _f, row in sorted(rows)], ""]
+
+
 def filler_lines(tl: Timeline) -> list[str]:
     """Every filler that was cut, with where it was in the clip and where the cut is in the edit,
     so each one can be checked in the preview or brought back by clip + time."""
@@ -129,6 +146,7 @@ def write_report(project, tl: Timeline, path: Path, outputs: dict[str, Path | No
         L += ["## Tightened", "", "Removed inside the kept ranges: " +
               ", ".join(f"{k} {v:.1f}s" for k, v in sorted(by_reason.items(), key=lambda kv: -kv[1])), ""]
         L += filler_lines(tl)
+    L += filler_check_lines(tl)
 
     if unused:
         total = sum(b - a for _, a, b in unused)

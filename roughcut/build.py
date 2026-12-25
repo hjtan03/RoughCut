@@ -114,7 +114,12 @@ class ClipGain:
     clip: str
     lufs: float | None     # measured speech loudness; None = no speech, left alone
     gain_db: float
-    capped: bool = False
+    limit: str = ""        # "" | "gain" (the +/- dB limit) | "peak" (the true-peak ceiling)
+    peak: float | None = None   # the clip's true peak before the gain (dBTP); None = unknown
+
+    @property
+    def capped(self) -> bool:
+        return bool(self.limit)
 
 
 @dataclass
@@ -295,12 +300,15 @@ class Builder:
         gain = 0.0
         if s.normalize_loudness and src.info.has_audio:
             if src.id not in self.tl.gains:
-                g, capped = loudness.gain_for(a.speech_lufs, s.loudness_target, s.loudness_max_gain)
-                self.tl.gains[src.id] = ClipGain(src.id, a.speech_lufs, g, capped)
-                if capped:
+                g, limit = loudness.gain_for(a.speech_lufs, s.loudness_target, s.loudness_max_gain,
+                                             a.true_peak, s.loudness_peak_ceiling)
+                self.tl.gains[src.id] = ClipGain(src.id, a.speech_lufs, g, limit, a.true_peak)
+                if limit:
+                    why = (f"the {s.loudness_max_gain:g} dB gain limit" if limit == "gain" else
+                           f"its {a.true_peak:.1f} dBTP peak (ceiling {s.loudness_peak_ceiling:g} dBTP)")
                     self.tl.warnings.append(
-                        f"{src.id}: talking measures {a.speech_lufs:.1f} LUFS; the {g:+.1f} dB limit leaves it at "
-                        f"{a.speech_lufs + g:.1f} LUFS instead of {s.loudness_target:.0f}")
+                        f"{src.id}: talking measures {a.speech_lufs:.1f} LUFS; {why} holds the gain at {g:+.1f} dB, "
+                        f"so it lands at {a.speech_lufs + g:.1f} LUFS instead of {s.loudness_target:.0f}")
             gain = self.tl.gains[src.id].gain_db
         if it.volume_db is None and abs(gain) < 0.05:
             return None

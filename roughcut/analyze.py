@@ -36,6 +36,7 @@ class Analysis:
     shots: list[Shot] = field(default_factory=list)
     speech_level: float = -30.0
     speech_lufs: float | None = None     # BS.1770 integrated loudness of the talking; None = no speech to measure
+    true_peak: float | None = None       # dBTP of the whole clip's audio; None = unknown or silent
     params: dict = field(default_factory=dict)
 
     @property
@@ -72,7 +73,8 @@ class Analysis:
         return {
             "version": ANALYSIS_VERSION, "duration": self.duration, "speech": self.speech,
             "loud": self.loud, "shots": [s.to_list() for s in self.shots],
-            "speech_level": self.speech_level, "speech_lufs": self.speech_lufs, "params": self.params,
+            "speech_level": self.speech_level, "speech_lufs": self.speech_lufs,
+            "true_peak": self.true_peak, "params": self.params,
         }
 
 
@@ -175,6 +177,10 @@ def measure_speech_lufs(project: Project, src: Source, transcript: tr.Transcript
     return loudness.speech_lufs(audio_mod.read_wav(wav), audio_mod.SAMPLE_RATE, regions)
 
 
+def measure_true_peak(src: Source) -> float | None:
+    return media.true_peak(Path(src.path)) if src.info.has_audio else None
+
+
 def finalize(project: Project, src: Source, feat: audio_mod.AudioFeatures, transcript: tr.Transcript,
              shots: list[Shot], params: dict) -> Analysis:
     speech = audio_mod.intervals(feat.vad, min_len_s=0.2, merge_gap_s=0.3)
@@ -182,7 +188,8 @@ def finalize(project: Project, src: Source, feat: audio_mod.AudioFeatures, trans
         duration=src.info.duration, transcript=transcript, speech=speech,
         loud=audio_mod.loud_events(feat, transcript.spans) if src.info.has_audio else [],
         shots=shots, speech_level=round(feat.speech_level(), 1),
-        speech_lufs=measure_speech_lufs(project, src, transcript, speech), params=params,
+        speech_lufs=measure_speech_lufs(project, src, transcript, speech),
+        true_peak=measure_true_peak(src), params=params,
     )
     SourceCache(project, src).p("analysis.json").write_text(json.dumps(analysis.to_dict()))
     return analysis
@@ -218,11 +225,14 @@ def load_analysis(project: Project, src: Source) -> Analysis:
         # Analysed before loudness was measured: add it now from the cached audio (no re-ingest needed).
         d["speech_lufs"] = measure_speech_lufs(project, src, transcript, speech)
         meta.write_text(json.dumps(d))
+    if "true_peak" not in d:
+        d["true_peak"] = measure_true_peak(src)
+        meta.write_text(json.dumps(d))
     return Analysis(
         duration=d["duration"], transcript=transcript,
         speech=speech, loud=[tuple(x) for x in d.get("loud", [])],
         shots=[Shot.from_list(v) for v in d.get("shots", [])], speech_level=d.get("speech_level", -30.0),
-        speech_lufs=d.get("speech_lufs"), params=d.get("params", {}),
+        speech_lufs=d.get("speech_lufs"), true_peak=d.get("true_peak"), params=d.get("params", {}),
     )
 
 

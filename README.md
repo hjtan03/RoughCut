@@ -100,7 +100,9 @@ the start of the timeline. `report.md` in the same folder lists anything to chec
 - Dialogue is levelled per clip: ingest measures the loudness of the talking in each clip (BS.1770,
   gated, speech only, so wind and room music don't skew it) and the build sets one clip volume so it
   lands near the target (`loudness_target`, default -16 LUFS; never more than ±`loudness_max_gain`,
-  default 12 dB). Clips with no speech are left alone. `report.md` lists every gain.
+  default 12 dB, and never so much that the clip's true peak passes `loudness_peak_ceiling`, default
+  -1 dBTP). Clips with no speech are left alone. `report.md` lists every gain and flags each clip
+  that hit a limit.
 - Labels, captions and markers are anchored to source time, so they follow the edit and never appear
   before the words they belong to.
 - Exact rational frame math: mixed frame rates, drop-frame timecode and embedded start timecode are

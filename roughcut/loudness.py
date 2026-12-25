@@ -17,6 +17,8 @@ depending on the track's pan law; the gain between clips is right either way.
 """
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 BLOCK_S = 0.4
@@ -120,10 +122,21 @@ def speech_regions(words: list[tuple[float, float]], vad: list[tuple[float, floa
     return merged
 
 
-def gain_for(lufs: float | None, target: float, max_gain: float) -> tuple[float, bool]:
-    """(gain in dB, capped?) that moves `lufs` to `target`, limited to +/- max_gain."""
+def gain_for(lufs: float | None, target: float, max_gain: float, peak: float | None = None,
+             ceiling: float = -1.0) -> tuple[float, str]:
+    """(gain in dB, limit hit) that moves `lufs` to `target`.
+
+    Two limits: never more than +/- max_gain, and never so much that the clip's true peak (`peak`,
+    dBTP; None = unknown) ends above `ceiling`. The limit is "" (none), "gain" or "peak"; when both
+    would apply it names the one that decided the result."""
     if lufs is None:
-        return 0.0, False
+        return 0.0, ""
     want = target - lufs
-    gain = min(max_gain, max(-max_gain, want))
-    return round(gain, 1), abs(want - gain) > 0.05
+    gain, limit = min(max_gain, max(-max_gain, want)), ""
+    if abs(want - gain) > 0.05:
+        limit = "gain"
+    if peak is not None and peak + gain > ceiling + 1e-9:
+        # Round down, so the peak really stays at or under the ceiling.
+        gain, limit = math.floor((ceiling - peak) * 10 + 1e-6) / 10, "peak"
+        return gain, limit
+    return round(gain, 1), limit

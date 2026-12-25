@@ -140,7 +140,8 @@ def build(proj: Project, plan_path: Path | None = None, preview: bool | None = N
         "labels": [{"n": o.number, "text": o.text, "at": round(o.tl_start / float(tl.rate), 3),
                     "dur": round(o.tl_dur / float(tl.rate), 3)} for o in tl.overlays],
         "captions": [[round(c.start, 3), round(c.end, 3), c.text] for c in tl.captions],
-        "gains": {g.clip: {"speech_lufs": g.lufs, "gain_db": g.gain_db, "capped": g.capped}
+        "gains": {g.clip: {"speech_lufs": g.lufs, "gain_db": g.gain_db, "capped": g.capped,
+                          "limit": g.limit, "true_peak": g.peak}
                   for g in tl.gains.values()},
     }
     outputs["stats"] = out / "timeline.json"

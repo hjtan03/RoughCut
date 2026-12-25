@@ -78,10 +78,27 @@ def test_words_are_preferred_over_voice_activity():
 
 
 def test_gain_is_capped_both_ways():
-    assert loudness.gain_for(-30.0, -16.0, 12.0) == (12.0, True)
-    assert loudness.gain_for(-2.0, -16.0, 12.0) == (-12.0, True)
-    assert loudness.gain_for(-10.0, -16.0, 12.0) == (-6.0, False)
-    assert loudness.gain_for(None, -16.0, 12.0) == (0.0, False)
+    assert loudness.gain_for(-30.0, -16.0, 12.0) == (12.0, "gain")
+    assert loudness.gain_for(-2.0, -16.0, 12.0) == (-12.0, "gain")
+    assert loudness.gain_for(-10.0, -16.0, 12.0) == (-6.0, "")
+    assert loudness.gain_for(None, -16.0, 12.0) == (0.0, "")
+
+
+def test_gain_stops_where_the_true_peak_reaches_the_ceiling():
+    # Wants +10 dB, but a -6 dBTP peak leaves only 5 dB of room under -1 dBTP.
+    assert loudness.gain_for(-26.0, -16.0, 12.0, peak=-6.0) == (5.0, "peak")
+    # Enough room: the peak changes nothing.
+    assert loudness.gain_for(-26.0, -16.0, 12.0, peak=-12.0) == (10.0, "")
+    # Both limits apply; the tighter one (the peak) decides and is the one named.
+    assert loudness.gain_for(-40.0, -16.0, 12.0, peak=-4.0) == (3.0, "peak")
+    assert loudness.gain_for(-40.0, -16.0, 12.0, peak=-20.0) == (12.0, "gain")
+    # Rounded down, never up: -1.0 - (-6.26) = 5.26 must not become 5.3.
+    assert loudness.gain_for(-26.0, -16.0, 12.0, peak=-6.26) == (5.2, "peak")
+    # A cut is never blocked by the peak, and a clip with no speech is left alone even if it is hot.
+    assert loudness.gain_for(-10.0, -16.0, 12.0, peak=-0.2) == (-6.0, "")
+    assert loudness.gain_for(None, -16.0, 12.0, peak=-0.2) == (0.0, "")
+    # The ceiling is a setting.
+    assert loudness.gain_for(-26.0, -16.0, 12.0, peak=-6.0, ceiling=-3.0) == (3.0, "peak")
 
 
 # ---------------------------------------------------------------- build
@@ -109,6 +126,22 @@ def test_each_clip_gets_one_gain_towards_the_target(tmp_path):
     assert tl.gains["C001"].capped and not tl.gains["C002"].capped
     assert tl.gains["C003"].lufs is None and tl.gains["C003"].gain_db == 0.0
     assert any("C001" in w and "limit" in w for w in tl.warnings)
+
+
+def test_peak_ceiling_limits_the_clip_gain_and_is_reported(tmp_path):
+    from roughcut.report import loudness_lines
+    fake = _two_clips(tmp_path)
+    fake.analyses["C001"].true_peak = -8.0     # wants +14, gain limit +12, peak leaves +7
+    fake.analyses["C002"].true_peak = -0.5     # a cut: the peak does not matter
+    tl = fake.builder(_plan({"clip": "C001", "in": 0.5, "out": 3.0, "why": "peaky"},
+                            {"clip": "C002", "in": 0.5, "out": 3.0, "why": "hot"})).build()
+    assert {p.clip: p.volume_db for p in tl.pieces} == {"C001": 7.0, "C002": -6.0}
+    assert tl.gains["C001"].limit == "peak" and tl.gains["C002"].limit == ""
+    assert any("C001" in w and "-8.0 dBTP" in w for w in tl.warnings)
+    report = "\n".join(loudness_lines(tl))
+    row = next(line for line in report.splitlines() if line.startswith("| C001 | -30.0 LUFS"))
+    assert "-8.0 dBTP" in row and "+7.0 dB" in row and "-23.0 LUFS" in row and "⚑ true-peak ceiling" in row
+    assert "⚑" not in next(line for line in report.splitlines() if line.startswith("| C002 | -10.0 LUFS"))
 
 
 def test_plan_mute_wins_and_plan_change_adds(tmp_path):
@@ -139,18 +172,31 @@ def _ebur128(path: Path, start: float | None = None, dur: float | None = None) -
     return float(re.findall(r"I:\s+(-?[\d.]+) LUFS", err)[-1])
 
 
-def _make_clip(path: Path, lufs: float, seconds: float = 6.0) -> None:
-    """A test clip whose audio measures `lufs` (speech-band tones; two passes: measure, then correct)."""
-    tones = "+".join(f"sin(2*PI*{f}*t)" for f in (180, 420, 950, 1800))
+def _true_peak(path: Path, start: float | None = None, dur: float | None = None) -> float:
+    cmd = ["ffmpeg", "-hide_banner", "-nostats"]
+    if start is not None:
+        cmd += ["-ss", f"{start:.3f}", "-t", f"{dur:.3f}"]
+    cmd += ["-i", str(path), "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"]
+    err = subprocess.run(cmd, capture_output=True, text=True, check=True).stderr
+    return float(re.findall(r"Peak:\s+(-?[\d.]+) dBFS", err)[-1])
+
+
+def _make_clip(path: Path, lufs: float, seconds: float = 6.0, click: float = 0.0) -> None:
+    """A test clip whose audio measures `lufs` (speech-band tones; two passes: measure, then correct).
+    `click` adds a 20 ms burst of that amplitude at 3 s (a door slam): it sets the peak and barely
+    moves the loudness."""
+    tones = "0.02*(" + "+".join(f"sin(2*PI*{f}*t)" for f in (180, 420, 950, 1800)) + ")"
     raw = path.with_suffix(".raw.wav")
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"aevalsrc=0.02*({tones}):s=48000:d={seconds}",
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"aevalsrc={tones}:s=48000:d={seconds}",
                     str(raw)], check=True)
-    fix = lufs - _ebur128(raw)
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=s=320x180:r=30:d={seconds}",
-                    "-i", str(raw), "-af", f"volume={fix:.2f}dB", "-c:v", "libx264", "-preset", "ultrafast",
-                    "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", "-shortest", str(path)], check=True)
+    scale = 10 ** ((lufs - _ebur128(raw)) / 20)
     raw.unlink()
-    assert _ebur128(path) == pytest.approx(lufs, abs=0.2)
+    expr = f"{scale:.6f}*{tones}" + (f"+{click}*sin(2*PI*700*t)*between(t\\,3\\,3.02)" if click else "")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=s=320x180:r=30:d={seconds}",
+                    "-f", "lavfi", "-i", f"aevalsrc={expr}:s=48000:d={seconds}", "-c:v", "libx264",
+                    "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", "-shortest", str(path)],
+                   check=True)
+    assert _ebur128(path) == pytest.approx(lufs, abs=0.7 if click else 0.2)
     # Sidecar transcript: someone "talks" for the whole clip.
     words = [[round(0.2 + 0.5 * k, 2), round(0.6 + 0.5 * k, 2), "word", 0.99] for k in range(int((seconds - 0.4) / 0.5))]
     path.with_name(path.name + ".words.json").write_text(json.dumps({"words": words}))
@@ -163,6 +209,7 @@ def test_quiet_and_hot_clips_land_together_in_the_preview(tmp_path):
     levels = {"a_quiet.mov": -30.0, "b_hot.mov": -10.0, "c_soft.mov": -26.0}
     for name, lufs in levels.items():
         _make_clip(footage / name, lufs)
+    _make_clip(footage / "d_peaky.mov", -24.0, click=0.6)     # quiet talk, one slam near full scale
     ws = tmp_path / "ws"
     ws.mkdir()
     runner = CliRunner()
@@ -184,7 +231,7 @@ def test_quiet_and_hot_clips_land_together_in_the_preview(tmp_path):
     rc("ingest", "mix")
     proj = ws / "projects" / "mix"
     sources = {Path(s["path"]).name: s["id"] for s in json.loads((proj / "project.json").read_text())["sources"]}
-    order = ["a_quiet.mov", "b_hot.mov", "c_soft.mov"]
+    order = ["a_quiet.mov", "b_hot.mov", "c_soft.mov", "d_peaky.mov"]
     plan = {"schema": "roughcut.plan/1", "title": "mix", "items": [
         {"clip": sources[n], "in": 0.5, "out": 5.5, "why": n, "tighten": False, "snap": False, "punch": "none"}
         for n in order]}
@@ -200,18 +247,31 @@ def test_quiet_and_hot_clips_land_together_in_the_preview(tmp_path):
         return got, st, (out / "report.md").read_text()
 
     got, st, report = build_and_measure()
+    gains = {name: st["gains"][sources[name]] for name in order}
     # Inside the +/-12 dB limit, clips 16 LU apart come out together, at the target.
     assert got["b_hot.mov"] == pytest.approx(-16.0, abs=0.7)
     assert got["c_soft.mov"] == pytest.approx(-16.0, abs=0.7)
     assert abs(got["b_hot.mov"] - got["c_soft.mov"]) < 1.0
-    # -30 needs +14 dB; the limit gives +12, so it lands at -18 and the report says so.
+    assert gains["b_hot.mov"]["gain_db"] == pytest.approx(-6.0, abs=0.3) and gains["b_hot.mov"]["limit"] == ""
+    # -30 needs +14 dB; the limit gives +12, so it lands at -18 (2 LU under the others) and is flagged.
     assert got["a_quiet.mov"] == pytest.approx(-18.0, abs=0.7)
-    gains = st["gains"]
-    assert gains[sources["a_quiet.mov"]]["capped"] and gains[sources["a_quiet.mov"]]["gain_db"] == 12.0
-    assert gains[sources["b_hot.mov"]]["gain_db"] == pytest.approx(-6.0, abs=0.3)
-    assert "## Dialogue loudness" in report and "(limit)" in report
+    assert gains["a_quiet.mov"]["gain_db"] == 12.0 and gains["a_quiet.mov"]["limit"] == "gain"
+    # The slam: +8 dB would clip it, so the gain stops where the peak reaches -1 dBTP.
+    peaky = gains["d_peaky.mov"]
+    assert peaky["true_peak"] == pytest.approx(_true_peak(footage / "d_peaky.mov"), abs=0.05)
+    assert -5.0 < peaky["true_peak"] < -2.0 and peaky["limit"] == "peak"
+    assert peaky["gain_db"] == pytest.approx(-1.0 - peaky["true_peak"], abs=0.11)
+    assert peaky["gain_db"] <= -1.0 - peaky["true_peak"] + 1e-6
+    out = proj / "out" / (proj / "out" / "LATEST").read_text().strip()
+    at = {name: el for name, el in zip(order, st["elements"])}
+    for name in order:      # no piece of the preview peaks above the ceiling (0.5 dB for the AAC encode)
+        assert _true_peak(out / "mix_preview.mp4", at[name]["at"], at[name]["dur"]) <= -1.0 + 0.5, name
+    rows = {line.split("|")[1].strip(): line for line in report.splitlines() if line.startswith("| C")}
+    assert "## Dialogue loudness" in report
+    assert "⚑ gain limit" in rows[sources["a_quiet.mov"]] and "⚑ true-peak ceiling" in rows[sources["d_peaky.mov"]]
+    assert "⚑" not in rows[sources["b_hot.mov"]] and "⚑" not in rows[sources["c_soft.mov"]]
 
-    # With the limit raised, -30 and -10 come out within 1 LU of each other.
+    # With the gain limit raised, -30 and -10 come out within 1 LU of each other.
     toml.write_text(toml.read_text().replace("loudness_max_gain = 12.0", "loudness_max_gain = 15.0"))
     got, _, _ = build_and_measure()
     assert abs(got["a_quiet.mov"] - got["b_hot.mov"]) < 1.0

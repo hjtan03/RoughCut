@@ -181,7 +181,9 @@ def stage_picture(project: Project, src: Source, old: dict, force: bool = False,
     if proxy and (cache.proxy is None or force):
         log.info("  %s: making %dp proxy", src.id, s.proxy_height)
         media.make_proxy(Path(src.path), cache.p("proxy.mp4"), s.proxy_height, s.video_encoder)
-    pic_params = {"cut_threshold": s.cut_threshold}
+    # "rate" and "grid": cuts found with another frame rate, or before frames were resampled onto
+    # the clip's own grid, are found again.
+    pic_params = {"cut_threshold": s.cut_threshold, "rate": info.rate, "grid": "fps"}
     pnpz = cache.p("picture.npz")
     if pnpz.is_file() and not force and old.get("params", {}).get("picture") == pic_params and old.get("shots"):
         return [Shot.from_list(v) for v in old["shots"]], None

@@ -549,7 +549,17 @@ class Builder:
 
     # ------------------------------------------------------------------
     def resolve(self, tl: Timeline, at: Anchor, what: str) -> int | None:
-        """Anchor -> timeline frame (or None + an error)."""
+        """Anchor -> timeline frame (or None + an error). The frame is never before the start of the
+        timeline: a negative offset that reaches past frame 0 is an error, not a negative frame (which
+        the FCPXML writer would hang on the last clip)."""
+        f = self._resolve(tl, at, what)
+        if f is not None and f < 0:
+            tl.errors.append(f"{what}: {at.describe()} lands {tl.secs(-f):.2f}s before the start of the "
+                             f"timeline (offset {at.offset:+.2f}s)")
+            return None
+        return f
+
+    def _resolve(self, tl: Timeline, at: Anchor, what: str) -> int | None:
         if at.tl is not None:
             f = timebase.seconds_to_frames(at.tl, tl.rate)
             if f > tl.total_frames:
@@ -651,7 +661,12 @@ class Builder:
             if path is None:
                 tl.errors.append(f"music[{mu.number}]: file {mu.file!r} not found (searched music_dirs in roughcut.toml)")
                 continue
-            info = probe(path)
+            try:
+                info = probe(path)
+            except RuntimeError as e:      # ProbeError: not audio, damaged, zero-length
+                reason = (str(e).strip().splitlines() or ["unreadable"])[-1]
+                tl.errors.append(f"music[{mu.number}]: {path.name} cannot be read as audio ({reason[:160]})")
+                continue
             f0 = self.resolve(tl, mu.start, f"music[{mu.number}].from")
             if f0 is None:
                 continue

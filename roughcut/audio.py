@@ -20,6 +20,7 @@ HOP_S = 0.01           # analysis frame = 10 ms
 _WIN = 480             # 30 ms window at 16 kHz
 _HOP = 160
 _SR = 16000
+SAMPLE_RATE = _SR
 _FLOOR_DB = -96.0
 
 
@@ -156,8 +157,9 @@ def loud_events(feat: AudioFeatures, word_spans: list[tuple[float, float]]) -> l
 
 
 def save(feat: AudioFeatures, path: Path) -> None:
-    np.savez_compressed(path, voice_db=feat.voice_db.astype(np.float16), total_db=feat.total_db.astype(np.float16),
-                        vad=feat.vad, duration=np.array([feat.duration]))
+    from .cachefile import write_npz
+    write_npz(path, voice_db=feat.voice_db.astype(np.float16), total_db=feat.total_db.astype(np.float16),
+              vad=feat.vad, duration=np.array([feat.duration]))
 
 
 def load(path: Path) -> AudioFeatures:

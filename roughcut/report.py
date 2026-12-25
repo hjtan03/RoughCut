@@ -13,6 +13,33 @@ def _tc(tl: Timeline, frames: int) -> str:
     return frames_to_timecode(frames, tl.rate)
 
 
+def cut_frames(tl: Timeline, clip: str, start: float, end: float) -> list[int]:
+    """Timeline frames of the cut(s) left by removing clip[start:end]: where the piece that
+    resumes after it begins (or, when the removal ran to the end of a range, where the piece
+    before it ends). More than one if that part of the clip is used more than once."""
+    after = [p.tl_start for p in tl.pieces if p.clip == clip and abs(p.src_in - end) < 0.06]
+    if after:
+        return sorted(after)
+    return sorted(p.tl_start + p.tl_dur for p in tl.pieces if p.clip == clip and abs(p.src_out - start) < 0.06)
+
+
+def filler_lines(tl: Timeline) -> list[str]:
+    """Every filler that was cut, with where it was in the clip and where the cut is in the edit,
+    so each one can be checked in the preview or brought back by clip + time."""
+    fillers = [r for r in tl.removed if r.reason.startswith("filler")]
+    if not fillers:
+        return []
+    L = ["### Fillers removed", "",
+         "Source time is in the clip; the cut is where to look in the preview or in Resolve.", "",
+         "| clip | source time | removed | what | cut at |", "|---|---|---|---|---|"]
+    for r in sorted(fillers, key=lambda r: (cut_frames(tl, r.clip, r.start, r.end) or [1 << 60])[0]):
+        at = ", ".join(_tc(tl, f) for f in cut_frames(tl, r.clip, r.start, r.end)) or "(not in the edit)"
+        L.append(f"| {r.clip} | {r.start:.2f}–{r.end:.2f}s | {r.end - r.start:.2f}s | "
+                 f"{r.reason.removeprefix('filler').strip() or 'filler'} | {at} |")
+    L.append("")
+    return L
+
+
 def write_report(project, tl: Timeline, path: Path, outputs: dict[str, Path | None], metrics: dict,
                  targets: dict, origin: dict, unused: list, fonts_missing: list[str]) -> Path:
     L: list[str] = [f"# {tl.title}", ""]
@@ -101,6 +128,7 @@ def write_report(project, tl: Timeline, path: Path, outputs: dict[str, Path | No
             by_reason[kind] += r.end - r.start
         L += ["## Tightened", "", "Removed inside the kept ranges: " +
               ", ".join(f"{k} {v:.1f}s" for k, v in sorted(by_reason.items(), key=lambda kv: -kv[1])), ""]
+        L += filler_lines(tl)
 
     if unused:
         total = sum(b - a for _, a, b in unused)

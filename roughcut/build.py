@@ -32,6 +32,10 @@ from .transcribe import Word, normalize
 
 log = logging.getLogger("roughcut")
 
+# The shortest "uh" anyone says is about 0.15 s. A low-confidence filler word needs at least this
+# much unbroken voice under it (a little less, for 10 ms frame edges) to count as really said.
+FILLER_MIN_VOICED = 0.12
+
 
 @dataclass
 class Piece:
@@ -361,7 +365,7 @@ class Builder:
                  r0: float, r1: float) -> list[tuple[float, float]]:
         s = self.s
         words = [w for w in a.words if w.end > r0 + 0.02 and w.start < r1 - 0.02]
-        content = [w for w in words if not self._is_filler(w)]
+        content = [w for w in words if not self._is_filler(w, feat)]
         if not content:
             # No words, but a reaction (laugh, cheer): keep the reaction with a little air, drop the dead air.
             loud = [(ls, le) for ls, le, _db in a.loud if le > r0 and ls < r1]
@@ -397,7 +401,7 @@ class Builder:
             g1 = self._speech_start(feat, w1.start, thr)
             if g1 <= g0:
                 continue
-            fillers_in_gap = [w for w in words if self._is_filler(w) and w0.end <= w.start and w.end <= w1.start]
+            fillers_in_gap = [w for w in words if self._is_filler(w, feat) and w0.end <= w.start and w.end <= w1.start]
             gap = g1 - g0
             if gap < s.min_pause and not fillers_in_gap:
                 continue
@@ -436,8 +440,21 @@ class Builder:
             result.append((k0, k1))
         return result
 
-    def _is_filler(self, w: Word) -> bool:
-        return normalize(w.text) in self.fillers and w.prob >= self.s.filler_min_confidence
+    def _is_filler(self, w: Word, feat: AudioFeatures | None = None) -> bool:
+        """A filler word ("um", "uh") that was really said.
+
+        The recogniser's confidence alone is the wrong test: it is routinely low on a real "um"
+        (0.2 on a plainly audible one), because fillers are exactly what it was trained to leave
+        out. What the confidence gate is there to stop is an "um" it made up over silence or
+        noise. So a low-confidence filler still counts when there is voice under it."""
+        if normalize(w.text) not in self.fillers:
+            return False
+        if w.prob >= self.s.filler_min_confidence:
+            return True
+        if feat is None or not feat.n:
+            return False
+        # Word edges are loose by a tenth of a second or so; look just around the word.
+        return feat.voiced_run(w.start - 0.1, w.end + 0.1, feat.quiet_threshold()) >= FILLER_MIN_VOICED
 
     @staticmethod
     def _speech_end(feat: AudioFeatures, t: float, thr: float, max_ext: float = 0.3) -> float:
@@ -638,7 +655,7 @@ class Builder:
         for pc in tl.pieces:
             base = pc.tl_start / rate
             for w in pc.words:
-                if self._is_filler(w):
+                if self._is_filler(w, self.audio(pc.src)):
                     continue
                 s = base + (w.start - pc.src_in)
                 e = base + (min(w.end, pc.src_out) - pc.src_in)

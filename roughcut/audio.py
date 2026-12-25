@@ -68,6 +68,17 @@ class AudioFeatures:
         thresh = self.quiet_threshold() if thresh is None else thresh
         return float(np.percentile(self.voice_db[a:b + 1], 80)) <= thresh
 
+    def voiced_run(self, lo: float, hi: float, level: float) -> float:
+        """Longest unbroken stretch (seconds) inside [lo, hi] where the voice band is above `level`."""
+        a, b = self.idx(lo), self.idx(hi)
+        if b <= a or not self.n:
+            return 0.0
+        best = run = 0
+        for on in self.voice_db[a:b + 1] > level:
+            run = run + 1 if on else 0
+            best = max(best, run)
+        return best * HOP_S
+
     def loud_fraction(self, lo: float, hi: float, level: float) -> float:
         a, b = self.idx(lo), self.idx(hi)
         if b <= a:

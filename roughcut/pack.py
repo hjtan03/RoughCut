@@ -16,7 +16,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 from . import media
-from .analyze import Analysis, SourceCache, load_analysis
+from .analyze import Analysis, SourceCache, analysis_error, load_analysis
 from .fonts import load_font
 from .project import Project, Source
 from .timebase import fmt_seconds
@@ -44,6 +44,11 @@ def pack(project: Project, every: float = 4.0, sheets: bool = True) -> Path:
         if src.missing:
             body += [f"## {src.id} — {src.name} (MISSING: file moved or deleted)", ""]
             index.append(f"| {src.id} | {src.name} | missing | | | |")
+            continue
+        problem = analysis_error(project, src)
+        if problem:
+            body += [f"## {src.id} — {src.name} (NOT ANALYSED: {problem})", ""]
+            index.append(f"| {src.id} | {src.name} | unreadable | | | |")
             continue
         a = load_analysis(project, src)
         total += a.duration

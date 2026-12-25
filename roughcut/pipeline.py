@@ -55,12 +55,16 @@ def add_sources(proj: Project) -> list[Source]:
     return added
 
 
-def ingest(proj: Project, force: bool = False, transcribe: bool = True, proxy: bool = True) -> None:
+def ingest(proj: Project, force: bool = False, transcribe: bool = True, proxy: bool = True) -> dict[str, str]:
     """Analyse every source. Picture work (proxies, cut detection: ffmpeg) runs in the background
-    while transcription (GPU / CPU-heavy) runs in the foreground, one file at a time."""
+    while transcription (GPU / CPU-heavy) runs in the foreground, one file at a time.
+
+    A clip that cannot be read (truncated, zero-length, not really a video) is skipped with a
+    one-line reason and the rest of the project carries on. Returns {clip id: reason} for those."""
     from concurrent.futures import ThreadPoolExecutor
     from . import transcribe as tr
-    from .analyze import SourceCache, _old_meta, finalize, stage_audio, stage_picture, stage_transcript
+    from .analyze import (SourceCache, _old_meta, finalize, one_line, record_error, stage_audio, stage_picture,
+                          stage_transcript)
 
     if transcribe and proj.workspace.settings.transcriber != "none":
         backend = tr.pick_backend(proj.workspace.settings)
@@ -72,20 +76,40 @@ def ingest(proj: Project, force: bool = False, transcribe: bool = True, proxy: b
     for s in proj.sources:
         if s.missing:
             log.warning("%s missing: %s", s.id, s.path)
-    olds = {s.id: _old_meta(SourceCache(proj, s), force) for s in sources}
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    failed: dict[str, str] = {}
+
+    def old_meta(src) -> dict:
+        try:
+            return _old_meta(SourceCache(proj, src), force)
+        except (ValueError, OSError):    # a half-written analysis.json: analyse again
+            return {}
+
+    olds = {s.id: old_meta(s) for s in sources}
+    pool = ThreadPoolExecutor(max_workers=2)
+    try:
         pictures = {s.id: pool.submit(stage_picture, proj, s, olds[s.id], force, proxy) for s in sources}
         for i, src in enumerate(sources, start=1):
             log.info("[%d/%d] %s %s (%s)", i, len(sources), src.id, src.name, fmt_seconds(src.info.duration))
-            params = dict(olds[src.id].get("params", {}))
-            feat = stage_audio(proj, src, force)
-            transcript, tp = stage_transcript(proj, src, feat, params, force, transcribe)
-            shots, pp = pictures[src.id].result()
-            if tp is not None:
-                params["transcript"] = tp
-            if pp is not None:
-                params["picture"] = pp
-            finalize(proj, src, feat, transcript, shots, params)
+            try:
+                params = dict(olds[src.id].get("params", {}))
+                feat = stage_audio(proj, src, force)
+                transcript, tp = stage_transcript(proj, src, feat, params, force, transcribe)
+                shots, pp = pictures[src.id].result()
+                if tp is not None:
+                    params["transcript"] = tp
+                if pp is not None:
+                    params["picture"] = pp
+                finalize(proj, src, feat, transcript, shots, params)
+                record_error(proj, src, None)
+            except Exception as e:  # noqa: BLE001 - one bad clip must not take down the project
+                failed[src.id] = one_line(e)
+                record_error(proj, src, failed[src.id])
+                log.warning("  %s %s: skipped, could not be analysed (%s)", src.id, src.name, failed[src.id])
+                log.debug("details for %s", src.id, exc_info=True)
+    finally:
+        # On Ctrl-C (or any error) don't sit through proxies still queued for the remaining clips.
+        pool.shutdown(wait=True, cancel_futures=True)
+    return failed
 
 
 def check(proj: Project, plan_path: Path | None = None) -> tuple[Timeline, dict, dict]:

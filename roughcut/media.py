@@ -77,6 +77,30 @@ class MediaInfo:
         return cls(**d)
 
 
+def nominal_rate(r_rate: Fraction | None, avg_rate: Fraction | None) -> tuple[Fraction, float, bool]:
+    """(nominal rate, measured rate, variable?) from ffprobe's two numbers.
+
+    `avg_frame_rate` is frames / duration. `r_frame_rate` is the grid the timestamps sit on.
+    - Average is exactly a standard rate: constant frame rate, that is the answer.
+    - Otherwise the grid wins when it is a real standard rate. Phones record a 30 fps grid with a
+      few frames missing, so the average reads 29.98 (or 29.5 in low light). That is nearer to 29.97
+      than to 30, but the frames sit on the 30 grid, and treating the clip as 29.97 puts every
+      frame number off by 0.1%: three frames after 90 s.
+    - The grid is ignored when it is a container timescale and not a rate (600/1, 90000/1), which
+      shows as a value far above the average.
+    """
+    measured_rate = avg_rate or r_rate or Fraction(25)
+    variable = bool(r_rate and avg_rate and abs(float(r_rate) - float(avg_rate)) / float(r_rate) > 0.002)
+    rate = timebase.snap_rate(measured_rate)
+    if r_rate and avg_rate:
+        exact = timebase.snap_rate(avg_rate, tolerance=0.00005)
+        snapped_r = timebase.snap_rate(r_rate, tolerance=0.001)
+        if exact not in timebase.STANDARD_RATES and snapped_r in timebase.STANDARD_RATES \
+                and float(r_rate) <= 1.5 * float(avg_rate):
+            rate = snapped_r
+    return rate, float(measured_rate), variable
+
+
 def probe(path: Path) -> MediaInfo:
     require_ffmpeg()
     proc = subprocess.run(
@@ -106,21 +130,8 @@ def probe(path: Path) -> MediaInfo:
     width = height = rotation = 0
     codec = ""
     if video:
-        r_rate = timebase.parse_rate(video.get("r_frame_rate"))
-        avg_rate = timebase.parse_rate(video.get("avg_frame_rate"))
-        measured_rate = avg_rate or r_rate or Fraction(25)
-        measured = float(measured_rate)
-        # Phones record VFR: avg drifts off nominal while r_frame_rate holds the nominal value.
-        if r_rate and avg_rate and abs(float(r_rate) - float(avg_rate)) / float(r_rate) > 0.002:
-            variable = True
-        base = avg_rate or r_rate or Fraction(25)
-        rate = timebase.snap_rate(base)
-        if variable and r_rate and avg_rate:
-            # iPhones write r_frame_rate=30/1 with an average of 29.98: the nominal rate is r_frame_rate,
-            # as long as it is a real standard rate and not a timescale artefact (600/1, 90000/1).
-            snapped_r = timebase.snap_rate(r_rate, tolerance=0.001)
-            if snapped_r in timebase.STANDARD_RATES and float(r_rate) <= 1.5 * float(avg_rate):
-                rate = snapped_r
+        rate, measured, variable = nominal_rate(timebase.parse_rate(video.get("r_frame_rate")),
+                                                timebase.parse_rate(video.get("avg_frame_rate")))
         width = int(video.get("width") or 0)
         height = int(video.get("height") or 0)
         rotation = _rotation(video)

@@ -56,11 +56,14 @@ class PictureStats:
 
 def decode_stats(path: Path, rate: Fraction, max_fps: float = 60.0) -> PictureStats:
     """Stream tiny frames through ffmpeg; never holds the whole video in memory."""
+    # Always resample onto the grid we are about to count in. Without the fps filter ffmpeg writes
+    # raw frames on the stream's own grid (r_frame_rate, with frames repeated or dropped for
+    # variable-rate files); if that is not exactly `rate`, frame number / rate drifts away from
+    # the real time of the frame and every detected cut lands late or early.
+    if float(rate) > max_fps:  # high-frame-rate footage: sample down, cuts are still found to 1/60 s
+        rate = Fraction(max_fps).limit_denominator(1001)
     fps = float(rate)
-    vf = f"scale={W}:{H}:flags=area,format=rgb24"
-    if fps > max_fps:  # high-frame-rate footage: sample down, cuts are still found to 1/60 s
-        vf = f"fps={max_fps},{vf}"
-        fps = max_fps
+    vf = f"fps={rate.numerator}/{rate.denominator},scale={W}:{H}:flags=area,format=rgb24"
     proc = subprocess.Popen(
         ["ffmpeg", "-v", "error", *hw_decode(), "-i", str(path), "-map", "0:v:0", "-vf", vf, "-f", "rawvideo", "-"],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,

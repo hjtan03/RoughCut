@@ -201,10 +201,11 @@ def analyze_picture(path: Path, rate: Fraction, duration: float, hist_threshold:
 
 
 def save_stats(stats: PictureStats, path: Path) -> None:
-    np.savez_compressed(path, fps=np.array([stats.fps]), luma=stats.luma.astype(np.float16),
-                        diff=stats.diff.astype(np.float16), hist=stats.hist.astype(np.float16),
-                        skip=(stats.skip if stats.skip is not None else np.zeros((0, 3))).astype(np.float16),
-                        gskip=(stats.gskip if stats.gskip is not None else np.zeros((0, 3))).astype(np.float16))
+    from .cachefile import write_npz
+    write_npz(path, fps=np.array([stats.fps]), luma=stats.luma.astype(np.float16),
+              diff=stats.diff.astype(np.float16), hist=stats.hist.astype(np.float16),
+              skip=(stats.skip if stats.skip is not None else np.zeros((0, 3))).astype(np.float16),
+              gskip=(stats.gskip if stats.gskip is not None else np.zeros((0, 3))).astype(np.float16))
 
 
 def load_stats(path: Path) -> PictureStats:

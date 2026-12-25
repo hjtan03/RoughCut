@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import audio as audio_mod
+from . import cachefile
 from . import media, shots as shots_mod, transcribe as tr
 from .config import Settings
 from .project import Project, Source
@@ -120,9 +121,8 @@ def _transcript_params(s: Settings) -> dict:
 
 
 def _old_meta(cache: "SourceCache", force: bool) -> dict:
-    meta_path = cache.p("analysis.json")
-    old = json.loads(meta_path.read_text()) if meta_path.is_file() and not force else {}
-    return old if old.get("version") == ANALYSIS_VERSION else {}
+    old = cachefile.read_json(cache.p("analysis.json")) if not force else None
+    return old if isinstance(old, dict) and old.get("version") == ANALYSIS_VERSION else {}
 
 
 def stage_audio(project: Project, src: Source, force: bool = False) -> audio_mod.AudioFeatures:
@@ -135,7 +135,10 @@ def stage_audio(project: Project, src: Source, force: bool = False) -> audio_mod
         media.extract_audio(Path(src.path), wav)
     npz = cache.p("audio.npz")
     if npz.is_file() and not force:
-        return audio_mod.load(npz)
+        try:
+            return audio_mod.load(npz)
+        except cachefile.DAMAGED:
+            log.info("  %s: audio analysis in the cache is damaged, making it again", src.id)
     feat = audio_mod.analyze_wav(wav)
     audio_mod.save(feat, npz)
     return feat
@@ -150,12 +153,17 @@ def stage_transcript(project: Project, src: Source, feat: audio_mod.AudioFeature
     want = _transcript_params(s)
     vad_speech = audio_mod.intervals(feat.vad, min_len_s=0.2, merge_gap_s=0.3)
     speech_seconds = sum(e - b for b, e in vad_speech)
+    cached = _read_transcript(tjson) if not force else None
     if not src.info.has_audio or not transcribe or s.transcriber == "none":
-        if tjson.is_file() and not force:
-            return tr.Transcript.from_dict(json.loads(tjson.read_text())), None
-        return tr.Transcript(), None
-    if tjson.is_file() and not force and old_params.get("transcript") == want:
-        return tr.Transcript.from_dict(json.loads(tjson.read_text())), None
+        return (cached[0], None) if cached else (tr.Transcript(), None)
+    if cached:
+        transcript, made_with = cached
+        if old_params.get("transcript") == want:
+            return transcript, None
+        if made_with == want:
+            # Transcribed by a run that stopped before the clip was finished (Ctrl-C, or a later stage
+            # failed): analysis.json never recorded it. Keep it; this is the most expensive stage.
+            return transcript, want
     if want["transcriber"] == "sidecar" and not tr.sidecar_path(Path(src.path)).is_file():
         transcript = tr.Transcript(backend="sidecar")
     elif speech_seconds < 0.5 and want["transcriber"] != "sidecar":
@@ -163,8 +171,20 @@ def stage_transcript(project: Project, src: Source, feat: audio_mod.AudioFeature
     else:
         log.info("  %s: transcribing %.0f s of speech (%s)", src.id, speech_seconds, want["transcriber"])
         transcript = tr.clean(tr.transcribe(cache.p("audio16k.wav"), Path(src.path), s), vad_speech)
-    tjson.write_text(json.dumps(transcript.to_dict()))
+    # The transcript carries what it was made with, so it stands on its own if this run stops here.
+    cachefile.write_json(tjson, {**transcript.to_dict(), "params": want})
     return transcript, want
+
+
+def _read_transcript(tjson: Path) -> tuple[tr.Transcript, dict | None] | None:
+    """(transcript, the params it was made with if recorded), or None if missing or damaged."""
+    d = cachefile.read_json(tjson)
+    if not isinstance(d, dict):
+        return None
+    try:
+        return tr.Transcript.from_dict(d), d.get("params")
+    except (TypeError, ValueError, IndexError, KeyError):
+        return None
 
 
 def stage_picture(project: Project, src: Source, old: dict, force: bool = False,
@@ -196,7 +216,7 @@ def finalize(project: Project, src: Source, feat: audio_mod.AudioFeatures, trans
         loud=audio_mod.loud_events(feat, transcript.spans) if src.info.has_audio else [],
         shots=shots, speech_level=round(feat.speech_level(), 1), params=params,
     )
-    SourceCache(project, src).p("analysis.json").write_text(json.dumps(analysis.to_dict()))
+    cachefile.write_json(SourceCache(project, src).p("analysis.json"), analysis.to_dict())
     return analysis
 
 
@@ -220,11 +240,15 @@ def load_analysis(project: Project, src: Source) -> Analysis:
     meta = cache.p("analysis.json")
     if not meta.is_file():
         raise FileNotFoundError(f"{src.id} ({src.name}) has not been analysed yet. Run `roughcut ingest {project.name}`.")
-    d = json.loads(meta.read_text())
+    d = cachefile.read_json(meta)
+    if not isinstance(d, dict):
+        raise FileNotFoundError(f"{src.id} ({src.name}): its analysis in the cache is damaged. "
+                                f"Run `roughcut ingest {project.name}`.")
     if d.get("version") != ANALYSIS_VERSION:
         raise FileNotFoundError(f"{src.id}: analysis is from an older RoughCut. Run `roughcut ingest {project.name}`.")
     tjson = cache.p("transcript.json")
-    transcript = tr.Transcript.from_dict(json.loads(tjson.read_text())) if tjson.is_file() else tr.Transcript()
+    cached = _read_transcript(tjson)
+    transcript = cached[0] if cached else tr.Transcript()
     return Analysis(
         duration=d["duration"], transcript=transcript,
         speech=[tuple(x) for x in d.get("speech", [])], loud=[tuple(x) for x in d.get("loud", [])],
@@ -236,5 +260,9 @@ def load_analysis(project: Project, src: Source) -> Analysis:
 def load_audio(project: Project, src: Source) -> audio_mod.AudioFeatures:
     npz = SourceCache(project, src).p("audio.npz")
     if npz.is_file():
-        return audio_mod.load(npz)
+        try:
+            return audio_mod.load(npz)
+        except cachefile.DAMAGED:
+            raise FileNotFoundError(f"{src.id} ({src.name}): its audio analysis in the cache is damaged. "
+                                    f"Run `roughcut ingest {project.name}`.") from None
     return audio_mod.silent_features(src.info.duration)

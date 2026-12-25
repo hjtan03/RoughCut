@@ -78,13 +78,7 @@ def ingest(proj: Project, force: bool = False, transcribe: bool = True, proxy: b
             log.warning("%s missing: %s", s.id, s.path)
     failed: dict[str, str] = {}
 
-    def old_meta(src) -> dict:
-        try:
-            return _old_meta(SourceCache(proj, src), force)
-        except (ValueError, OSError):    # a half-written analysis.json: analyse again
-            return {}
-
-    olds = {s.id: old_meta(s) for s in sources}
+    olds = {s.id: _old_meta(SourceCache(proj, s), force) for s in sources}
     pool = ThreadPoolExecutor(max_workers=2)
     try:
         pictures = {s.id: pool.submit(stage_picture, proj, s, olds[s.id], force, proxy) for s in sources}

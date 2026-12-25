@@ -163,7 +163,11 @@ def ingest(name: str, force: bool, no_transcribe: bool, no_proxy: bool) -> None:
     added = add_sources(proj)
     if added:
         click.echo(f"found {len(added)} new clip(s): {', '.join(s.id for s in added)}")
-    do_ingest(proj, force=force, transcribe=not no_transcribe, proxy=not no_proxy)
+    failed = do_ingest(proj, force=force, transcribe=not no_transcribe, proxy=not no_proxy)
+    for sid, reason in failed.items():
+        click.echo(f"skipped {sid} ({proj.source(sid).name}): {reason}")
+    if failed:
+        click.echo(f"{len(failed)} clip(s) could not be analysed and are left out; the rest are ready.")
     click.echo(f"Done. Next: roughcut pack {name}")
 
 

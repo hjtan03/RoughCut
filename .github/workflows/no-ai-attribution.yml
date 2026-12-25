@@ -1,0 +1,36 @@
+# Fails if any pushed commit, PR title or PR body carries AI attribution.
+# Detection layer behind the settings, the guard hook and the commit-msg hook.
+name: no-ai-attribution
+on:
+  push:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check commits and PR text
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          pattern='co-authored-by[[:space:]]*:|generated[[:space:]]+(with|by)[[:space:]]+\[?claude|noreply@anthropic\.com|claude-session[[:space:]]*:|claude\.ai/code|anthropic\.com/claude[-_]code|🤖'
+          if [ -n "$BASE" ]; then range="$BASE..$HEAD"
+          elif [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then range="-50 $AFTER"
+          else range="$BEFORE..$AFTER"; fi
+          bad=$(git log --format='%H %s%n%b' $range | grep -Ei "$pattern" || true)
+          text=$(printf '%s\n%s' "$PR_TITLE" "$PR_BODY" | grep -Ei "$pattern" || true)
+          if [ -n "$bad$text" ]; then
+            echo "AI attribution found:"; echo "$bad"; echo "$text"; exit 1
+          fi
+          echo "No AI attribution found."

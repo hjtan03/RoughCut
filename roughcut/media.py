@@ -6,7 +6,7 @@ import logging
 import os
 import shutil
 import subprocess
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from datetime import datetime, timezone
 from fractions import Fraction
 from functools import lru_cache
@@ -60,6 +60,12 @@ class MediaInfo:
     codec: str
     size: int
     mtime: float
+    transfer: str = ""        # colour transfer of the picture, as ffprobe names it ("arib-std-b67" = HLG)
+
+    @property
+    def hdr(self) -> str:
+        """ "HLG" or "PQ" for HDR footage (iPhone HDR video is HLG), else ""."""
+        return {"arib-std-b67": "HLG", "smpte2084": "PQ"}.get(self.transfer, "")
 
     @property
     def fps(self) -> Fraction:
@@ -74,21 +80,47 @@ class MediaInfo:
 
     @classmethod
     def from_dict(cls, d: dict) -> "MediaInfo":
-        return cls(**d)
+        known = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in d.items() if k in known})
 
 
-def probe(path: Path) -> MediaInfo:
+def _why_unreadable(stderr: str) -> str:
+    """One plain line from ffprobe's complaint."""
+    text = stderr.lower()
+    if "moov atom not found" in text:
+        return "not a complete video file (the recording or copy was cut off, or it is not a video)"
+    if "invalid data found" in text:
+        return "not a media file ffmpeg can read"
+    if "permission denied" in text:
+        return "no permission to read it"
+    if "no such file" in text:
+        return "the file is not there"
+    lines = [ln.strip() for ln in stderr.splitlines() if ln.strip()]
+    last = lines[-1] if lines else "ffprobe could not read it"
+    last = last.rsplit(": ", 1)[-1] if ": " in last else last          # drop "[mov @ 0x…] " and the path
+    return last[:140]
+
+
+def probe(path: Path, need_video: bool = False) -> MediaInfo:
+    """Read a file's properties. Every failure is a ProbeError whose message is one line starting
+    with the file name. `need_video`: an audio-only file is a failure too."""
     require_ffmpeg()
+    try:
+        size = path.stat().st_size
+    except OSError as e:
+        raise ProbeError(f"{path.name}: {e.strerror or e}")
+    if size == 0:
+        raise ProbeError(f"{path.name}: empty file (0 bytes)")
     proc = subprocess.run(
         ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)],
         capture_output=True, text=True,
     )
     if proc.returncode != 0:
-        raise ProbeError(f"{path.name}: ffprobe failed ({proc.stderr.strip()[-300:]})")
+        raise ProbeError(f"{path.name}: {_why_unreadable(proc.stderr)}")
     try:
         data = json.loads(proc.stdout)
-    except json.JSONDecodeError as e:
-        raise ProbeError(f"{path.name}: unparseable ffprobe output ({e})")
+    except json.JSONDecodeError:
+        raise ProbeError(f"{path.name}: ffprobe gave no readable description of it")
 
     fmt = data.get("format", {})
     streams = data.get("streams", [])
@@ -97,8 +129,12 @@ def probe(path: Path) -> MediaInfo:
     audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
 
     duration = _float(fmt.get("duration")) or (_float(video.get("duration")) if video else None)
+    if need_video and video is None:
+        raise ProbeError(f"{path.name}: no picture in it (audio only)")
     if not duration or duration <= 0:
-        raise ProbeError(f"{path.name}: no usable duration")
+        raise ProbeError(f"{path.name}: zero length")
+    if video is not None and not (int(video.get("width") or 0) and int(video.get("height") or 0)):
+        raise ProbeError(f"{path.name}: its video has no picture size")
 
     rate = Fraction(25)
     measured = 25.0
@@ -148,6 +184,7 @@ def probe(path: Path) -> MediaInfo:
         audio_rate=int(audio.get("sample_rate") or 0) if audio else 0,
         timecode=timecode, tc_frames=tc_frames, creation_time=_creation_time(fmt, streams, stat.st_mtime),
         codec=codec, size=stat.st_size, mtime=stat.st_mtime,
+        transfer=(video.get("color_transfer") or "") if video else "",
     )
 
 

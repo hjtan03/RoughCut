@@ -25,12 +25,21 @@ def _ws() -> Workspace:
         raise click.ClickException(str(e))
 
 
-def _proj(name: str):
+def _proj(name: str, need_clips: bool = False):
     from .project import Project
     try:
-        return Project.load(_ws(), name)
+        proj = Project.load(_ws(), name)
     except FileNotFoundError as e:
         raise click.ClickException(str(e))
+    if need_clips and not proj.sources:
+        raise click.ClickException(_no_clips(proj))
+    return proj
+
+
+def _no_clips(proj) -> str:
+    where = ", ".join(proj.footage) or "its footage folder"
+    return (f"Project {proj.name} has no clips: no usable video was found in {where}. "
+            f"Add video there and run `roughcut new {proj.name} <footage folder>` again.")
 
 
 class _Group(click.Group):
@@ -140,6 +149,8 @@ def new(name: str, footage: tuple[Path, ...], order: str) -> None:
     """Create project NAME from footage files/folders (or add more footage to it)."""
     from .pipeline import new_project
     proj = new_project(_ws(), name, list(footage), order)
+    if not proj.sources:
+        raise click.ClickException(_no_clips(proj))
     total = sum(s.info.duration for s in proj.sources)
     from .timebase import fmt_seconds
     click.echo(f"{proj.name}: {len(proj.sources)} clips, {fmt_seconds(total)} of footage")
@@ -163,6 +174,8 @@ def ingest(name: str, force: bool, no_transcribe: bool, no_proxy: bool) -> None:
     added = add_sources(proj)
     if added:
         click.echo(f"found {len(added)} new clip(s): {', '.join(s.id for s in added)}")
+    if not proj.sources:
+        raise click.ClickException(_no_clips(proj))
     failed = do_ingest(proj, force=force, transcribe=not no_transcribe, proxy=not no_proxy)
     for sid, reason in failed.items():
         click.echo(f"skipped {sid} ({proj.source(sid).name}): {reason}")
@@ -178,7 +191,7 @@ def ingest(name: str, force: bool, no_transcribe: bool, no_proxy: bool) -> None:
 def pack(name: str, every: float, no_sheets: bool) -> None:
     """Write analysis/footage.md (transcripts, cuts, pauses) and contact sheets."""
     from .pack import pack as do_pack
-    proj = _proj(name)
+    proj = _proj(name, need_clips=True)
     p = do_pack(proj, every=every, sheets=not no_sheets)
     n = len(list((proj.analysis_dir / "sheets").glob("*.jpg")))
     click.echo(f"wrote {p.relative_to(proj.workspace.root)} and {n} contact sheets")
@@ -191,7 +204,7 @@ def pack(name: str, every: float, no_sheets: bool) -> None:
 def draft(name: str, force: bool, out: Path | None) -> None:
     """Heuristic first plan: all talking (retakes dropped, pauses tightened) + trimmed b-roll."""
     from .draft import draft as do_draft
-    proj = _proj(name)
+    proj = _proj(name, need_clips=True)
     target = out or proj.plan_file
     if target.exists() and not force:
         raise click.ClickException(f"{target} exists; use --force or --out")
@@ -208,7 +221,7 @@ def check(name: str, plan_path: Path | None) -> None:
     from .metrics import compare
     from .pipeline import check as do_check
     from .timebase import fmt_seconds
-    proj = _proj(name)
+    proj = _proj(name, need_clips=True)
     tl, metrics, eff = do_check(proj, plan_path)
     click.echo(f"OK: {fmt_seconds(tl.duration)}, {len(tl.pieces)} shots, {len(tl.overlays)} labels, "
                f"{len(tl.captions)} caption lines, {len(tl.markers)} markers")
@@ -234,7 +247,7 @@ def check(name: str, plan_path: Path | None) -> None:
 def build(name: str, plan_path: Path | None, preview, reel, version) -> None:
     """Build the Resolve timeline (FCPXML), captions, labels, preview and report."""
     from .pipeline import build as do_build
-    proj = _proj(name)
+    proj = _proj(name, need_clips=True)
     outputs = do_build(proj, plan_path, preview=preview, reel=reel, version=version)
     folder = outputs["fcpxml"].parent
     click.echo(f"built {folder.relative_to(proj.workspace.root)}/")

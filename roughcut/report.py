@@ -81,12 +81,25 @@ def write_report(project, tl: Timeline, path: Path, outputs: dict[str, Path | No
         if el.scale > 1.001:
             flags.append(f"{el.scale:.2f}x")
         if el.volume_db is not None:
-            flags.append("muted" if el.volume_db <= -90 else f"{el.volume_db:+.0f} dB")
+            flags.append("muted" if el.volume_db <= -90 else f"{el.volume_db:+.1f} dB")
         if el.review:
             flags.append("⚑ " + el.review)
         why = "" if el.jump else el.why
         L.append(f"| {el.item} | {at} | {ln} | {el.clip} | {el.src_in:.2f}–{el.src_out:.2f} | {why} | {' · '.join(flags)} |")
     L.append("")
+
+    if tl.gains:
+        L += ["## Dialogue loudness", "",
+              "One gain per clip so talking lands near the target (measured on speech only, BS.1770 gated). "
+              "It is the clip volume in Resolve; change it there like any other.", "",
+              "| clip | talking | gain | lands at |", "|---|---|---|---|"]
+        for g in sorted(tl.gains.values(), key=lambda g: g.clip):
+            if g.lufs is None:
+                L.append(f"| {g.clip} | no speech | unchanged | |")
+            else:
+                L.append(f"| {g.clip} | {g.lufs:.1f} LUFS | {g.gain_db:+.1f} dB{' (limit)' if g.capped else ''} | "
+                         f"{g.lufs + g.gain_db:.1f} LUFS |")
+        L.append("")
 
     if tl.overlays:
         L += ["## Labels", ""] + [f"- {_tc(tl, ov.tl_start)} ({ov.tl_dur / float(tl.rate):.1f}s) “{ov.text}” · "

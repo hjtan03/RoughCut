@@ -37,9 +37,10 @@ class Transcript:
     language: str | None = None
     backend: str = "none"
     model: str = ""
+    refit: int = 0     # version of refit_words() already applied to the word times (0 = not yet)
 
     def to_dict(self) -> dict:
-        return {"language": self.language, "backend": self.backend, "model": self.model,
+        return {"language": self.language, "backend": self.backend, "model": self.model, "refit": self.refit,
                 "words": [[round(w.start, 3), round(w.end, 3), w.text, round(w.prob, 3)] for w in self.words],
                 "segments": self.segments}
 
@@ -48,7 +49,7 @@ class Transcript:
         words = [Word(text=w[2], start=float(w[0]), end=float(w[1]), prob=float(w[3]) if len(w) > 3 else 1.0)
                  for w in d.get("words", [])]
         return cls(words=words, segments=d.get("segments", []), language=d.get("language"),
-                   backend=d.get("backend", "none"), model=d.get("model", ""))
+                   backend=d.get("backend", "none"), model=d.get("model", ""), refit=int(d.get("refit", 0) or 0))
 
     @property
     def spans(self) -> list[tuple[float, float]]:
@@ -204,6 +205,51 @@ def clean(t: Transcript, vad_speech: list[tuple[float, float]]) -> Transcript:
     segments = [[remap[i] for i in seg if i in remap] for seg in t.segments]
     return Transcript(words=words, segments=[s for s in segments if s], language=t.language,
                       backend=t.backend, model=t.model)
+
+
+REFIT_VERSION = 1
+REFIT_MIN_SILENCE = 0.30    # a silence this long inside one word is a pause, not part of the word
+REFIT_MIN_SOUND = 0.06      # less than this cannot be a word
+
+
+def refit_words(t: Transcript, feat) -> list[tuple[Word, float, float]]:
+    """Pull word times off silence they were stretched over. Returns [(word, old start, old end)].
+
+    Whisper's word times come from aligning text to audio, and the alignment has to put every
+    moment somewhere: a pause between two words ends up inside one of them, nearly always the
+    later one (its start is dragged back over the pause). "but [1.3 s pause] too much" comes out
+    as a 1.6 s "too". Nothing that works word by word, such as pause removal, can see that pause.
+
+    A word that contains a real silence of 0.3 s or more is shrunk to the part where something
+    sounds: the last such part (the usual case, above), or the longest one if the last is too
+    short to be a word. Words without such a silence, and words with no sound under them at
+    all, are left exactly as they are.
+    """
+    changed: list[tuple[Word, float, float]] = []
+    if t.refit >= REFIT_VERSION:
+        return changed
+    t.refit = REFIT_VERSION
+    if feat is None or not feat.n:
+        return changed
+    for w in t.words:
+        pauses = feat.silent_runs(w.start, w.end, REFIT_MIN_SILENCE)
+        if not pauses:
+            continue
+        sounding, cursor = [], w.start
+        for a, b in pauses:
+            if a - cursor >= REFIT_MIN_SOUND:
+                sounding.append((cursor, a))
+            cursor = b
+        if w.end - cursor >= REFIT_MIN_SOUND:
+            sounding.append((cursor, w.end))
+        if not sounding:
+            continue
+        a, b = sounding[-1] if sounding[-1][1] >= w.end - 1e-6 else max(sounding, key=lambda p: p[1] - p[0])
+        a, b = round(max(w.start, a), 3), round(min(w.end, b), 3)
+        if (a, b) != (w.start, w.end):
+            changed.append((w, w.start, w.end))
+            w.start, w.end = a, b
+    return changed
 
 
 _PUNCT = re.compile(r"[^\w\s']")

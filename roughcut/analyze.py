@@ -129,7 +129,12 @@ def stage_transcript(project: Project, src: Source, feat: audio_mod.AudioFeature
             return tr.Transcript.from_dict(json.loads(tjson.read_text())), None
         return tr.Transcript(), None
     if tjson.is_file() and not force and old_params.get("transcript") == want:
-        return tr.Transcript.from_dict(json.loads(tjson.read_text())), None
+        transcript = tr.Transcript.from_dict(json.loads(tjson.read_text()))
+        if transcript.refit < tr.REFIT_VERSION:
+            # Transcribed before word times were re-fitted to the audio: do that now, no re-transcription.
+            _refit(src, transcript, feat)
+            tjson.write_text(json.dumps(transcript.to_dict()))
+        return transcript, None
     if want["transcriber"] == "sidecar" and not tr.sidecar_path(Path(src.path)).is_file():
         transcript = tr.Transcript(backend="sidecar")
     elif speech_seconds < 0.5 and want["transcriber"] != "sidecar":
@@ -137,8 +142,15 @@ def stage_transcript(project: Project, src: Source, feat: audio_mod.AudioFeature
     else:
         log.info("  %s: transcribing %.0f s of speech (%s)", src.id, speech_seconds, want["transcriber"])
         transcript = tr.clean(tr.transcribe(cache.p("audio16k.wav"), Path(src.path), s), vad_speech)
+    _refit(src, transcript, feat)
     tjson.write_text(json.dumps(transcript.to_dict()))
     return transcript, want
+
+
+def _refit(src: Source, transcript: tr.Transcript, feat: audio_mod.AudioFeatures) -> None:
+    for w, start, end in tr.refit_words(transcript, feat):
+        log.info("  %s: \"%s\" %.2f–%.2f s held %.1f s of silence; now %.2f–%.2f s", src.id, w.text, start, end,
+                 (end - start) - (w.end - w.start), w.start, w.end)
 
 
 def stage_picture(project: Project, src: Source, old: dict, force: bool = False,

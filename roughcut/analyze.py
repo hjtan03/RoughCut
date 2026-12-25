@@ -88,9 +88,19 @@ class SourceCache:
         return p if p.is_file() else None
 
 
-def _transcript_params(s: Settings) -> dict:
-    return {"transcriber": tr.pick_backend(s), "model": s.whisper_model, "lang": s.whisper_language,
-            "disfluency": s.keep_disfluencies}
+def _transcript_params(s: Settings, src: Source | None = None) -> dict:
+    """What a cached transcript depends on. For sidecar transcripts that includes the sidecar file
+    itself (size and modified time, or None when there is none): one added or edited after the
+    first ingest must be read on the next."""
+    params = {"transcriber": tr.pick_backend(s), "model": s.whisper_model, "lang": s.whisper_language,
+              "disfluency": s.keep_disfluencies}
+    if src is not None and params["transcriber"] == "sidecar":
+        try:
+            st = tr.sidecar_path(Path(src.path)).stat()
+            params["sidecar"] = [st.st_size, st.st_mtime_ns]
+        except OSError:
+            params["sidecar"] = None
+    return params
 
 
 def _old_meta(cache: "SourceCache", force: bool) -> dict:
@@ -121,7 +131,7 @@ def stage_transcript(project: Project, src: Source, feat: audio_mod.AudioFeature
     s = project.workspace.settings
     cache = SourceCache(project, src)
     tjson = cache.p("transcript.json")
-    want = _transcript_params(s)
+    want = _transcript_params(s, src)
     vad_speech = audio_mod.intervals(feat.vad, min_len_s=0.2, merge_gap_s=0.3)
     speech_seconds = sum(e - b for b, e in vad_speech)
     if not src.info.has_audio or not transcribe or s.transcriber == "none":

@@ -14,7 +14,7 @@ The user watches the preview or the Resolve timeline and sends notes with times.
    - "cut this" -> remove or trim the item; if it was a teaser moment, find a replacement.
    - "bring back X" -> the left-out reel shows `C007 · 12.4s–20.1s`; add an item from that range.
    - "caption/label wrong" -> fix the text (check footage.md for the real words), or its anchor.
-   - "flash / glitch at T" -> `roughcut frames <project> --at T` (T in seconds: `47`, not `0:47`) and look; usually an in/out near a
+   - "flash / glitch at T" -> `roughcut frames <project> --at T` (any form `where` takes) and look; usually an in/out near a
      camera cut (the build trims slivers; widen or move the range).
    - "music too loud" -> `gain_db` (music) or `volume_db` (clip).
    - "this clip is quieter / louder than the rest" -> look at "Dialogue loudness" in report.md. A clip

@@ -169,7 +169,7 @@ def write(tl: Timeline, path: Path, event_name: str = "RoughCut") -> Path:
         duration = el.tl_dur * fd
         if isinstance(el, Piece):
             info = el.src.info
-            aid = res.video_asset(el.src.path, el.src.name, info)
+            aid = res.video_asset(el.src.path, el.src.filename, info)
             local0 = info.tc_seconds + frames_to_seconds(el.src_in_f, info.fps)
             node = ET.SubElement(spine, "asset-clip", {
                 "ref": aid, "offset": fcp_time(offset), "name": _clip_name(el), "start": fcp_time(local0),

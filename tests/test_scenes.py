@@ -267,11 +267,15 @@ def test_scenes_in_footage_md_the_draft_and_the_build(tmp_path):
     assert [it["section"] for it in plan["items"]] == ["Scene 1, 35.66N 139.70E"] * 2 + ["Harajuku"] * 2 + ["Scene 3"]
     assert [(lb["text"], lb["at"]["clip"], lb["chapter"], lb["style"]) for lb in plan["labels"]] == [
         ("Scene 1, 35.66N 139.70E", "C001", True, "place"), ("Harajuku", "C003", True, "place"), ("Scene 3", "C005", True, "place")]
+    # The draft takes the best second of each 3 s test clip. Use the clips whole, so the third scene
+    # starts 12 s in: chapters closer than 10 s to the one before are dropped for YouTube.
+    for it in plan["items"]:
+        it["in"], it["out"] = 0.0, 3.0
+    (ws / "projects" / "p" / "plan.json").write_text(json.dumps(plan))
     rc(ws, "build", "p", "--no-preview", "--no-reel")
     out_dir = ws / "projects" / "p" / "out" / "v1"
     xml = next(out_dir.glob("*.fcpxml")).read_text()
     assert "Harajuku" in xml and "Scene 3" in xml                    # place labels on the timeline
-    # Chapters closer than 10 s are dropped for YouTube; these test clips are 3 s each.
     chapters = next(out_dir.glob("*chapters*")).read_text()
     assert chapters.startswith("0:00 Scene 1, 35.66N 139.70E") and "Scene 3" in chapters
 

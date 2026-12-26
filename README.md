@@ -84,20 +84,35 @@ the start of the timeline. `report.md` in the same folder lists anything to chec
 | `roughcut build <project>` | FCPXML, captions, labels, chapters, preview, left-out reel, report → `out/vN/` |
 | `roughcut where <project> <time>` | which plan item / source clip / words are at a time in the edit |
 | `roughcut frames <project>` | contact sheets of every cut, for checking by eye |
+| `roughcut broll <project> [--count 10]` | rank every b-roll candidate by picture quality; sheet of the best and worst picks |
+| `roughcut eval <project> <labels.fcpxml> [--accept]` | score tightening against markers you placed by ear; fails if worse than the stored baseline |
 | `roughcut style add <link\|file>` / `style build` / `style list` / `style weight` | learn taste from references |
 | `roughcut taste show\|add\|rm\|keys\|style\|lint` | your rules and label styles |
+| `roughcut selftest <clip or folder>` | 9-second Resolve import check: cuts at known frames, punch-in, mute, black gap, label, marker, with a checklist |
 | `roughcut process <folder>` | no-AI one-shot: new + ingest + draft + build |
 | `roughcut scenes <project> [--name N "place"]` | list scenes (clips shot in one place at one time), or name one |
 | `roughcut clean [--all]` | delete preview/reel render caches (and analysis no project uses) |
+| `roughcut clean --cache` | show what the cache holds and how big it is, by kind and by project; deletes nothing |
 
 ## What the build guarantees
 
 - Cuts land on the quietest frame near the requested time, never inside a word.
-- Pauses ≥ 0.45 s and true fillers (um, uh, er, hmm) inside talking are removed; laughs and other
+- Pauses ≥ 0.45 s and true fillers (um, uh, er, hmm) inside talking are removed, including "ummm"s the
+  transcript left out (a steady voice with no word on it; `audio_fillers`). `report.md` lists every
+  filler that was cut with its source time and timecode, and marks any it was not sure about; laughs and other
   loud reactions are kept. Words like "like" or "you know" are never auto-removed.
+- B-roll is taken from the best-looking 1–3.5 s of each stretch nobody talks over, not from its start:
+  every candidate is scored for sharpness, shake, exposure and smoothness of movement (0–100, in
+  `footage.md` and in the draft's `why`).
 - A range that crosses a camera cut inside a file is split there; slivers of the neighbouring shot
   and camera flashes never get through; a cut edge within a frame of a camera cut snaps onto it.
 - Jump cuts in talking alternate 100% / punch-in (scale from your taste).
+- Dialogue is levelled per clip: ingest measures the loudness of the talking in each clip (BS.1770,
+  gated, speech only, so wind and room music don't skew it) and the build sets one clip volume so it
+  lands near the target (`loudness_target`, default -16 LUFS; never more than ±`loudness_max_gain`,
+  default 12 dB, and never so much that the clip's true peak passes `loudness_peak_ceiling`, default
+  -1 dBTP). Clips with no speech are left alone. `report.md` lists every gain and flags each clip
+  that hit a limit.
 - Labels, captions and markers are anchored to source time, so they follow the edit and never appear
   before the words they belong to.
 - Exact rational frame math: mixed frame rates, drop-frame timecode and embedded start timecode are
@@ -105,6 +120,21 @@ the start of the timeline. `report.md` in the same folder lists anything to chec
   conformed to their nominal rate.
 - FCPXML 1.9 that validates against Apple's DTD; every build is self-checked before it's written.
 - Builds never overwrite: `out/v1`, `out/v2`, …
+
+## A whole trip
+
+- `roughcut ingest` can be stopped with Ctrl-C at any point and run again: clips that were finished
+  are skipped, and work that had finished for unfinished clips (a proxy, camera cuts, a transcript)
+  is kept. No half-written file is ever taken for a finished one.
+- New files in the footage folder are picked up by the next `ingest`; existing clips keep their ids
+  and are not analysed again.
+- It ends with what it did and where the time went, e.g.
+  `5 analysed, 20 already done, in 0:33.7 (work: proxies 1:13.6, transcription 0:23.9, camera cuts 0:07.1)`.
+- Ingest speed is set by the video decoder. On an Apple Silicon Mac, 4K HEVC decodes at roughly 10–12×
+  real time however many clips run at once, so two hours of 4K takes ten minutes or more.
+  `ingest_workers` (default 4) and `render_workers` (default: half the cores) are in `roughcut.toml`.
+- Preview and reel pieces are rendered several at a time and cached: a rebuild after a small plan
+  change renders only the pieces that changed.
 
 ## Scenes
 
@@ -126,8 +156,16 @@ own clock: two cameras set to different times will interleave wrongly.
 - Audio crossfades, the final mix and colour happen in Resolve. Music is placed at a fixed gain; duck it
   under talking in Fairlight.
 - FCPXML import is tested against the spec and the DTD, not against every Resolve version: import
-  the first timeline from a new setup and spot-check a few cuts before going further.
-- Photos and stills in the footage folder are not used yet.
+  the first timeline from a new setup and spot-check a few cuts before going further. `roughcut selftest`
+  builds a two-minute check for exactly this.
+- Photos and stills in the footage folder are not used yet. Neither are audio-only files (`.wav`,
+  `.m4a`, or an `.mp4` with no picture): they are skipped with a line saying so.
+- A file that is empty, cut off or not a video is skipped with one line and the rest of the project
+  carries on. Files with the same name in different folders are told apart by folder (`day2/DJI_0001.mp4`).
+- HDR footage (iPhone HLG, HEVC 10-bit) is cut like any other and flagged `HDR` in `footage.md`; the
+  preview and contact sheets are not tone-mapped, so it can look washed out there.
+- Fillers are an English list (`fillers` in `roughcut.toml`). Other languages are transcribed and
+  cut on pauses; Japanese, Chinese and Thai are written without spaces between words.
 
 ## Development
 
@@ -138,9 +176,35 @@ ROUGHCUT_FCPXML_DTD=/path/FCPXMLv1_9.dtd pytest tests/test_e2e.py   # also valid
 python samples/make_test_footage.py samples/raw                    # test clips with true word timings
 ```
 
-Layout: `media` (probe, proxies) · `audio` (voice-band energy, VAD) · `transcribe` (mlx / faster-whisper /
+### Measuring tightening against your ear
+
+Put two or three clips on a Resolve timeline, whole, and add markers. The marker **name** is the label:
+
+| name | meaning |
+|---|---|
+| `um` (or `uh`, `filler`) | a filler. Put the marker inside it, or stretch it over it. |
+| `dead` (or `pause`) | dead air that should go. Inside it, or stretched over it. |
+| `cut` | a cut belongs on this frame. |
+| `keep` (or `no cut`) | nothing here may be removed and no cut may land within 3 frames. |
+
+Anything after the first word is a free note (`keep - breath before the punchline`). Other markers are
+ignored. Mark every one of each kind in the clips you label: precision counts a removal no label asks
+for as wrong. Export with File > Export > Timeline (FCPXML), then:
+
+```bash
+roughcut eval <project> labels.fcpxml
+```
+
+Each labelled clip is tightened whole, start to end, whatever plan.json says, and scored: recall and
+precision for fillers and for dead air, cuts within 3 frames of a `cut` label, and how many `keep`
+labels were cut into. The first run is stored as the baseline in `projects/<project>/eval/<labels name>/`
+(`baseline.json`, `history.jsonl` with every run, `report.md` with every label and removal). A later
+run that does worse on any label, or removes something new that no label asks for, prints
+`REGRESSION` with the list and exits 1. `--accept` stores the current result as the baseline.
+
+Layout: `cacheinfo` (cache sizes) · `evaluate` (labels, scoring, baseline) · `quality` / `broll` (picture scores, b-roll candidates) · `media` (probe, proxies) · `audio` (voice-band energy, VAD) · `transcribe` (mlx / faster-whisper /
 sidecar) · `shots` (camera cuts, flashes, punch-ins) · `analyze` (cached per file) · `pack` (footage.md,
 sheets) · `plan` (schema) · `build` (snapping, tightening, punch-ins, anchors, frame math) · `draft`
 (heuristic plan, retakes) · `fcpxml` · `overlays` (labels) · `deliver` (srt, chapters, preview, reel) ·
-`style` / `taste` / `metrics` (references, rules, style check) · `report` · `pipeline` / `cli` ·
+`loudness` (speech LUFS, clip gain) · `style` / `taste` / `metrics` (references, rules, style check) · `report` · `pipeline` / `cli` ·
 `skill_data/roughcut` (the Claude Code skill).

@@ -16,13 +16,14 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 from . import media
-from .analyze import Analysis, SourceCache, load_analysis
+from .analyze import Analysis, SourceCache, analysis_error, load_analysis
+from .broll import candidates
 from .fonts import load_font
 from .project import Project, Source
 from .scenes import coords, scene_of, scenes_for
 from .scenes import lines as scene_lines
 from .timebase import fmt_seconds
-from .transcribe import Word
+from .transcribe import Word, join_words
 
 log = logging.getLogger("roughcut")
 
@@ -36,7 +37,11 @@ def pack(project: Project, every: float = 4.0, sheets: bool = True) -> Path:
     lines = [f"# Footage: {project.name}", "",
              "Times are seconds from the start of each file (use them directly in plan.json).",
              "`word?` = low ASR confidence (check before quoting). `‖ 1.8s` = pause. "
-             "`♪` = loud moment with no speech (laugh, cheer, music, traffic). `── cut ──` = camera cut inside the file.",
+             "`♪` = loud moment with no speech (laugh, cheer, music, traffic). `── cut ──` = camera cut inside the file. "
+             "`~ filler?` = steady voice with no word on it (an \"ummm\" the transcript left out); tightening cuts it.",
+             "`b-roll a–b: best c–d` = a stretch nobody talks over and the best-looking 1–3.5 s inside it, scored "
+             "0–100 (higher is better): sharp = in focus, steady = no shake, exposure = no blown or crushed areas, "
+             "smooth = even camera movement. Compare scores within a clip; across clips sharpness depends on the subject.",
              ""]
     total = 0.0
     talk = 0.0
@@ -49,13 +54,19 @@ def pack(project: Project, every: float = 4.0, sheets: bool = True) -> Path:
             body += [f"## {src.id} — {src.name} (MISSING: file moved or deleted)", ""]
             index.append(f"| {src.id} | {src.name} | missing | | | |")
             continue
+        problem = analysis_error(project, src)
+        if problem:
+            body += [f"## {src.id} — {src.name} (NOT ANALYSED: {problem})", ""]
+            index.append(f"| {src.id} | {src.name} | unreadable | | | |")
+            continue
         a = load_analysis(project, src)
         total += a.duration
         talk += a.speech_ratio * a.duration
         sheet_paths = make_sheets(project, src, a, every) if sheets else []
         body += clip_section(src, a, [p.relative_to(project.root).as_posix() for p in sheet_paths],
+                             [c.line() for c in candidates(project, src, a)],
                              scene=in_scene[src.id].name if src.id in in_scene and len(all_scenes) > 1 else "")
-        first = " ".join(w.text for w in a.words[:9])
+        first = join_words(w.text for w in a.words[:9])
         index.append(f"| {src.id} | {src.name} | {fmt_seconds(a.duration)} | {a.speech_ratio:.0%} | {len(a.shots)} | "
                      f"{('“' + first + '…”') if first else '(no speech)'} |")
     lines += [f"{len(project.sources)} clips · {fmt_seconds(total)} total · {fmt_seconds(talk)} of speech", "",
@@ -80,7 +91,8 @@ def scene_section(project: Project, all_scenes: list) -> list[str]:
             *scene_lines(all_scenes), ""]
 
 
-def clip_section(src: Source, a: Analysis, sheets: list[str], scene: str = "") -> list[str]:
+def clip_section(src: Source, a: Analysis, sheets: list[str], broll: list[str] = (),
+                 scene: str = "") -> list[str]:
     info = src.info
     when = ""
     if info.creation_time:
@@ -96,9 +108,13 @@ def clip_section(src: Source, a: Analysis, sheets: list[str], scene: str = "") -
         flags.append("VFR")
     if not info.has_audio:
         flags.append("no audio")
+    if info.hdr:
+        flags.append(f"HDR ({info.hdr})")
     dark = [s for s in a.shots if s.luma < 35]
     head = (f"{when}{a.duration:.1f}s ({fmt_seconds(a.duration)}) · {fps:.3f} fps · {info.width}x{info.height}"
             f" · speech {a.speech_ratio:.0%} · {len(a.shots)} shot{'s' if len(a.shots) != 1 else ''}")
+    if a.speech_lufs is not None:
+        head += f" · talking {a.speech_lufs:.0f} LUFS"
     if flags:
         head += " · " + ", ".join(flags)
     if scene:
@@ -110,6 +126,7 @@ def clip_section(src: Source, a: Analysis, sheets: list[str], scene: str = "") -
         out.append("sheets: " + ", ".join(sheets))
     if dark:
         out.append("dark shots: " + ", ".join(f"{s.start:.1f}–{s.end:.1f}" for s in dark))
+    out += list(broll)
     out.append("")
     out += timeline_lines(a)
     out.append("")
@@ -129,13 +146,16 @@ def timeline_lines(a: Analysis) -> list[str]:
         events.append((shot.start, 0, f"── cut {shot.start:.2f} · {desc} ──"))
     for s, e, db in a.loud:
         events.append((s, 1, f"   ♪ {s:.1f}–{e:.1f} loud, no speech ({db:.0f} dB)"))
+    for s, e, _hz in a.hums:
+        if not any(min(e, w.end) - max(s, w.start) > 0.05 for w in a.words):
+            events.append((s, 1, f"   ~ {s:.1f}–{e:.1f} filler?"))
     utts = utterances(a.words, a.transcript.segments)
     prev_end = None
     for utt in utts:
         start, end = utt[0].start, utt[-1].end
         if prev_end is not None and start - prev_end >= SHOW_PAUSE:
             events.append((prev_end + 0.001, 2, f"   ‖ {start - prev_end:.1f}s"))
-        text = " ".join(_word(w) for w in utt)
+        text = join_words(_word(w) for w in utt)
         events.append((start, 3, f"[{start:.2f}–{end:.2f}] {text}"))
         prev_end = end
     if not utts:
@@ -212,7 +232,7 @@ def make_sheets(project: Project, src: Source, a: Analysis, every: float) -> lis
             label = f"{src.id} {t:.1f}s"
             draw.rectangle([x, y, x + 8 + 9 * len(label), y + 20], fill=(0, 0, 0))
             draw.text((x + 4, y + 2), label, fill=(255, 220, 0), font=font)
-            said = " ".join(w.text for w in a.words_in(t - 1.2, t + 1.2))
+            said = join_words(w.text for w in a.words_in(t - 1.2, t + 1.2))
             if said:
                 said = said if len(said) <= 44 else said[:43] + "…"
                 draw.text((x + 2, y + th + 4), f"“{said}”", fill=(210, 210, 210), font=small)

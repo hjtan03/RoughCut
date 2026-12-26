@@ -90,6 +90,7 @@ the start of the timeline. `report.md` in the same folder lists anything to chec
 | `roughcut taste show\|add\|rm\|keys\|style\|lint` | your rules and label styles |
 | `roughcut selftest <clip or folder>` | 9-second Resolve import check: cuts at known frames, punch-in, mute, black gap, label, marker, with a checklist |
 | `roughcut process <folder>` | no-AI one-shot: new + ingest + draft + build |
+| `roughcut mics <project>` | separate audio files (an external mic's recording) and the clips they line up with |
 | `roughcut scenes <project> [--name N "place"]` | list scenes (clips shot in one place at one time), or name one |
 | `roughcut clean [--all]` | delete preview/reel render caches (and analysis no project uses) |
 | `roughcut clean --cache` | show what the cache holds and how big it is, by kind and by project; deletes nothing |
@@ -147,6 +148,19 @@ chapter. Nothing is looked up online, so a scene is `Scene 3, 35.66N 139.70E` un
 added. `scene_gap_minutes` and `scene_distance_m` are in `roughcut.toml`. Times are each camera's
 own clock: two cameras set to different times will interleave wrongly.
 
+## A separate mic
+
+Put the mic's own recording (wav, m4a, mp3, flac…) in the footage folder with the video. `ingest`
+lines each audio file up with every clip it was recording during, by matching it against the
+camera's sound: any offset, exact to well under a frame, with a confidence. One long mic file can
+serve many clips. Unrelated audio, music with a steady beat and clips under about four seconds are
+reported as "no match" rather than guessed. Transcripts come from whichever of the two is cleaner
+(speech furthest above the background), and from the camera when the mic does not cover the whole
+clip. `footage.md` and `roughcut mics <project>` show what was matched and why.
+
+**Not yet:** the timeline and preview still play the camera's audio. Placing the mic in the
+Resolve timeline with the camera muted is not built.
+
 ## Limits
 
 - Claude sees frames and transcripts, not motion or audio quality. It can't judge music, voice tone or
@@ -158,8 +172,9 @@ own clock: two cameras set to different times will interleave wrongly.
 - FCPXML import is tested against the spec and the DTD, not against every Resolve version: import
   the first timeline from a new setup and spot-check a few cuts before going further. `roughcut selftest`
   builds a two-minute check for exactly this.
-- Photos and stills in the footage folder are not used yet. Neither are audio-only files (`.wav`,
-  `.m4a`, or an `.mp4` with no picture): they are skipped with a line saying so.
+- Photos and stills in the footage folder are not used yet. Audio files (`.wav`, `.m4a`…) are never
+  clips: they are only lined up as mic recordings (see "A separate mic"). An `.mp4` with no picture
+  is skipped with a line saying so.
 - A file that is empty, cut off or not a video is skipped with one line and the rest of the project
   carries on. Files with the same name in different folders are told apart by folder (`day2/DJI_0001.mp4`).
 - HDR footage (iPhone HLG, HEVC 10-bit) is cut like any other and flagged `HDR` in `footage.md`; the
@@ -202,7 +217,7 @@ labels were cut into. The first run is stored as the baseline in `projects/<proj
 run that does worse on any label, or removes something new that no label asks for, prints
 `REGRESSION` with the list and exits 1. `--accept` stores the current result as the baseline.
 
-Layout: `cacheinfo` (cache sizes) · `evaluate` (labels, scoring, baseline) · `quality` / `broll` (picture scores, b-roll candidates) · `media` (probe, proxies) · `audio` (voice-band energy, VAD) · `transcribe` (mlx / faster-whisper /
+Layout: `cacheinfo` (cache sizes) · `micsync` (external mic alignment) · `evaluate` (labels, scoring, baseline) · `quality` / `broll` (picture scores, b-roll candidates) · `media` (probe, proxies) · `audio` (voice-band energy, VAD) · `transcribe` (mlx / faster-whisper /
 sidecar) · `shots` (camera cuts, flashes, punch-ins) · `analyze` (cached per file) · `pack` (footage.md,
 sheets) · `plan` (schema) · `build` (snapping, tightening, punch-ins, anchors, frame math) · `draft`
 (heuristic plan, retakes) · `fcpxml` · `overlays` (labels) · `deliver` (srt, chapters, preview, reel) ·

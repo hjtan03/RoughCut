@@ -15,7 +15,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from . import media
+from . import media, micsync
 from .analyze import Analysis, SourceCache, analysis_error, load_analysis
 from .broll import candidates
 from .fonts import load_font
@@ -65,15 +65,26 @@ def pack(project: Project, every: float = 4.0, sheets: bool = True) -> Path:
         sheet_paths = make_sheets(project, src, a, every) if sheets else []
         body += clip_section(src, a, [p.relative_to(project.root).as_posix() for p in sheet_paths],
                              [c.line() for c in candidates(project, src, a)],
-                             scene=in_scene[src.id].name if src.id in in_scene and len(all_scenes) > 1 else "")
+                             scene=in_scene[src.id].name if src.id in in_scene and len(all_scenes) > 1 else "",
+                             mic=micsync.describe(micsync.load_link(project, src)))
         first = join_words(w.text for w in a.words[:9])
         index.append(f"| {src.id} | {src.name} | {fmt_seconds(a.duration)} | {a.speech_ratio:.0%} | {len(a.shots)} | "
                      f"{('“' + first + '…”') if first else '(no speech)'} |")
     lines += [f"{len(project.sources)} clips · {fmt_seconds(total)} total · {fmt_seconds(talk)} of speech", "",
-              *index, "", *scene_section(project, all_scenes), *body]
+              *index, "", *scene_section(project, all_scenes), *mic_section(project), *body]
     path = out / "footage.md"
     path.write_text("\n".join(lines))
     return path
+
+
+def mic_section(project: Project) -> list[str]:
+    rows = micsync.report(project)
+    if not rows:
+        return []
+    return ["## Separate audio", "",
+            "Audio files found in the footage folder, lined up with the clips they were recording during. "
+            "Transcripts come from whichever of the two is cleaner. The timeline still plays the camera's "
+            "audio: the mic is not placed in it yet.", "", *rows, ""]
 
 
 def scene_section(project: Project, all_scenes: list) -> list[str]:
@@ -92,7 +103,7 @@ def scene_section(project: Project, all_scenes: list) -> list[str]:
 
 
 def clip_section(src: Source, a: Analysis, sheets: list[str], broll: list[str] = (),
-                 scene: str = "") -> list[str]:
+                 scene: str = "", mic: str = "") -> list[str]:
     info = src.info
     when = ""
     if info.creation_time:
@@ -122,6 +133,8 @@ def clip_section(src: Source, a: Analysis, sheets: list[str], broll: list[str] =
     if info.gps:
         head += f" · {coords(info.gps)}"
     out = [f"## {src.id} — {src.name}", head]
+    if mic:
+        out.append(mic)
     if sheets:
         out.append("sheets: " + ", ".join(sheets))
     if dark:

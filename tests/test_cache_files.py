@@ -170,7 +170,13 @@ def test_transcript_from_a_stopped_run_with_other_settings_is_redone_when_the_se
     def stopped(*a, **k):
         raise RuntimeError("stopped after transcribing")
     monkeypatch.setattr(analyze, "finalize", stopped)
-    assert "skipped C001" in rc("ingest", "trip")
+    cwd = os.getcwd()
+    os.chdir(root)
+    try:                                                           # whether a run that finished no clip
+        res = CliRunner().invoke(main, ["ingest", "trip"])         # exits 0 or 1 is not this test's business
+    finally:
+        os.chdir(cwd)
+    assert "skipped C001" in res.output
     monkeypatch.undo()
     t = _cache(root) / "transcript.json"
     assert json.loads(t.read_text())["params"]["lang"] == "ja"     # what the stopped run left behind

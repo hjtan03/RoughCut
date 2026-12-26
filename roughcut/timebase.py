@@ -130,7 +130,8 @@ def parse_time(text: str, rate: Fraction | None = None) -> float:
 
 def fmt_seconds(seconds: float) -> str:
     """Human time m:ss.s (or h:mm:ss.s)."""
-    seconds = max(0.0, float(seconds))
+    # Round first: splitting off the minutes and then rounding the rest printed 59.96 as "0:60.0".
+    seconds = round(max(0.0, float(seconds)), 1)
     m, s = divmod(seconds, 60)
     h, m = divmod(int(m), 60)
     if h:

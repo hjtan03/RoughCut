@@ -237,3 +237,14 @@ def test_wordless_reaction_piece_is_trimmed_to_the_reaction(fake):
     tl = fake.builder(plan({"clip": "C001", "in": 0.8, "out": 6.5})).build()
     last = tl.pieces[-1]
     assert last.src_in == pytest.approx(3.75, abs=0.05) and last.src_out == pytest.approx(5.35, abs=0.05)
+
+
+def test_two_camera_cuts_a_frame_apart_do_not_let_the_flash_frame_through(fake):
+    """Cuts at frames 14 and 15 (23.976): the piece before must end on 14, not step on to 15."""
+    fake.add("C001", 1.0, [], cuts=[0.594, 0.625], rate="24000/1001")
+    tl = fake.builder({"items": [{"clip": "C001", "in": 0.0, "out": 1.0}]}).build()
+    first = tl.pieces[0]
+    assert first.src_in_f == 0 and first.tl_dur == 14            # frames 0..13
+    for p in tl.pieces:
+        assert not (p.src_in_f < 14 <= p.src_in_f + p.tl_dur - 1)
+        assert not (p.src_in_f < 15 <= p.src_in_f + p.tl_dur - 1)

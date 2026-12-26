@@ -13,13 +13,13 @@ from dataclasses import dataclass
 
 from rapidfuzz import fuzz
 
-from .analyze import Analysis, load_analysis
+from .analyze import Analysis, analysis_error, load_analysis
 from .broll import candidates
 from .config import Settings
 from .pack import utterances
 from .plan import SCHEMA
 from .project import Project
-from .transcribe import Word, normalize
+from .transcribe import Word, join_words, normalize
 
 
 @dataclass
@@ -37,7 +37,7 @@ class Take:
 
     @property
     def text(self) -> str:
-        return " ".join(w.text for w in self.words)
+        return join_words(w.text for w in self.words)
 
 
 def _takes(a: Analysis, fillers: set[str]) -> list[Take]:
@@ -136,7 +136,7 @@ def draft(project: Project) -> dict:
     items: list[dict] = []
     rejected: list[dict] = []
     for src in project.sources:
-        if src.missing:
+        if src.missing or analysis_error(project, src):
             continue
         a = load_analysis(project, src)
         takes = _takes(a, fillers)
@@ -153,7 +153,7 @@ def draft(project: Project) -> dict:
         def flush():
             if block:
                 out = block[-1].end + 0.3
-                why = "talking: \"" + _snip(" ".join(t.text for t in block)) + "\""
+                why = "talking: \"" + _snip(join_words(t.text for t in block)) + "\""
                 # Keep a reaction (laugh, cheer) that lands right after the last line.
                 next_start = next((t.start for t in takes if t.start > block[-1].end), a.duration)
                 for s0, s1, _db in a.loud:

@@ -25,12 +25,21 @@ def _ws() -> Workspace:
         raise click.ClickException(str(e))
 
 
-def _proj(name: str):
+def _proj(name: str, need_clips: bool = False):
     from .project import Project
     try:
-        return Project.load(_ws(), name)
+        proj = Project.load(_ws(), name)
     except FileNotFoundError as e:
         raise click.ClickException(str(e))
+    if need_clips and not proj.sources:
+        raise click.ClickException(_no_clips(proj))
+    return proj
+
+
+def _no_clips(proj) -> str:
+    where = ", ".join(proj.footage) or "its footage folder"
+    return (f"Project {proj.name} has no clips: no usable video was found in {where}. "
+            f"Add video there and run `roughcut new {proj.name} <footage folder>` again.")
 
 
 class _Group(click.Group):
@@ -140,6 +149,8 @@ def new(name: str, footage: tuple[Path, ...], order: str) -> None:
     """Create project NAME from footage files/folders (or add more footage to it)."""
     from .pipeline import new_project
     proj = new_project(_ws(), name, list(footage), order)
+    if not proj.sources:
+        raise click.ClickException(_no_clips(proj))
     total = sum(s.info.duration for s in proj.sources)
     from .timebase import fmt_seconds
     click.echo(f"{proj.name}: {len(proj.sources)} clips, {fmt_seconds(total)} of footage")
@@ -163,7 +174,13 @@ def ingest(name: str, force: bool, no_transcribe: bool, no_proxy: bool) -> None:
     added = add_sources(proj)
     if added:
         click.echo(f"found {len(added)} new clip(s): {', '.join(s.id for s in added)}")
-    do_ingest(proj, force=force, transcribe=not no_transcribe, proxy=not no_proxy)
+    if not proj.sources:
+        raise click.ClickException(_no_clips(proj))
+    failed = do_ingest(proj, force=force, transcribe=not no_transcribe, proxy=not no_proxy)
+    for sid, reason in failed.items():
+        click.echo(f"skipped {sid} ({proj.source(sid).name}): {reason}")
+    if failed:
+        click.echo(f"{len(failed)} clip(s) could not be analysed and are left out; the rest are ready.")
     click.echo(f"Done. Next: roughcut pack {name}")
 
 
@@ -174,7 +191,7 @@ def ingest(name: str, force: bool, no_transcribe: bool, no_proxy: bool) -> None:
 def pack(name: str, every: float, no_sheets: bool) -> None:
     """Write analysis/footage.md (transcripts, cuts, pauses) and contact sheets."""
     from .pack import pack as do_pack
-    proj = _proj(name)
+    proj = _proj(name, need_clips=True)
     p = do_pack(proj, every=every, sheets=not no_sheets)
     n = len(list((proj.analysis_dir / "sheets").glob("*.jpg")))
     click.echo(f"wrote {p.relative_to(proj.workspace.root)} and {n} contact sheets")
@@ -187,7 +204,7 @@ def pack(name: str, every: float, no_sheets: bool) -> None:
 def draft(name: str, force: bool, out: Path | None) -> None:
     """Heuristic first plan: all talking (retakes dropped, pauses tightened) + trimmed b-roll."""
     from .draft import draft as do_draft
-    proj = _proj(name)
+    proj = _proj(name, need_clips=True)
     target = out or proj.plan_file
     if target.exists() and not force:
         raise click.ClickException(f"{target} exists; use --force or --out")
@@ -204,7 +221,7 @@ def check(name: str, plan_path: Path | None) -> None:
     from .metrics import compare
     from .pipeline import check as do_check
     from .timebase import fmt_seconds
-    proj = _proj(name)
+    proj = _proj(name, need_clips=True)
     tl, metrics, eff = do_check(proj, plan_path)
     click.echo(f"OK: {fmt_seconds(tl.duration)}, {len(tl.pieces)} shots, {len(tl.overlays)} labels, "
                f"{len(tl.captions)} caption lines, {len(tl.markers)} markers")
@@ -230,13 +247,64 @@ def check(name: str, plan_path: Path | None) -> None:
 def build(name: str, plan_path: Path | None, preview, reel, version) -> None:
     """Build the Resolve timeline (FCPXML), captions, labels, preview and report."""
     from .pipeline import build as do_build
-    proj = _proj(name)
+    proj = _proj(name, need_clips=True)
     outputs = do_build(proj, plan_path, preview=preview, reel=reel, version=version)
     folder = outputs["fcpxml"].parent
     click.echo(f"built {folder.relative_to(proj.workspace.root)}/")
     for k, p in outputs.items():
         if p:
             click.echo(f"  {p.name}")
+
+
+@main.command("eval")
+@click.argument("name")
+@click.argument("labels", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("--accept", is_flag=True, help="Store this result as the baseline later runs are compared with.")
+def eval_cmd(name: str, labels: Path, accept: bool) -> None:
+    """Score tightening against markers you placed by ear (um / dead / cut / keep) in an FCPXML
+    exported from Resolve. Fails if the result is worse than the stored baseline."""
+    from . import evaluate
+    proj = _proj(name)
+    r = evaluate.run(proj, labels, accept=accept)
+    lab, status = r["labels"], r["status"]
+    clips = len({x.clip for x in lab.labels})
+    click.echo(f"{len(lab.labels)} labels on {clips} clip{'s' if clips != 1 else ''}"
+               + (f"; {len(lab.ignored)} other markers ignored" if lab.ignored else ""))
+    if lab.unmatched:
+        click.echo(f"  ! not in this project, skipped: {', '.join(lab.unmatched)}")
+    compared = status in ("regression", "better", "same")
+    for line in evaluate.summary_lines(r["result"], r["baseline"] if compared else None):
+        click.echo(line)
+    click.echo(f"details: {r['dir'] / 'report.md'}")
+    if status == "first":
+        click.echo("Stored as the baseline. Later runs are compared with it.")
+    elif status == "same":
+        click.echo("Same as the baseline.")
+    elif status == "better":
+        click.echo("BETTER than the baseline:")
+        for line in r["better"]:
+            click.echo(f"  + {line}")
+        click.echo("Stored as the new baseline." if accept else "Run again with --accept to make this the baseline.")
+    elif status == "labels-changed":
+        if accept:
+            click.echo("The labels file changed; this result is the new baseline.")
+        else:
+            click.echo("The labels file has changed since the baseline was stored, so the two cannot be compared.\n"
+                       "Run again with --accept to make this result the baseline.", err=True)
+            raise SystemExit(1)
+    else:
+        click.echo("", err=True)
+        click.echo(f"REGRESSION: {len(r['worse'])} thing{'s' if len(r['worse']) != 1 else ''} got worse "
+                   "than the baseline:", err=True)
+        for line in r["worse"]:
+            click.echo(f"  - {line}", err=True)
+        for line in r["better"]:
+            click.echo(f"  + {line}", err=True)
+        if accept:
+            click.echo("Stored as the new baseline anyway (--accept).", err=True)
+        else:
+            click.echo("The baseline was not changed. If this is intended, run again with --accept.", err=True)
+            raise SystemExit(1)
 
 
 @main.command()
@@ -275,6 +343,24 @@ def frames(name: str, at: str | None, version: str | None) -> None:
     times = [float(x) for x in at.split(",")] if at else None
     for p in cut_frames(_proj(name), version, times):
         click.echo(p)
+
+
+@main.command()
+@click.argument("footage", nargs=-1, type=click.Path(exists=True, path_type=Path))
+@click.option("--project", "from_project", help="Take the clip from this project instead of a path.")
+def selftest(footage: tuple[Path, ...], from_project: str | None) -> None:
+    """Build a tiny timeline for checking a Resolve import: cuts at known frames, a punch-in, a muted
+    piece, a black gap, a label and a marker, with a checklist of what to see at each timecode.
+
+    FOOTAGE is a clip or a folder (the clip with embedded timecode / 59.94 fps is preferred)."""
+    from .selftest import run_selftest
+    if not footage and not from_project:
+        raise click.ClickException("give a clip or folder, or --project NAME")
+    ws = _ws()
+    outputs = run_selftest(ws, list(footage), from_project)
+    folder = outputs["fcpxml"].parent
+    click.echo(f"built {folder.relative_to(ws.root)}/")
+    click.echo(f"  import {outputs['fcpxml'].name} into Resolve, then follow report.md (about two minutes)")
 
 
 @main.command()

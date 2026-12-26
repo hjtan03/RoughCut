@@ -149,6 +149,14 @@ def apply_to_settings(ws: Workspace, settings: Settings) -> Settings:
     return settings.merged(overrides)
 
 
+def settings_for(project) -> Settings:
+    """The settings an edit of this project really runs with: roughcut.toml with the taste rules
+    that set one of them on top. Everything that decides what gets cut or picked (build, check,
+    eval, draft, the b-roll list) asks here, so they cannot disagree about a rule."""
+    ws = project.workspace
+    return apply_to_settings(ws, ws.settings)
+
+
 def lint(ws: Workspace) -> list[str]:
     from .style import list_refs
 

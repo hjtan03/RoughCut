@@ -5,8 +5,9 @@ import json
 import logging
 import os
 import shutil
+import re
 import subprocess
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from datetime import datetime, timezone
 from fractions import Fraction
 from functools import lru_cache
@@ -40,6 +41,12 @@ def run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
     return proc
 
 
+def concat_line(path: Path) -> str:
+    """One `file` line for an ffmpeg concat list. Inside single quotes ffmpeg treats everything
+    literally except the quote itself, which has to be closed, escaped and reopened."""
+    return "file '" + Path(path).as_posix().replace("'", "'\\''") + "'"
+
+
 @dataclass
 class MediaInfo:
     path: str
@@ -60,6 +67,12 @@ class MediaInfo:
     codec: str
     size: int
     mtime: float
+    transfer: str = ""        # colour transfer of the picture, as ffprobe names it ("arib-std-b67" = HLG)
+
+    @property
+    def hdr(self) -> str:
+        """ "HLG" or "PQ" for HDR footage (iPhone HDR video is HLG), else ""."""
+        return {"arib-std-b67": "HLG", "smpte2084": "PQ"}.get(self.transfer, "")
 
     @property
     def fps(self) -> Fraction:
@@ -74,21 +87,71 @@ class MediaInfo:
 
     @classmethod
     def from_dict(cls, d: dict) -> "MediaInfo":
-        return cls(**d)
+        known = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in d.items() if k in known})
 
 
-def probe(path: Path) -> MediaInfo:
+def _why_unreadable(stderr: str) -> str:
+    """One plain line from ffprobe's complaint."""
+    text = stderr.lower()
+    if "moov atom not found" in text:
+        return "not a complete video file (the recording or copy was cut off, or it is not a video)"
+    if "invalid data found" in text:
+        return "not a media file ffmpeg can read"
+    if "permission denied" in text:
+        return "no permission to read it"
+    if "no such file" in text:
+        return "the file is not there"
+    lines = [ln.strip() for ln in stderr.splitlines() if ln.strip()]
+    last = lines[-1] if lines else "ffprobe could not read it"
+    last = last.rsplit(": ", 1)[-1] if ": " in last else last          # drop "[mov @ 0x…] " and the path
+    return last[:140]
+
+
+def nominal_rate(r_rate: Fraction | None, avg_rate: Fraction | None) -> tuple[Fraction, float, bool]:
+    """(nominal rate, measured rate, variable?) from ffprobe's two numbers.
+
+    `avg_frame_rate` is frames / duration. `r_frame_rate` is the grid the timestamps sit on.
+    - Average is exactly a standard rate: constant frame rate, that is the answer.
+    - Otherwise the grid wins when it is a real standard rate. Phones record a 30 fps grid with a
+      few frames missing, so the average reads 29.98 (or 29.5 in low light). That is nearer to 29.97
+      than to 30, but the frames sit on the 30 grid, and treating the clip as 29.97 puts every
+      frame number off by 0.1%: three frames after 90 s.
+    - The grid is ignored when it is a container timescale and not a rate (600/1, 90000/1), which
+      shows as a value far above the average.
+    """
+    measured_rate = avg_rate or r_rate or Fraction(25)
+    variable = bool(r_rate and avg_rate and abs(float(r_rate) - float(avg_rate)) / float(r_rate) > 0.002)
+    rate = timebase.snap_rate(measured_rate)
+    if r_rate and avg_rate:
+        exact = timebase.snap_rate(avg_rate, tolerance=0.00005)
+        snapped_r = timebase.snap_rate(r_rate, tolerance=0.001)
+        if exact not in timebase.STANDARD_RATES and snapped_r in timebase.STANDARD_RATES \
+                and float(r_rate) <= 1.5 * float(avg_rate):
+            rate = snapped_r
+    return rate, float(measured_rate), variable
+
+
+def probe(path: Path, need_video: bool = False) -> MediaInfo:
+    """Read a file's properties. Every failure is a ProbeError whose message is one line starting
+    with the file name. `need_video`: an audio-only file is a failure too."""
     require_ffmpeg()
+    try:
+        size = path.stat().st_size
+    except OSError as e:
+        raise ProbeError(f"{path.name}: {e.strerror or e}")
+    if size == 0:
+        raise ProbeError(f"{path.name}: empty file (0 bytes)")
     proc = subprocess.run(
         ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)],
         capture_output=True, text=True,
     )
     if proc.returncode != 0:
-        raise ProbeError(f"{path.name}: ffprobe failed ({proc.stderr.strip()[-300:]})")
+        raise ProbeError(f"{path.name}: {_why_unreadable(proc.stderr)}")
     try:
         data = json.loads(proc.stdout)
-    except json.JSONDecodeError as e:
-        raise ProbeError(f"{path.name}: unparseable ffprobe output ({e})")
+    except json.JSONDecodeError:
+        raise ProbeError(f"{path.name}: ffprobe gave no readable description of it")
 
     fmt = data.get("format", {})
     streams = data.get("streams", [])
@@ -96,9 +159,16 @@ def probe(path: Path) -> MediaInfo:
                   and not s.get("disposition", {}).get("attached_pic")), None)
     audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
 
-    duration = _float(fmt.get("duration")) or (_float(video.get("duration")) if video else None)
+    if need_video and video is None:
+        raise ProbeError(f"{path.name}: no picture in it (audio only)")
+    # A clip is as long as its picture. The container's duration is that of its longest stream, and
+    # camera audio often outlasts the video by a fraction of a frame (or more): going by the
+    # container, a piece that runs to the end of the clip asks for a frame that does not exist.
+    duration = (_stream_duration(video) if video else None) or _float(fmt.get("duration"))
     if not duration or duration <= 0:
-        raise ProbeError(f"{path.name}: no usable duration")
+        raise ProbeError(f"{path.name}: zero length")
+    if video is not None and not (int(video.get("width") or 0) and int(video.get("height") or 0)):
+        raise ProbeError(f"{path.name}: its video has no picture size")
 
     rate = Fraction(25)
     measured = 25.0
@@ -106,21 +176,8 @@ def probe(path: Path) -> MediaInfo:
     width = height = rotation = 0
     codec = ""
     if video:
-        r_rate = timebase.parse_rate(video.get("r_frame_rate"))
-        avg_rate = timebase.parse_rate(video.get("avg_frame_rate"))
-        measured_rate = avg_rate or r_rate or Fraction(25)
-        measured = float(measured_rate)
-        # Phones record VFR: avg drifts off nominal while r_frame_rate holds the nominal value.
-        if r_rate and avg_rate and abs(float(r_rate) - float(avg_rate)) / float(r_rate) > 0.002:
-            variable = True
-        base = avg_rate or r_rate or Fraction(25)
-        rate = timebase.snap_rate(base)
-        if variable and r_rate and avg_rate:
-            # iPhones write r_frame_rate=30/1 with an average of 29.98: the nominal rate is r_frame_rate,
-            # as long as it is a real standard rate and not a timescale artefact (600/1, 90000/1).
-            snapped_r = timebase.snap_rate(r_rate, tolerance=0.001)
-            if snapped_r in timebase.STANDARD_RATES and float(r_rate) <= 1.5 * float(avg_rate):
-                rate = snapped_r
+        rate, measured, variable = nominal_rate(timebase.parse_rate(video.get("r_frame_rate")),
+                                                timebase.parse_rate(video.get("avg_frame_rate")))
         width = int(video.get("width") or 0)
         height = int(video.get("height") or 0)
         rotation = _rotation(video)
@@ -141,14 +198,32 @@ def probe(path: Path) -> MediaInfo:
 
     stat = path.stat()
     return MediaInfo(
-        path=str(path.resolve()), duration=float(duration), rate=f"{rate.numerator}/{rate.denominator}",
+        path=str(canonical_path(path)), duration=float(duration), rate=f"{rate.numerator}/{rate.denominator}",
         rate_measured=round(measured, 4), variable_rate=variable, width=width, height=height,
         rotation=rotation, has_video=video is not None, has_audio=audio is not None,
         audio_channels=int(audio.get("channels") or 0) if audio else 0,
         audio_rate=int(audio.get("sample_rate") or 0) if audio else 0,
         timecode=timecode, tc_frames=tc_frames, creation_time=_creation_time(fmt, streams, stat.st_mtime),
         codec=codec, size=stat.st_size, mtime=stat.st_mtime,
+        transfer=(video.get("color_transfer") or "") if video else "",
     )
+
+
+def _stream_duration(stream: dict) -> float | None:
+    """A stream's own duration in seconds: the `duration` field (mp4/mov), or the DURATION tag
+    Matroska writes ("00:00:04.004000000")."""
+    d = _float(stream.get("duration"))
+    if d and d > 0:
+        return d
+    tag = (stream.get("tags", {}) or {}).get("DURATION") or (stream.get("tags", {}) or {}).get("duration")
+    if isinstance(tag, str):
+        try:
+            h, m, sec = tag.strip().split(":")
+            d = int(h) * 3600 + int(m) * 60 + float(sec)
+            return d if d > 0 else None
+        except ValueError:
+            return None
+    return None
 
 
 def _float(v) -> float | None:
@@ -199,14 +274,46 @@ def _parse_dt(val: str) -> datetime | None:
     return None
 
 
+def canonical_path(path: Path) -> Path:
+    """The one true spelling of a path: absolute, symlinks followed, and with the upper/lower case
+    and Unicode form the disk itself uses. On a case-insensitive disk (the macOS default)
+    `Footage/A.MP4` and `footage/a.mp4` are the same file, but `Path.resolve()` keeps whatever was
+    typed, so the same clip could enter a project twice and be analysed twice."""
+    resolved = Path(os.path.realpath(path))
+    try:
+        import fcntl
+        if not hasattr(fcntl, "F_GETPATH"):        # only macOS can ask the kernel for the real name
+            return resolved
+        fd = os.open(resolved, os.O_RDONLY)
+        try:
+            raw = fcntl.fcntl(fd, fcntl.F_GETPATH, b"\0" * 1024)
+        finally:
+            os.close(fd)
+        name = raw.split(b"\0", 1)[0].decode()
+        return Path(os.path.realpath(name)) if name else resolved
+    except (ImportError, OSError, UnicodeDecodeError):
+        return resolved
+
+
+def file_identity(path: Path | str) -> tuple[int, int] | None:
+    """What a path points at (device, inode), however it is spelled or linked. None if it is gone."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino)
+
+
 def discover(paths: list[Path]) -> list[Path]:
-    """Find video files under the given files/folders, skipping derived-media folders."""
+    """Find video files under the given files/folders, skipping derived-media folders. Each file
+    is returned once, under its canonical path, even when the folders overlap or reach it through
+    different spellings or links."""
     found: list[Path] = []
     for p in paths:
         p = p.expanduser()
         if p.is_file():
             if p.suffix.lower() in VIDEO_EXTENSIONS:
-                found.append(p.resolve())
+                found.append(p)
             continue
         if not p.is_dir():
             raise FileNotFoundError(p)
@@ -217,13 +324,14 @@ def discover(paths: list[Path]) -> list[Path]:
                     continue
                 ext = os.path.splitext(name)[1].lower()
                 if ext in VIDEO_EXTENSIONS and ext not in SKIP_EXTENSIONS:
-                    found.append(Path(dirpath, name).resolve())
-    seen: set[Path] = set()
+                    found.append(Path(dirpath, name))
+    seen: set = set()
     unique = []
     for f in found:
-        if f not in seen:
-            seen.add(f)
-            unique.append(f)
+        ident = file_identity(f) or f
+        if ident not in seen:
+            seen.add(ident)
+            unique.append(canonical_path(f))
     return unique
 
 
@@ -239,6 +347,19 @@ def extract_audio(src: Path, dst: Path, sample_rate: int = 16000) -> Path:
 
 
 @lru_cache(maxsize=1)
+def true_peak(src: Path) -> float | None:
+    """True peak of a file's audio in dBTP (BS.1770 oversampled peak, loudest channel), or None if
+    it cannot be measured (no audio, digital silence, unreadable)."""
+    res = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(src), "-vn", "-map", "0:a:0",
+                          "-af", "ebur128=peak=true", "-f", "null", "-"], capture_output=True, text=True)
+    if res.returncode != 0:
+        return None
+    found = re.findall(r"True peak:\s*Peak:\s*(-?[\d.]+|-?inf) dBFS", res.stderr)
+    if not found or "inf" in found[-1]:
+        return None
+    return round(float(found[-1]), 2)
+
+
 def available_encoders() -> frozenset[str]:
     try:
         out = run(["ffmpeg", "-hide_banner", "-encoders"]).stdout

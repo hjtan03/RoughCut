@@ -11,6 +11,7 @@ Items, labels and markers are numbered from 1 in messages and anchors
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -119,6 +120,9 @@ class Plan:
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "Plan":
+        """Parse and check a plan. Whatever the JSON holds, the only way out is a Plan or a PlanError
+        that names each problem: a `null`, a quoted number or a list where an object belongs must never
+        surface later as a traceback. `null` on an optional key means "not set"."""
         errs: list[str] = []
         if not isinstance(d, dict):
             raise PlanError(["plan must be a JSON object"])
@@ -143,110 +147,204 @@ class Plan:
                 if dur is not None and not 0 < dur <= 30:
                     errs.append(f"{where}.black: duration must be between 0 and 30 s")
                 _extra(it, {"black", "why", "section"}, where, errs)
-                items.append(BlackItem(number=n, dur=dur or 0.0, why=str(it.get("why", "")), section=str(it.get("section", ""))))
+                items.append(BlackItem(number=n, dur=dur or 0.0, why=_text(it, "why", where, errs),
+                                       section=_text(it, "section", where, errs)))
                 continue
             _extra(it, {"clip", "in", "out", "why", "tighten", "punch", "volume_db", "review", "allow_repeat",
                         "section", "snap"}, where, errs)
             clip = it.get("clip")
             if not isinstance(clip, str) or not clip:
                 errs.append(f"{where}.clip: required (a clip id like \"C003\")")
+                clip = ""
             tin = _num(it.get("in"), f"{where}.in", errs)
             tout = _num(it.get("out"), f"{where}.out", errs)
             if tin is not None and tout is not None and tout <= tin:
                 errs.append(f"{where}: out ({tout}) must be after in ({tin})")
-            punch = it.get("punch", "auto")
-            if not (punch in ("auto", "none") or (isinstance(punch, (int, float)) and 1.0 <= punch <= 2.0)):
+            punch = it.get("punch")
+            if punch is None:
+                punch = "auto"
+            elif not ((isinstance(punch, str) and punch in ("auto", "none")) or (_is_number(punch) and 1.0 <= punch <= 2.0)):
                 errs.append(f"{where}.punch: \"auto\", \"none\" or a scale between 1.0 and 2.0")
+                punch = "auto"
             vol = it.get("volume_db")
-            if vol == "mute":
+            if isinstance(vol, str) and vol == "mute":
                 vol = -96.0
-            elif vol is not None and not isinstance(vol, (int, float)):
+            elif vol is not None and not _is_number(vol):
                 errs.append(f"{where}.volume_db: a number of dB or \"mute\"")
                 vol = None
-            tighten = it.get("tighten")
-            if tighten is not None and not isinstance(tighten, bool):
-                errs.append(f"{where}.tighten: true or false")
-                tighten = None
             items.append(ClipItem(
-                number=n, clip=str(clip or ""), tin=tin or 0.0, tout=tout or 0.0, why=str(it.get("why", "")),
-                tighten=tighten, punch=punch, volume_db=float(vol) if vol is not None else None,
-                review=str(it.get("review", "")), allow_repeat=bool(it.get("allow_repeat", False)),
-                section=str(it.get("section", "")), snap=bool(it.get("snap", True)),
+                number=n, clip=clip, tin=tin or 0.0, tout=tout or 0.0, why=_text(it, "why", where, errs),
+                tighten=_flag(it, "tighten", None, where, errs), punch=punch,
+                volume_db=float(vol) if vol is not None else None,
+                review=_text(it, "review", where, errs), allow_repeat=_flag(it, "allow_repeat", False, where, errs),
+                section=_text(it, "section", where, errs), snap=_flag(it, "snap", True, where, errs),
             ))
 
         labels = []
-        for n, lb in enumerate(d.get("labels", []) or [], start=1):
+        for n, lb in enumerate(_list(d, "labels", errs), start=1):
             where = f"labels[{n}]"
             if not isinstance(lb, dict):
                 errs.append(f"{where}: must be an object")
                 continue
             _extra(lb, {"text", "at", "dur", "style", "chapter"}, where, errs)
-            if not str(lb.get("text", "")).strip():
+            text = _text(lb, "text", where, errs)
+            if not text.strip():
                 errs.append(f"{where}.text: required")
             at = _anchor(lb.get("at"), f"{where}.at", errs)
-            dur = _num(lb.get("dur", 2.5), f"{where}.dur", errs) or 2.5
-            style = lb.get("style", "place")
-            if not isinstance(style, (str, dict)):
+            dur = _opt_num(lb, "dur", 2.5, where, errs)
+            if dur <= 0:
+                errs.append(f"{where}.dur: must be more than 0 s")
+            style = lb.get("style")
+            if style is None:
+                style = "place"
+            elif not isinstance(style, (str, dict)):
                 errs.append(f"{where}.style: a preset name or an object")
                 style = "place"
+            chapter = _flag(lb, "chapter", False, where, errs)
             if at:
-                labels.append(Label(number=n, text=str(lb.get("text", "")), at=at, dur=dur, style=style,
-                                    chapter=bool(lb.get("chapter", False))))
+                labels.append(Label(number=n, text=text, at=at, dur=dur, style=style, chapter=chapter))
 
         markers = []
-        for n, mk in enumerate(d.get("markers", []) or [], start=1):
+        for n, mk in enumerate(_list(d, "markers", errs), start=1):
             where = f"markers[{n}]"
             if not isinstance(mk, dict):
                 errs.append(f"{where}: must be an object")
                 continue
             at = _anchor(mk.get("at"), f"{where}.at", errs)
+            note = _text(mk, "note", where, errs)
             if at:
-                markers.append(Marker(number=n, at=at, note=str(mk.get("note", ""))))
+                markers.append(Marker(number=n, at=at, note=note))
 
         music = []
-        for n, mu in enumerate(d.get("music", []) or [], start=1):
+        for n, mu in enumerate(_list(d, "music", errs), start=1):
             where = f"music[{n}]"
             if not isinstance(mu, dict):
                 errs.append(f"{where}: must be an object")
                 continue
             _extra(mu, {"file", "from", "to", "gain_db", "file_in"}, where, errs)
-            start = _anchor(mu.get("from", {"item": 1}), f"{where}.from", errs)
-            end = _anchor(mu["to"], f"{where}.to", errs) if "to" in mu else None
-            if not mu.get("file"):
-                errs.append(f"{where}.file: required")
+            start = _anchor(mu["from"] if mu.get("from") is not None else {"item": 1}, f"{where}.from", errs)
+            end = _anchor(mu["to"], f"{where}.to", errs) if mu.get("to") is not None else None
+            file = mu.get("file")
+            if not isinstance(file, str) or not file:
+                errs.append(f"{where}.file: required (a file name or path)")
+                file = ""
+            gain = _opt_num(mu, "gain_db", -18.0, where, errs, "a number of dB")
+            file_in = _opt_num(mu, "file_in", 0.0, where, errs)
+            if file_in < 0:
+                errs.append(f"{where}.file_in: seconds >= 0")
             if start:
-                music.append(Music(number=n, file=str(mu.get("file", "")), start=start, end=end,
-                                   gain_db=float(mu.get("gain_db", -18.0)), file_in=float(mu.get("file_in", 0.0))))
+                music.append(Music(number=n, file=file, start=start, end=end, gain_db=gain, file_in=file_in))
 
-        captions = d.get("captions", "none")
+        captions = d.get("captions")
+        if captions is None:
+            captions = "none"
         lines: list[tuple[Anchor, str, float]] = []
         if isinstance(captions, list):
             for n, c in enumerate(captions, start=1):
-                at = _anchor(c.get("at") if isinstance(c, dict) else None, f"captions[{n}].at", errs)
+                where = f"captions[{n}]"
+                if not isinstance(c, dict):
+                    errs.append(f"{where}: must be an object")
+                    continue
+                at = _anchor(c.get("at"), f"{where}.at", errs)
+                text = _text(c, "text", where, errs)
+                dur = _opt_num(c, "dur", 2.0, where, errs)
+                if dur <= 0:
+                    errs.append(f"{where}.dur: must be more than 0 s")
                 if at:
-                    lines.append((at, str(c.get("text", "")), float(c.get("dur", 2.0))))
+                    lines.append((at, text, dur))
             captions = "custom"
-        elif captions not in ("spoken", "none"):
+        elif not (isinstance(captions, str) and captions in ("spoken", "none")):
             errs.append('captions: "spoken", "none", or a list of {"text","at","dur"}')
             captions = "none"
 
-        tl = d.get("timeline", {}) or {}
+        tl = d.get("timeline")
+        if tl is None:
+            tl = {}
+        elif not isinstance(tl, dict):
+            errs.append('timeline: an object like {"fps": "29.97", "width": 1920, "height": 1080}')
+            tl = {}
+        _extra(tl, {"fps", "width", "height"}, "timeline", errs)
+        fps = tl.get("fps")
+        if fps is not None and not (_is_number(fps) and fps > 0) and not (isinstance(fps, str) and fps):
+            errs.append('timeline.fps: a frame rate such as "29.97" or 30')
+            fps = None
+        size = {}
+        for key in ("width", "height"):
+            v = tl.get(key)
+            if v is not None and not (_is_number(v) and v == int(v) and v > 0):
+                errs.append(f"timeline.{key}: a whole number of pixels")
+                v = None
+            size[key] = int(v) if v is not None else None
+        title = _text(d, "title", "plan", errs) or "RoughCut"
+        notes = _text(d, "notes", "plan", errs)
         if errs:
             raise PlanError(errs)
-        return cls(items=items, title=str(d.get("title", "RoughCut")), fps=str(tl["fps"]) if tl.get("fps") else None,
-                   width=tl.get("width"), height=tl.get("height"), labels=labels, markers=markers, music=music,
-                   captions=captions, caption_lines=lines, notes=str(d.get("notes", "")), raw=d)
+        return cls(items=items, title=title, fps=str(fps) if fps is not None else None,
+                   width=size["width"], height=size["height"], labels=labels, markers=markers, music=music,
+                   captions=captions, caption_lines=lines, notes=notes, raw=d)
 
 
-def _num(v, where: str, errs: list[str]) -> float | None:
-    if isinstance(v, bool) or not isinstance(v, (int, float)):
-        errs.append(f"{where}: must be a number of seconds")
+def _is_number(v) -> bool:
+    """A real, finite JSON number. `true` is not a number, and neither are NaN and Infinity (which
+    Python's JSON reader accepts)."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _num(v, where: str, errs: list[str], what: str = "a number of seconds") -> float | None:
+    if not _is_number(v):
+        errs.append(f"{where}: must be {what}")
         return None
     return float(v)
 
 
+def _opt_num(obj: dict, key: str, default: float, where: str, errs: list[str],
+             what: str = "a number of seconds") -> float:
+    """An optional number: missing or null gives the default, anything else must be a number."""
+    v = obj.get(key)
+    if v is None:
+        return default
+    n = _num(v, f"{where}.{key}", errs, what)
+    return default if n is None else n
+
+
+def _text(obj: dict, key: str, where: str, errs: list[str]) -> str:
+    """An optional text value: missing or null is "", numbers are written out, other types are errors
+    (so `null` never turns into the word "None" on a label or a review marker)."""
+    v = obj.get(key)
+    if v is None:
+        return ""
+    if isinstance(v, str):
+        return v
+    if _is_number(v):
+        return str(v)
+    errs.append(f"{where}.{key}: must be text")
+    return ""
+
+
+def _flag(obj: dict, key: str, default: bool | None, where: str, errs: list[str]) -> bool | None:
+    """An optional true/false: missing or null gives the default. `"false"` in quotes is an error,
+    not a yes."""
+    v = obj.get(key)
+    if v is None:
+        return default
+    if not isinstance(v, bool):
+        errs.append(f"{where}.{key}: true or false")
+        return default
+    return v
+
+
+def _list(d: dict, key: str, errs: list[str]) -> list:
+    v = d.get(key)
+    if v is None:
+        return []
+    if not isinstance(v, list):
+        errs.append(f"{key}: must be a list")
+        return []
+    return v
+
+
 def _extra(obj: dict, allowed: set[str], where: str, errs: list[str]) -> None:
-    for k in sorted(set(obj) - allowed):
+    for k in sorted(set(obj) - allowed, key=str):
         errs.append(f"{where}: unknown key {k!r} (allowed: {', '.join(sorted(allowed))})")
 
 
@@ -254,22 +352,27 @@ def _anchor(v, where: str, errs: list[str]) -> Anchor | None:
     if not isinstance(v, dict):
         errs.append(f'{where}: an object like {{"clip": "C003", "t": 12.5}}, {{"item": 4}} or {{"tl": 30.0}}')
         return None
-    a = Anchor(clip=v.get("clip"), t=v.get("t"), item=v.get("item"), offset=float(v.get("offset", 0.0)),
-               tl=v.get("tl"))
-    if a.tl is not None:
-        if not isinstance(a.tl, (int, float)) or a.tl < 0:
+    before = len(errs)
+    _extra(v, {"clip", "t", "item", "offset", "tl"}, where, errs)
+    offset = _opt_num(v, "offset", 0.0, where, errs)
+    clip, t, item, tl = v.get("clip"), v.get("t"), v.get("item"), v.get("tl")
+    if tl is not None:
+        if not _is_number(tl) or tl < 0:
             errs.append(f"{where}.tl: seconds >= 0")
-            return None
-        return a
-    if a.clip is not None:
-        if not isinstance(a.t, (int, float)):
+    elif clip is not None:
+        if not isinstance(clip, str) or not clip:
+            errs.append(f'{where}.clip: a clip id like "C003"')
+        if not _is_number(t) or t < 0:
             errs.append(f"{where}.t: source seconds are required with clip")
-            return None
-        return a
-    if a.item is not None:
-        if not isinstance(a.item, int) or a.item < 1:
+        if item is not None and not (_is_number(item) and item == int(item) and item >= 1):
             errs.append(f"{where}.item: an item number (1-based)")
-            return None
-        return a
-    errs.append(f"{where}: needs clip+t, item, or tl")
-    return None
+    elif item is not None:
+        if not (_is_number(item) and item == int(item) and item >= 1):
+            errs.append(f"{where}.item: an item number (1-based)")
+    else:
+        errs.append(f"{where}: needs clip+t, item, or tl")
+    if len(errs) > before:
+        return None
+    return Anchor(clip=clip if tl is None else None, t=float(t) if (tl is None and clip is not None) else None,
+                  item=int(item) if (tl is None and item is not None) else None, offset=offset,
+                  tl=float(tl) if tl is not None else None)

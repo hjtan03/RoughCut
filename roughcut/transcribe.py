@@ -182,15 +182,27 @@ def _segments_by_gap(words: list[Word], gap: float) -> list[list[int]]:
 
 
 def clean(t: Transcript, vad_speech: list[tuple[float, float]]) -> Transcript:
-    """Drop likely hallucinations: low-confidence words with no voice activity under them,
-    and runs of an identical segment repeated 3+ times (a Whisper loop)."""
+    """Drop likely hallucinations: low-confidence words with no voice activity under them, whole
+    lines with no voice activity under any of their words, and runs of an identical segment
+    repeated 3+ times (a Whisper loop).
+
+    The second kind is the recogniser filling a silence with what silences in its training data
+    were captioned with ("you.", "Thank you.", "Bye."). It reports those with full confidence
+    (0.998 measured), so confidence cannot be the test; that nobody made a sound can."""
     if not t.words:
         return t
 
     def has_voice(w: Word) -> bool:
         return any(s < w.end + 0.15 and w.start - 0.15 < e for s, e in vad_speech)
 
-    keep = [not (w.prob < 0.35 and not has_voice(w)) for w in t.words]
+    voiced = [has_voice(w) for w in t.words]
+    keep = [not (w.prob < 0.35 and not voiced[i]) for i, w in enumerate(t.words)]
+    # A sidecar transcript was written by a person or another tool, not guessed by a recogniser:
+    # its lines are taken as given.
+    for seg in t.segments if t.backend != "sidecar" else []:
+        if seg and not any(voiced[i] for i in seg):
+            for i in seg:
+                keep[i] = False
     seg_texts = [normalize(" ".join(t.words[i].text for i in seg)) for seg in t.segments]
     for k in range(2, len(seg_texts)):
         if seg_texts[k] and seg_texts[k] == seg_texts[k - 1] == seg_texts[k - 2]:

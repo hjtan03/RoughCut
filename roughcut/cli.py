@@ -51,6 +51,8 @@ class _Group(click.Group):
         from .transcribe import TranscriberUnavailable
         try:
             return super().invoke(ctx)
+        except (click.exceptions.Exit, click.exceptions.Abort):
+            raise          # `--help` on a command and Ctrl-C at a prompt are RuntimeErrors too: not errors
         except PlanError as e:
             raise click.ClickException("plan.json has problems:\n  - " + "\n  - ".join(e.errors))
         except BuildError as e:

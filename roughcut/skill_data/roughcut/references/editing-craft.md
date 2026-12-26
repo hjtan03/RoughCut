@@ -30,7 +30,8 @@ notes) always wins over this file.
 
 ## Pacing
 
-- Talking: tightened automatically (pauses ≥ 0.45 s, um/uh). Break holds over ~6–8 s with a cut to
+- Talking: tightened automatically (pauses ≥ 0.45 s, um/uh, and `~ filler?` stretches the transcript
+  has no word for). Break holds over ~6–8 s with a cut to
   b-roll, a punch-in, or a label. Jump cuts in one shot get alternating punch-ins automatically.
 - B-roll: 1–3 s per shot in montages, 3–5 s for establishing/scenic shots. Match the taste's
   `pacing.median_shot`.
@@ -62,6 +63,11 @@ notes) always wins over this file.
 
 - Rooms with music playing (cafes, clubs, malls, concerts): `"volume_db": "mute"` on those items, or
   keep them very short; YouTube Content ID claims background songs.
+- Talking is levelled for you: one gain per clip towards -16 LUFS. Don't set `volume_db` to even
+  clips out. `talking -31 LUFS` in a clip's header means a very quiet recording that will be flagged
+  in the report; prefer another take of the same line if there is one.
+- A separate mic changes which audio the transcript was made from, nothing else yet. The edit still
+  plays the camera's sound.
 - Music: one track per section (teaser, montage, day), from the user's licensed folder; changes on
   black beats or chapter starts. Never over an important line (put it after, or lower gain_db).
 

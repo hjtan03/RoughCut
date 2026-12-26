@@ -1,0 +1,121 @@
+# Reading footage.md and report.md
+
+Everything you know about the footage comes from `projects/<name>/analysis/footage.md` and the
+contact sheets; everything you know about a build comes from `out/vN/report.md` and the QA sheets.
+This file explains every signal in both. Times are always seconds in the source file.
+
+## footage.md, top of the file
+
+- **Index table**: one row per clip. `missing` = the file was moved or deleted; `unreadable` = ingest
+  could not analyse it. Neither can be used in a plan: tell the user which clips these are.
+- **`## Scenes`**: clips grouped by when and where they were shot (camera off for 20 minutes, or moved
+  400 m when the clips carry a GPS position). The sentence above the table says how much it had to go
+  on: "capture time and GPS position", "GPS position on 4 of 9 clips", or "capture time only". The
+  `starts because` column says why each scene began (`3.7 h later`, `1.2 km away`). Times are each
+  camera's own clock: with two cameras set differently, scenes interleave wrongly; say so if the order
+  looks impossible. A scene named `Scene N` or `Scene N, 35.66N 139.70E` has no name yet, see
+  [editing-craft.md](editing-craft.md).
+- **`## Separate audio`** (only when audio files sit in the footage folder): each audio file and the
+  clips it was recording during, with where the clip starts inside the audio file, a confidence
+  (`high` or `medium`; `no clip matches it` when nothing lined up, which is reported and never guessed) and which of the two the
+  transcript was made from. It changes the transcript only: **the timeline and preview still play the
+  camera's audio.** If the user expects the mic's sound in Resolve, tell them it is not placed there yet.
+
+## footage.md, one section per clip
+
+Header line, in order: capture time (camera clock, UTC) · length · frame rate · size · share of
+speech · number of shots, then only when they apply:
+
+| in the header | meaning | what to do |
+|---|---|---|
+| `talking -24 LUFS` | how loud the talking is. The build levels every talking clip to about -16. | Nothing. Below -28 the clip is too quiet to reach the target and will hit the gain limit, see "Check these". |
+| `portrait` | taller than wide | It is pillarboxed in a landscape timeline. Use it only if the moment is worth it. |
+| `VFR` | phone clip with an uneven frame rate | Conformed automatically; mention sync on takes over a minute. |
+| `no audio` | no sound at all | B-roll only. |
+| `HDR (HLG)` / `HDR (PQ)` | HDR footage | Cut as normal. Sheets and preview look washed out: do not judge exposure from them. |
+| `scene: Harajuku` | the scene this clip is in (only with two or more scenes) | Chapters and place labels. |
+| `35.67N 139.70E` | where it was shot | For the user to recognise the spot. Never guess a place name from it. |
+| `(MISSING: …)` / `(NOT ANALYSED: reason)` in the heading | the file is gone / could not be read | Leave it out of the plan and tell the user the reason. |
+
+Lines under the header:
+
+- `mic zoom_0007.wav: clip starts 137.250 s into it, confidence high · transcribed from the mic (speech
+  31 dB above background on the mic, 12 dB on the camera)`: the separate recording that goes with this
+  clip, and why the transcript came from the mic or the camera. `(to about 5 ms)` = the exact
+  alignment could not be confirmed; `clocks drift N ms over the clip` = the two recorders ran at
+  slightly different speeds. Both matter only once the mic is in the timeline.
+- `sheets: …`: the contact sheets to open.
+- `dark shots: 12.0–15.5`: too dark to use unless the moment matters.
+- `b-roll 41.2–58.0: best 46.1–49.6 · sharp 71 · steady 64 · exposure 90 · smooth 80 · score 72`: a
+  stretch nobody talks over, and the best-looking 1–3.5 s inside it. All scores are 0–100, higher is
+  better: `sharp` in focus, `steady` no shake, `exposure` nothing blown out or crushed, `smooth` even
+  camera movement. `score` combines them. Take b-roll from the `best` window. Compare scores inside one
+  clip; across clips `sharp` depends on the subject (a plain wall scores low in perfect focus), so
+  still look at the sheet. `not scored` = the picture could not be measured: judge by the sheet.
+  `roughcut broll <name>` ranks every candidate in the project and writes
+  `analysis/broll_picks.jpg` (the best and the worst picks side by side): open it before choosing
+  b-roll for a montage.
+
+The transcript:
+
+| line | meaning |
+|---|---|
+| `[8.88–11.48] It was pretty relaxing.` | words, with source times |
+| `word?` | the recogniser was unsure of this word. Check before quoting it in a label or caption. |
+| `‖ 1.8s` | a pause. Inside a kept range, pauses of 0.45 s or more are removed by the build. |
+| `♪ 25.0–25.6 loud, no speech (-19 dB)` | laugh, cheer, music, traffic. Kept by the build. Often worth keeping on purpose. |
+| `~ 25.2–25.5 filler?` | a steady voice with no word on it: an "ummm" the transcript left out. The build cuts it inside a tightened range. If the sheet or the context says it is something else (humming, a held note, someone singing), protect it with `"tighten": false` on that item. |
+| `── cut 12.40 · shot 2: … ──` | a camera cut inside the file, with motion and brightness of the new shot |
+| `(no speech)` | the clip has no words: b-roll |
+
+## report.md, after every build
+
+Read it top to bottom before telling the user the build is ready.
+
+- **`## Check these`**: things the build could not decide for you. Read every line. The loudness line
+  reads `C001: talking measures -24.1 LUFS; its -2.7 dBTP peak (ceiling -1 dBTP) holds the gain at
+  +1.7 dB, so it lands at -22.4 LUFS instead of -16`: the clip is quieter than the others because one
+  loud moment in it (a laugh, a bump) leaves no room to turn it up. Tell the user which clips these
+  are; the fix is a limiter in Resolve, not the plan. The other form, `the 12 dB gain limit holds the
+  gain…`, means the clip was recorded far too quiet (or too loud).
+- **`## Dialogue loudness`**: one row per clip: measured talking, true peak, the gain applied and
+  where it lands. `⚑ gain limit` / `⚑ true-peak ceiling` mark the clips from "Check these".
+  `no speech` clips are unchanged. A `volume_db` you set in the plan is added on top of this gain.
+- **`## Tightened`** → **`### Fillers removed`**: every filler that was cut, with its source time and
+  the timecode of the cut. `Um,` = a word from the transcript; `(heard 25.19–25.53s, no word)` = cut
+  from the sound alone. Tell the user how many of each were cut, and that the second kind is the one
+  to listen to first. To put one back: an item with `"tighten": false` over that range, or split the
+  item around it.
+- **`### Possible fillers left in`**: a steady "uhh" inside a word that lasts much longer than its
+  letters. It was **not** cut, and each one has a `REVIEW: possible filler inside "so" (C004
+  12.10–12.62s), left in` marker in the timeline. List them for the user with the others.
+- **REVIEW markers** in the timeline come from two places: the `review` key you wrote on a plan item,
+  and the possible fillers above. Tell the user the total and that Resolve's marker index jumps
+  between them.
+- **`## Not used`**: everything left out, by clip and time; it is all in the left-out reel.
+
+## Measuring tightening against the user's ear
+
+If the user says the cuts are wrong often ("it keeps cutting my breaths", "it misses my ums"), one
+example is not enough to change a setting. Ask them to label two or three clips in Resolve: put the
+clips on a timeline whole, add markers named `um` (or `uh`, `filler`), `dead` (or `pause`), `cut`
+(a cut belongs on this frame) and `keep` (or `no cut`: nothing here may be removed), then
+File > Export > Timeline as FCPXML. Run `roughcut eval <name> <labels.fcpxml>`. It prints recall and
+precision for fillers and dead air and which labels were missed. The first run becomes the baseline;
+after a settings change, run it again: `REGRESSION` and exit code 1 mean the change made a labelled
+spot worse. `--accept` stores a new baseline; only use it when the user agrees the new result is better.
+
+## Settings the user may ask about (`roughcut.toml`)
+
+Change these only when the user asks; say what you changed.
+
+| setting | default | effect |
+|---|---|---|
+| `audio_fillers` | true | cut "ummm"s that have no word in the transcript. `false` = only transcript words are cut. |
+| `fillers` | um, uh, er, hmm… | the words treated as fillers (English) |
+| `min_pause` / `pause_keep` | 0.45 / 0.12 | shortest pause removed / breath kept on each side |
+| `normalize_loudness`, `loudness_target`, `loudness_max_gain`, `loudness_peak_ceiling` | true, -16, 12, -1 | dialogue levelling and its two limits |
+| `scene_gap_minutes` / `scene_distance_m` | 20 / 400 | what starts a new scene. Re-run `pack` after changing. |
+| `mic_sync` | true | line audio files in the footage folder up with clips |
+| `video_encoder` | auto | H.264 encoder for proxies, preview and reel. `auto` = hardware for proxies, x264 for preview and reel pieces (faster, because many are made at once). `libx264` or `h264_videotoolbox` forces one for everything. Never affects the Resolve timeline, which uses the original files. |
+| `ingest_workers` / `render_workers` | 0 (automatic) | how much runs at once |

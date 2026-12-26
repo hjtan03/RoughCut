@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "roughcut"
-version = "2.0.0"
+version = "2.1.0"
 description = "AI-assisted rough cuts for DaVinci Resolve: Claude Code decides the edit from transcripts and contact sheets, RoughCut builds a frame-accurate FCPXML timeline you keep editing."
 readme = "README.md"
 requires-python = ">=3.10"

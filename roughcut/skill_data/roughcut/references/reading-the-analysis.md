@@ -44,8 +44,10 @@ Lines under the header:
   clip, and why the transcript came from the mic or the camera. `(to about 5 ms)` = the exact
   alignment could not be confirmed; `clocks drift N ms over the clip` = the two recorders ran at
   slightly different speeds. Both matter only once the mic is in the timeline.
-- `sheets: …`: the contact sheets to open.
-- `dark shots: 12.0–15.5`: too dark to use unless the moment matters.
+- `sheets: …`: the contact sheets to open (`C001_01.jpg`, `_02` … for long clips). One frame every
+  few seconds, each stamped with clip and source time. The grey quote under a frame is what is said
+  within about a second of it; blue `shot 12.4–30.0s` marks the first frame of a new shot.
+- `dark shots: 12.0–15.5`: too dark to use unless the moment matters (brightness under 22 of 255).
 - `b-roll 41.2–58.0: best 46.1–49.6 · sharp 71 · steady 64 · exposure 90 · smooth 80 · score 72`: a
   stretch nobody talks over, and the best-looking 1–3.5 s inside it. All scores are 0–100, higher is
   better: `sharp` in focus, `steady` no shake, `exposure` nothing blown out or crushed, `smooth` even
@@ -54,29 +56,58 @@ Lines under the header:
   still look at the sheet. `not scored` = the picture could not be measured: judge by the sheet.
   `roughcut broll <name>` ranks every candidate in the project and writes
   `analysis/broll_picks.jpg` (the best and the worst picks side by side): open it before choosing
-  b-roll for a montage.
+  b-roll for a montage. On that sheet `#1 of 300` is the rank among all candidates and
+  `(free 32.4–48.0s)` the whole stretch nobody talks over. When you need a longer shot than `best`,
+  extend from `best` inside the free stretch, and look at the sheet for that part.
 
 The transcript:
 
 | line | meaning |
 |---|---|
 | `[8.88–11.48] It was pretty relaxing.` | words, with source times |
-| `word?` | the recogniser was unsure of this word. Check before quoting it in a label or caption. |
+| `word?` | the recogniser was unsure of this word. Check before quoting it in a label or caption. The mark comes after the word's punctuation (`uh,?`). An unsure filler needs nothing: tightening removes it. |
+| a lone `you.` / `Thank you.` / `Bye.` in a stretch the sheet shows as silent, often a fraction of a second long | the recogniser guessing at noise, not speech. Leave it out, and do not caption it. The draft treats it as talking: remove those items. |
 | `‖ 1.8s` | a pause. Inside a kept range, pauses of 0.45 s or more are removed by the build. |
 | `♪ 25.0–25.6 loud, no speech (-19 dB)` | laugh, cheer, music, traffic. Kept by the build. Often worth keeping on purpose. |
 | `~ 25.2–25.5 filler?` | a steady voice with no word on it: an "ummm" the transcript left out. The build cuts it inside a tightened range. If the sheet or the context says it is something else (humming, a held note, someone singing), protect it with `"tighten": false` on that item. With `audio_fillers` off the line ends `(left in)`: the build will not cut it, trim around it by hand if it should go. |
-| `── cut 12.40 · shot 2: … ──` | a camera cut inside the file, with motion and brightness of the new shot |
+| `── shot 1: 0.0–30.0s, still, brightness 127 ──` / `── cut 12.40 · shot 2: … ──` | the first shot of the file / a camera cut inside it. Motion is `still`, `moving` or `fast motion`; brightness is the mean of the picture, 0 (black) to 255. |
 | `(no speech)` | the clip has no words: b-roll |
+
+## Cutting inside a sentence
+
+footage.md times are per line, not per word. For a cut inside a line (a two-second teaser moment,
+trimming around one word): estimate the time from the word's place in the line, run `roughcut check`,
+and read the warning: `in point 5.30s was inside "worth"; moved to 5.22s (before the word)` tells you
+where that word starts. Adjust and check again. On an **in** point, `moved to … (after the word)`
+means that word is now cut off the front of the item: start a little earlier if you wanted it. With
+`snap` on (the default) the range may also come out up to about 0.2 s wider than you wrote, out to
+the quiet frame on each side.
 
 ## report.md, after every build
 
 Read it top to bottom before telling the user the build is ready.
 
-- **`## Check these`**: things the build could not decide for you. Read every line. The loudness line
+- **`## Files`** and **`## Import into DaVinci Resolve`**: what was written and the steps to give
+  the user. Also in the folder and not listed in the skill elsewhere: `chapters.txt` (YouTube
+  chapters), `timeline.json` (the numbers behind this report), a copy of `plan.json`, and
+  `out/LATEST` (the name of the newest version).
+- **`## Timeline`**: one row per piece: item number, timecode, length, clip, source range, your
+  `why`. Rows that repeat a number with an empty `why` are later pieces of the same item (split by a
+  removed pause or filler, or a camera cut). The last column: `1.12x` = punch-in, `+3.5 dB` = the
+  loudness gain (plus your `volume_db`), `muted`, and `⚑ text` = your `review` note on that item.
+  An item with `"tighten": false` is not marked; it simply has no rows under "Tightened".
+- **`## Labels`** (timecode, length, text, style) and **`## Markers`** (your `markers` as written, and
+  every REVIEW marker with the `REVIEW:` prefix).
+
+- **`## Check these`**: things the build could not decide for you. Read every line. `fonts not
+  installed, labels used a fallback: …` = labels were drawn in another font; tell the user (the
+  fonts are free, `roughcut doctor` lists them). The loudness line
   reads `C001: talking measures -24.1 LUFS; its -2.7 dBTP peak (ceiling -1 dBTP) holds the gain at
   +1.7 dB, so it lands at -22.4 LUFS instead of -16`: the clip is quieter than the others because one
   loud moment in it (a laugh, a bump) leaves no room to turn it up. Tell the user which clips these
-  are; the fix is a limiter in Resolve, not the plan. The other form, `the 12 dB gain limit holds the
+  are; the fix is a limiter in Resolve, not the plan. A miss under 1 dB (`lands at -16.1 LUFS
+  instead of -16`) cannot be heard: do not send the user to fix it, say at most that N clips are
+  within 1 dB. The other form, `the 12 dB gain limit holds the
   gain…`, means the clip was recorded far too quiet (or too loud).
 - **`## Dialogue loudness`**: one row per clip: measured talking, true peak, the gain applied and
   where it lands. `⚑ gain limit` / `⚑ true-peak ceiling` mark the clips from "Check these".
@@ -92,7 +123,14 @@ Read it top to bottom before telling the user the build is ready.
 - **REVIEW markers** in the timeline come from two places: the `review` key you wrote on a plan item,
   and the possible fillers above. Tell the user the total and that Resolve's marker index jumps
   between them.
-- **`## Not used`**: everything left out, by clip and time; it is all in the left-out reel.
+- **`## Tightened`** opens with `Removed inside the kept ranges: fillers 3.6s, …`: seconds removed
+  by kind (fillers, pauses, dead air before the first or after the last word of an item).
+- **`## Not used`**: everything left out, by clip and time; it is all in the left-out reel. The list
+  stops after 80 ranges (`… and 141 more`); the reel always holds all of it.
+
+One thing has three names: the `review` key in the plan, a `⚑ text` flag in the Timeline table, and a
+`REVIEW:` marker in Resolve (the import steps call them yellow-flag notes). `⚑ gain limit` /
+`⚑ true-peak ceiling` under "Dialogue loudness" are a different thing: loudness, not a note.
 
 ## Measuring tightening against the user's ear
 

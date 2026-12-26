@@ -390,13 +390,17 @@ def where(name: str, time: str, version: str | None) -> None:
 
 @main.command()
 @click.argument("name")
-@click.option("--at", help="Comma-separated edit times in seconds instead of every cut.")
+@click.option("--at", help="These edit times instead of every cut, comma-separated: 47, 0:47 or a Resolve "
+                           "timecode, as `roughcut where` takes them. Written as qa/at_NN.jpg.")
+@click.option("--labels", is_flag=True, help="The middle of every label instead of every cut (qa/labels_NN.jpg).")
 @click.option("--version")
-def frames(name: str, at: str | None, version: str | None) -> None:
+def frames(name: str, at: str | None, labels: bool, version: str | None) -> None:
     """Contact sheets of the frames around every cut (from the preview), for checking by eye."""
     from .pipeline import cut_frames
-    times = [float(x) for x in at.split(",")] if at else None
-    for p in cut_frames(_proj(name), version, times):
+    if at and labels:
+        raise click.UsageError("use --at or --labels, not both")
+    times = [x.strip() for x in at.split(",") if x.strip()] if at else None
+    for p in cut_frames(_proj(name), version, times, labels=labels):
         click.echo(p)
 
 

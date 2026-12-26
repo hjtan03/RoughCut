@@ -71,9 +71,9 @@ drawn in a fallback font: tell the user, because the look will differ).
 8. **Build + look.** `roughcut build <name>` (preview and left-out reel are made unless
    `roughcut.toml` turns them off), then `roughcut frames <name>` and open the QA sheets: they show
    the frame on each side of every cut, so look for flashes of a wrong shot, black frames, a punch-in
-   that crops a face badly. A label that starts after a cut is on none of them: take each label's
-   time from "Labels" in report.md, convert to seconds, add about a second and run
-   `roughcut frames <name> --at 14.2,48,…`, then look for labels on the wrong shot or over faces.
+   that crops a face badly. A label that starts after a cut is on none of them: run
+   `roughcut frames <name> --labels` (one frame from the middle of every label, `qa/labels_NN.jpg`)
+   and look for labels on the wrong shot or over faces. `--at 0:47,1:12` shows any other moment.
    Captions are not drawn in the preview: read the `.srt` for wrong words and lines that start
    before their shot. Fix and rebuild (each build is a new vN
    folder; nothing is overwritten). Read `report.md`: "Check these" (clips whose talking could not be

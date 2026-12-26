@@ -190,6 +190,22 @@ def stage_transcript(project: Project, src: Source, feat: audio_mod.AudioFeature
     return transcript, want
 
 
+def _proxy_height(cache: "SourceCache") -> int | None:
+    """The height the cached proxy was made at, or None if that was never recorded (a proxy from
+    before this was tracked: it is not made again on a guess, that is the slowest picture step)."""
+    try:
+        return int(json.loads(cache.p("proxy.json").read_text())["height"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _note_proxy_height(cache: "SourceCache", height: int) -> None:
+    note = cache.p("proxy.json")
+    tmp = note.with_suffix(".part")
+    tmp.write_text(json.dumps({"height": height}))
+    tmp.replace(note)
+
+
 def _read_transcript(tjson: Path) -> tuple[tr.Transcript, dict | None] | None:
     """(transcript, the params it was made with if recorded), or None if missing or damaged."""
     d = cachefile.read_json(tjson)
@@ -208,9 +224,14 @@ def stage_picture(project: Project, src: Source, old: dict, force: bool = False,
     info = src.info
     if not info.has_video:
         return [Shot(0.0, info.duration, 0.0, 0.0)], None
-    if proxy and (cache.proxy is None or force):
+    if proxy and (cache.proxy is None or force or _proxy_height(cache) not in (None, s.proxy_height)):
         log.info("  %s: making %dp proxy", src.id, s.proxy_height)
         media.make_proxy(Path(src.path), cache.p("proxy.mp4"), s.proxy_height, s.video_encoder)
+        _note_proxy_height(cache, s.proxy_height)
+    elif proxy and cache.proxy is not None and _proxy_height(cache) is None:
+        # A proxy from before the height was recorded. Assume it was made with today's setting, so a
+        # later change of the setting is noticed.
+        _note_proxy_height(cache, s.proxy_height)
     # "rate" and "grid": cuts found with another frame rate, or before frames were resampled onto
     # the clip's own grid, are found again.
     pic_params = {"cut_threshold": s.cut_threshold, "rate": info.rate, "grid": "fps"}

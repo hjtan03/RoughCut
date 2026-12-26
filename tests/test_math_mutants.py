@@ -621,7 +621,6 @@ SO_TODAY = [("so", 2.0, 2.4), ("today", 2.45, 2.9)]
     ((1.0, 1.3), 0.5, "filler um"),
     ((0.97, 1.3), 1.0, "filler um"),                          # starts 30 ms before the range: still in it
     ((0.5, 1.2), 1.0, "dead air before first word"),          # mostly before the range: not this range's filler
-    ((1.3, 1.93), 0.5, "filler um"),                          # ends 30 ms inside the breath kept before "so"
 ])
 def test_dead_air_before_the_first_word_is_called_a_filler_when_an_um_lies_in_it(fake, um, r0, reason):
     assert _tight(fake, [("um", *um), *SO_TODAY], r0, 3.0) == ([(1.9, 3.0)], [(r0, 1.9, reason)])

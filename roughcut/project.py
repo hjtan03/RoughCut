@@ -20,6 +20,7 @@ class Source:
     path: str
     info: MediaInfo
     missing: bool = False
+    changed: bool = False    # the file on disk is not the one that was probed (replaced or re-exported)
     shown: str = field(default="", compare=False)    # set by the project when two files share a name
 
     @property
@@ -35,6 +36,17 @@ class Source:
     @property
     def key(self) -> str:
         return source_key(self.info)
+
+
+def changed_on_disk(info: MediaInfo) -> bool:
+    """True if the file at info.path is no longer the one that was probed (size or modified time
+    differ). The cache key is made from those, so stale stored facts would keep pointing at the
+    analysis of the old file."""
+    try:
+        st = Path(info.path).stat()
+    except OSError:
+        return False     # gone: that is `missing`, not `changed`
+    return st.st_size != info.size or int(st.st_mtime) != int(info.mtime)
 
 
 def source_key(info: MediaInfo) -> str:
@@ -128,6 +140,7 @@ class Project:
         for s in data["sources"]:
             src = Source(id=s["id"], path=s["path"], info=MediaInfo.from_dict(s["info"]))
             src.missing = not Path(src.path).exists()
+            src.changed = changed_on_disk(src.info)
             proj.sources.append(src)
         proj.name_sources()
         return proj

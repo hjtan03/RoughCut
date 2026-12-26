@@ -256,6 +256,57 @@ def build(name: str, plan_path: Path | None, preview, reel, version) -> None:
             click.echo(f"  {p.name}")
 
 
+@main.command("eval")
+@click.argument("name")
+@click.argument("labels", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("--accept", is_flag=True, help="Store this result as the baseline later runs are compared with.")
+def eval_cmd(name: str, labels: Path, accept: bool) -> None:
+    """Score tightening against markers you placed by ear (um / dead / cut / keep) in an FCPXML
+    exported from Resolve. Fails if the result is worse than the stored baseline."""
+    from . import evaluate
+    proj = _proj(name)
+    r = evaluate.run(proj, labels, accept=accept)
+    lab, status = r["labels"], r["status"]
+    clips = len({x.clip for x in lab.labels})
+    click.echo(f"{len(lab.labels)} labels on {clips} clip{'s' if clips != 1 else ''}"
+               + (f"; {len(lab.ignored)} other markers ignored" if lab.ignored else ""))
+    if lab.unmatched:
+        click.echo(f"  ! not in this project, skipped: {', '.join(lab.unmatched)}")
+    compared = status in ("regression", "better", "same")
+    for line in evaluate.summary_lines(r["result"], r["baseline"] if compared else None):
+        click.echo(line)
+    click.echo(f"details: {r['dir'] / 'report.md'}")
+    if status == "first":
+        click.echo("Stored as the baseline. Later runs are compared with it.")
+    elif status == "same":
+        click.echo("Same as the baseline.")
+    elif status == "better":
+        click.echo("BETTER than the baseline:")
+        for line in r["better"]:
+            click.echo(f"  + {line}")
+        click.echo("Stored as the new baseline." if accept else "Run again with --accept to make this the baseline.")
+    elif status == "labels-changed":
+        if accept:
+            click.echo("The labels file changed; this result is the new baseline.")
+        else:
+            click.echo("The labels file has changed since the baseline was stored, so the two cannot be compared.\n"
+                       "Run again with --accept to make this result the baseline.", err=True)
+            raise SystemExit(1)
+    else:
+        click.echo("", err=True)
+        click.echo(f"REGRESSION: {len(r['worse'])} thing{'s' if len(r['worse']) != 1 else ''} got worse "
+                   "than the baseline:", err=True)
+        for line in r["worse"]:
+            click.echo(f"  - {line}", err=True)
+        for line in r["better"]:
+            click.echo(f"  + {line}", err=True)
+        if accept:
+            click.echo("Stored as the new baseline anyway (--accept).", err=True)
+        else:
+            click.echo("The baseline was not changed. If this is intended, run again with --accept.", err=True)
+            raise SystemExit(1)
+
+
 @main.command()
 @click.argument("name")
 @click.argument("time")
@@ -276,6 +327,24 @@ def frames(name: str, at: str | None, version: str | None) -> None:
     times = [float(x) for x in at.split(",")] if at else None
     for p in cut_frames(_proj(name), version, times):
         click.echo(p)
+
+
+@main.command()
+@click.argument("footage", nargs=-1, type=click.Path(exists=True, path_type=Path))
+@click.option("--project", "from_project", help="Take the clip from this project instead of a path.")
+def selftest(footage: tuple[Path, ...], from_project: str | None) -> None:
+    """Build a tiny timeline for checking a Resolve import: cuts at known frames, a punch-in, a muted
+    piece, a black gap, a label and a marker, with a checklist of what to see at each timecode.
+
+    FOOTAGE is a clip or a folder (the clip with embedded timecode / 59.94 fps is preferred)."""
+    from .selftest import run_selftest
+    if not footage and not from_project:
+        raise click.ClickException("give a clip or folder, or --project NAME")
+    ws = _ws()
+    outputs = run_selftest(ws, list(footage), from_project)
+    folder = outputs["fcpxml"].parent
+    click.echo(f"built {folder.relative_to(ws.root)}/")
+    click.echo(f"  import {outputs['fcpxml'].name} into Resolve, then follow report.md (about two minutes)")
 
 
 @main.command()

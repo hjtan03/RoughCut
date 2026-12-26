@@ -20,6 +20,7 @@ HOP_S = 0.01           # analysis frame = 10 ms
 _WIN = 480             # 30 ms window at 16 kHz
 _HOP = 160
 _SR = 16000
+SAMPLE_RATE = _SR
 _FLOOR_DB = -96.0
 
 
@@ -48,6 +49,33 @@ class AudioFeatures:
         noise = float(np.percentile(self.voice_db, 10)) if self.n else _FLOOR_DB
         return max(noise + 6.0, self.speech_level() - 22.0)
 
+    def silent(self) -> np.ndarray:
+        """One flag per 10 ms: nothing is sounding. Quiet in the voice band AND across the whole
+        band, so the unvoiced parts of words ("s", "t", "f": hiss above the voice band) are not
+        mistaken for silence."""
+        if not self.n:
+            return np.zeros(0, bool)
+        noise = float(np.percentile(self.total_db, 10))
+        talking = self.total_db[self.vad]
+        level = float(np.median(talking)) if len(talking) >= 50 else self.speech_level()
+        return (self.voice_db <= self.quiet_threshold()) & (self.total_db <= max(noise + 6.0, level - 22.0))
+
+    def silent_runs(self, lo: float, hi: float, min_len_s: float) -> list[tuple[float, float]]:
+        """Unbroken silent stretches of at least `min_len_s` inside [lo, hi]."""
+        a, b = self.idx(lo), self.idx(hi)
+        if b <= a:
+            return []
+        flags = self.silent()[a:b + 1]
+        out, start = [], None
+        for i, on in enumerate([*flags, False]):
+            if on and start is None:
+                start = i
+            elif not on and start is not None:
+                if (i - start) * HOP_S >= min_len_s - 1e-9:
+                    out.append(((a + start) * HOP_S, (a + i) * HOP_S))
+                start = None
+        return out
+
     def quietest(self, lo: float, hi: float) -> float:
         """Time of the quietest 10 ms frame in [lo, hi] (voice band, lightly smoothed)."""
         a, b = self.idx(lo), self.idx(hi)
@@ -67,6 +95,17 @@ class AudioFeatures:
             return True
         thresh = self.quiet_threshold() if thresh is None else thresh
         return float(np.percentile(self.voice_db[a:b + 1], 80)) <= thresh
+
+    def voiced_run(self, lo: float, hi: float, level: float) -> float:
+        """Longest unbroken stretch (seconds) inside [lo, hi] where the voice band is above `level`."""
+        a, b = self.idx(lo), self.idx(hi)
+        if b <= a or not self.n:
+            return 0.0
+        best = run = 0
+        for on in self.voice_db[a:b + 1] > level:
+            run = run + 1 if on else 0
+            best = max(best, run)
+        return best * HOP_S
 
     def loud_fraction(self, lo: float, hi: float, level: float) -> float:
         a, b = self.idx(lo), self.idx(hi)
@@ -152,6 +191,105 @@ def loud_events(feat: AudioFeatures, word_spans: list[tuple[float, float]]) -> l
     for s, e in intervals(mask, min_len_s=0.35, merge_gap_s=0.2):
         a, b = feat.idx(s), feat.idx(e)
         out.append((s, e, round(float(feat.total_db[a:b + 1].max()), 1)))
+    return out
+
+
+# --- steady voiced stretches ("ummm") --------------------------------------------------------
+HUM_MIN_S = 0.15            # shorter than any spoken "uh"
+HUM_MAX_S = 1.2             # longer is a held note, a drone, music: not a hesitation
+HUM_PERIODICITY = 0.45      # normalised autocorrelation peak: there is a pitch
+HUM_PITCH_HZ = (70.0, 400.0)
+HUM_MEDIAN_DEV = 0.5        # semitones from the stretch's own median pitch (half of them within this)
+HUM_P90_DEV = 1.5           # ... and nine in ten within this: speech melody and laughter move more
+HUM_MAX_FLUX = 0.08         # mean frame-to-frame spectral change (0 = identical, 1 = unrelated)
+HUM_BELOW_SPEECH_DB = 12.0  # at most this far under the clip's talking level: said, not background
+_PWIN = 640                 # 40 ms pitch window
+
+
+def _pitch_track(x: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Per 10 ms frame (centred like the energy frames): periodicity 0..1, pitch in Hz, and
+    spectral change against the previous frame."""
+    n = int(np.ceil(len(x) / _HOP)) if len(x) else 0
+    per = np.zeros(n, np.float32)
+    f0 = np.zeros(n, np.float32)
+    flux = np.zeros(n, np.float32)
+    if not n:
+        return per, f0, flux
+    pad = np.concatenate([np.zeros(_PWIN // 2, np.float32), x, np.zeros(_PWIN, np.float32)])
+    window = np.hanning(_PWIN).astype(np.float32)
+    lo, hi = int(_SR / HUM_PITCH_HZ[1]), int(_SR / HUM_PITCH_HZ[0])
+    top = int(3200 / (_SR / 2048))                  # compare spectra up to 3.2 kHz
+    prev = None
+    for start in range(0, n, 4000):
+        stop = min(n, start + 4000)
+        idx = np.arange(start, stop)[:, None] * _HOP + np.arange(_PWIN)[None, :]
+        frames = pad[idx]
+        frames = (frames - frames.mean(axis=1, keepdims=True)) * window
+        spec = np.fft.rfft(frames, 2048, axis=1)
+        ac = np.fft.irfft(np.abs(spec) ** 2, axis=1)[:, :hi + 1]
+        ac = ac / np.maximum(ac[:, :1], 1e-12)
+        lag = lo + np.argmax(ac[:, lo:hi + 1], axis=1)
+        per[start:stop] = ac[np.arange(stop - start), lag]
+        f0[start:stop] = _SR / lag
+        mag = np.abs(spec[:, :top])
+        mag = mag / (np.linalg.norm(mag, axis=1, keepdims=True) + 1e-9)
+        ext = mag if prev is None else np.concatenate([prev[None, :], mag])
+        d = 1.0 - np.sum(ext[1:] * ext[:-1], axis=1)
+        flux[start + (1 if prev is None else 0):stop] = d
+        prev = mag[-1]
+    return per, f0, flux
+
+
+def find_hums(x: np.ndarray, feat: AudioFeatures) -> list[tuple[float, float, float]]:
+    """Steady voiced stretches: (start, end, pitch Hz). What a held "ummm" or "uhhh" looks like:
+    a clear pitch that stays put, a spectrum that barely changes, at talking level, for 0.15–1.2 s.
+
+    This finds the sound, not the meaning: the vowel of an ordinary word can look the same. Whether
+    a stretch is a filler is decided where the words are known (the build): only a stretch no
+    word accounts for is one. Laughs (noisy, pitch jumping), speech melody, music with moving
+    notes, and a constant background hum (which raises the floor the level test starts from) do
+    not pass."""
+    if not feat.n or not len(x):
+        return []
+    per, f0, flux = _pitch_track(x)
+    n = min(len(per), feat.n)
+    level = max(feat.quiet_threshold(), feat.speech_level() - HUM_BELOW_SPEECH_DB)
+    voiced = (per[:n] >= HUM_PERIODICITY) & (feat.voice_db[:n] > level)
+    # A filler often runs straight into (or out of) a word with no break in the voice, so a voiced
+    # run is not judged whole: frames where the pitch has left its neighbourhood or the spectrum is
+    # changing fast end a stretch. Each stretch is then checked as a whole below.
+    tone = 12 * np.log2(np.maximum(f0[:n], 1.0))
+    k = 10                                              # +/- 100 ms
+    padded = np.pad(tone, k, mode="edge")
+    local = np.median(np.lib.stride_tricks.sliding_window_view(padded, 2 * k + 1), axis=1)
+    on = voiced & (np.abs(tone - local) <= HUM_P90_DEV) & (flux[:n] <= 2 * HUM_MAX_FLUX)
+    out: list[tuple[float, float, float]] = []
+    for s, e in intervals(on, min_len_s=HUM_MIN_S, merge_gap_s=0.03):
+        if e - s > HUM_MAX_S:
+            continue
+        a, b = int(round(s / HOP_S)), int(round(e / HOP_S))
+        # The run may begin or end on the neighbouring word's own pitch: trim the ends back to the
+        # frames that sit at the run's pitch.
+        for _ in range(2):
+            mid = float(np.median(tone[a:b][on[a:b]])) if on[a:b].any() else 0.0
+            while a < b and (not on[a] or abs(tone[a] - mid) > HUM_P90_DEV):
+                a += 1
+            while b > a and (not on[b - 1] or abs(tone[b - 1] - mid) > HUM_P90_DEV):
+                b -= 1
+        if (b - a) * HOP_S < HUM_MIN_S - 1e-9:
+            continue
+        s, e = a * HOP_S, b * HOP_S
+        kept = on[a:b]
+        pitch = f0[a:b][kept]
+        if len(pitch) < 3:
+            continue
+        mid = float(np.median(pitch))
+        dev = np.abs(12 * np.log2(pitch / mid))
+        if np.median(dev) > HUM_MEDIAN_DEV or np.percentile(dev, 90) > HUM_P90_DEV:
+            continue
+        if float(flux[a:b][kept].mean()) > HUM_MAX_FLUX:
+            continue
+        out.append((round(float(s), 2), round(float(e), 2), round(mid, 1)))
     return out
 
 

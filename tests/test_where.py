@@ -59,7 +59,8 @@ def test_playhead_on_a_cut_finds_the_shot_that_starts_there(tmp_path, rate):
             tc = frames_to_timecode(frame, rate)
             assert f"item {k}:" in where(proj, tc), (k, frame, tc)
         at += d
-    assert "past the end" in where(proj, frames_to_timecode(at, rate))
+    with pytest.raises(ValueError, match="past the end"):          # an error (exit code 1), not an answer
+        where(proj, frames_to_timecode(at, rate))
 
 
 def test_resolve_timecode_on_a_cut(tmp_path):

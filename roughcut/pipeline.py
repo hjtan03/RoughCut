@@ -287,7 +287,7 @@ def where(proj: Project, when: str, version: str | None = None) -> str:
             for lb in near:
                 line += f"\n   label {lb['n']} on screen: “{lb['text']}”"
             return line
-    return f"{when} is past the end of the edit ({fmt_seconds(data['duration'])})"
+    raise ValueError(f"{when} is past the end of the edit ({fmt_seconds(data['duration'])})")
 
 
 def edit_frame(when: str, rate, total_frames: int) -> tuple[int, str]:
@@ -317,10 +317,13 @@ def edit_frame(when: str, rate, total_frames: int) -> tuple[int, str]:
     return frame, ""
 
 
-def cut_frames(proj: Project, version: str | None = None, at: list[float] | None = None,
-               width: int = 320) -> list[Path]:
-    """Contact sheets of the frames just before/after every cut (or given times), taken from the
-    preview, so cut points, flashes, labels and punch-ins can be checked by eye."""
+def cut_frames(proj: Project, version: str | None = None, at: list | None = None,
+               width: int = 320, labels: bool = False) -> list[Path]:
+    """Contact sheets taken from the preview, for checking by eye. By default the frames just
+    before/after every cut (`cuts_NN.jpg`). With `at`, those times (`at_NN.jpg`): seconds, or text
+    in any form `roughcut where` takes ("0:47", a Resolve timecode). With `labels`, the middle of
+    every label (`labels_NN.jpg`), which the cut sheets never show because a label starts after its
+    cut. Each kind replaces only its own earlier sheets."""
     out = proj.out_dir / version if version else latest_out(proj)
     previews = sorted(out.glob("*_preview.mp4"))
     if not previews:
@@ -330,9 +333,25 @@ def cut_frames(proj: Project, version: str | None = None, at: list[float] | None
     from fractions import Fraction
     fd = 1 / float(Fraction(data["fps"]))
     pairs: list[tuple[str, float]] = []
+    rate = Fraction(data["fps"])
+    total = round(data["duration"] * float(rate))
+    kind = "at" if at else ("labels" if labels else "cuts")
     if at:
-        for t in at:
+        for when in at:
+            if isinstance(when, str):
+                frame, _note = edit_frame(when, rate, total)
+                if not 0 <= frame < total:
+                    raise ValueError(f"{when} is past the end of the edit ({fmt_seconds(data['duration'])})")
+                t = frame / float(rate)
+            else:
+                t = float(when)
             pairs += [(f"{t:.2f}s", t)]
+    elif labels:
+        if not data.get("labels"):
+            raise ValueError("this edit has no labels")
+        for lb in data["labels"]:
+            text = lb["text"] if len(lb["text"]) <= 18 else lb["text"][:17] + "…"
+            pairs += [(f"label {lb['n']} {text}", min(lb["at"] + lb["dur"] / 2, data["duration"] - fd))]
     else:
         for prev, cur in zip(data["elements"], data["elements"][1:]):
             c = cur["at"]
@@ -343,7 +362,7 @@ def cut_frames(proj: Project, version: str | None = None, at: list[float] | None
     sheets = []
     qa = out / "qa"
     qa.mkdir(exist_ok=True)
-    for old in qa.glob("cuts_*.jpg"):
+    for old in qa.glob(f"{kind}_*.jpg"):
         old.unlink()
     per = cols * 5
     for k in range(0, len(frames), per):
@@ -356,7 +375,7 @@ def cut_frames(proj: Project, version: str | None = None, at: list[float] | None
             sheet.paste(img, (x, y))
             tc = frames_to_timecode(int(round(t / fd)), Fraction(data["fps"]))
             d.text((x + 2, y + th + 4), f"{tc} {label}", fill=(255, 220, 0), font=font)
-        p = qa / f"cuts_{k // per + 1:02d}.jpg"
+        p = qa / f"{kind}_{k // per + 1:02d}.jpg"
         sheet.save(p, quality=85)
         sheets.append(p)
     return sheets

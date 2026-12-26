@@ -163,7 +163,11 @@ def ingest(name: str, force: bool, no_transcribe: bool, no_proxy: bool) -> None:
     added = add_sources(proj)
     if added:
         click.echo(f"found {len(added)} new clip(s): {', '.join(s.id for s in added)}")
-    do_ingest(proj, force=force, transcribe=not no_transcribe, proxy=not no_proxy)
+    failed = do_ingest(proj, force=force, transcribe=not no_transcribe, proxy=not no_proxy)
+    for sid, reason in failed.items():
+        click.echo(f"skipped {sid} ({proj.source(sid).name}): {reason}")
+    if failed:
+        click.echo(f"{len(failed)} clip(s) could not be analysed and are left out; the rest are ready.")
     click.echo(f"Done. Next: roughcut pack {name}")
 
 
@@ -310,6 +314,24 @@ def frames(name: str, at: str | None, version: str | None) -> None:
     times = [float(x) for x in at.split(",")] if at else None
     for p in cut_frames(_proj(name), version, times):
         click.echo(p)
+
+
+@main.command()
+@click.argument("footage", nargs=-1, type=click.Path(exists=True, path_type=Path))
+@click.option("--project", "from_project", help="Take the clip from this project instead of a path.")
+def selftest(footage: tuple[Path, ...], from_project: str | None) -> None:
+    """Build a tiny timeline for checking a Resolve import: cuts at known frames, a punch-in, a muted
+    piece, a black gap, a label and a marker, with a checklist of what to see at each timecode.
+
+    FOOTAGE is a clip or a folder (the clip with embedded timecode / 59.94 fps is preferred)."""
+    from .selftest import run_selftest
+    if not footage and not from_project:
+        raise click.ClickException("give a clip or folder, or --project NAME")
+    ws = _ws()
+    outputs = run_selftest(ws, list(footage), from_project)
+    folder = outputs["fcpxml"].parent
+    click.echo(f"built {folder.relative_to(ws.root)}/")
+    click.echo(f"  import {outputs['fcpxml'].name} into Resolve, then follow report.md (about two minutes)")
 
 
 @main.command()

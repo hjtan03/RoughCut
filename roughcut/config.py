@@ -192,6 +192,9 @@ whisper_model = "large-v3-turbo"
 # How much runs at once. 0 = decide from the machine (ingest: 4 clips; rendering: half the cores).
 # ingest_workers = 0
 # render_workers = 0
+# H.264 encoder for proxies, the preview and the left-out reel. "auto" = hardware for proxies when the
+# Mac has it, x264 for preview and reel pieces. Or "libx264" / "h264_videotoolbox" for everything.
+# video_encoder = "auto"
 
 # Pause tightening inside talking shots
 min_pause = 0.45

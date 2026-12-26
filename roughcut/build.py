@@ -472,6 +472,15 @@ class Builder:
 
         lead_end = self._speech_start(feat, first.start, thr) - s.lead_in
         tail_start = self._speech_end(feat, last.end, thr) + s.tail_out
+        # An "ummm" that runs straight into the first word (or on from the last) has no silence
+        # between it and the word, so the walk out from the word stops inside it. As in a gap between
+        # words, neither edge may land inside the filler: the stretch reaches to its far side, and
+        # no breath is kept out of it.
+        for hs, he in heard:
+            if hs < lead_end < he:
+                lead_end = he
+            if hs < tail_start < he:
+                tail_start = hs
         for lo, hi, plain in ((r0, lead_end, "dead air before first word"), (tail_start, r1, "dead air after last word")):
             if hi - lo <= 0.25:
                 continue

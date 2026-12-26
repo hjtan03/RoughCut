@@ -175,6 +175,37 @@ def test_filler_before_the_first_word_goes_with_the_dead_air(fake, tmp_path):
 
 # None of these may be cut as a filler.
 
+EDGE = [(2.75, 3.20, "so", 0.95), (3.25, 3.75, "today", 0.95), (3.80, 4.30, "we", 0.95)]
+
+
+def test_hum_running_into_the_first_word_is_cut_whole_not_in_half(fake, tmp_path):
+    """ "ummm-so today": no silence between the hum (1.95–2.75) and "so". The lead-in was measured
+    by walking back from the word, which stopped 0.3 s into the hum, so the first half of the hum
+    went as "dead air before first word" and the second half stayed in front of "so"."""
+    tl = _build(fake, tmp_path, EDGE, _sound(EDGE, extra=[(1.95, synth.hum(0.8))]))
+    (hs, he, _hz), = fake.analyses["C001"].hums
+    assert tl.pieces[0].src_in == pytest.approx(he, abs=0.05)          # starts on "so", after all of the hum
+    lead = [r for r in tl.removed if r.start < 1.0]
+    assert len(lead) == 1 and lead[0].end == pytest.approx(he, abs=0.05) and lead[0].reason.startswith("filler (heard")
+    assert _kept_words(tl) == ["so", "today", "we"]
+
+
+def test_hum_running_on_from_the_last_word_is_cut_whole_not_in_half(fake, tmp_path):
+    tl = _build(fake, tmp_path, EDGE, _sound(EDGE, extra=[(4.34, synth.hum(0.8))]))
+    (hs, he, _hz), = fake.analyses["C001"].hums
+    assert 4.25 <= hs <= 4.35 and he > 5.0                             # joined to "we" (ends 4.30), no silence
+    assert tl.pieces[-1].src_out == pytest.approx(hs, abs=0.05)        # ends with "we", before any of the hum
+    tail = [r for r in tl.removed if r.end > 6.0]
+    assert len(tail) == 1 and tail[0].reason.startswith("filler (heard")
+    assert _kept_words(tl) == ["so", "today", "we"]
+
+
+def test_without_a_hum_the_breath_around_the_words_is_still_kept(fake, tmp_path):
+    tl = _build(fake, tmp_path, EDGE, _sound(EDGE))
+    assert 2.75 - tl.pieces[0].src_in > 0.1 and tl.pieces[-1].src_out - 4.30 > 0.1
+    assert {r.reason for r in tl.removed} == {"dead air before first word", "dead air after last word"}
+
+
 def test_held_vowel_inside_a_real_word_is_not_cut(fake, tmp_path):
     """ "sooo": the recogniser put a word on it, so it is the speaker's word, however long."""
     spec = TIGHT_BEFORE + [(2.10, 3.10, "sooo", 0.9)] + [(s + 0.5, e + 0.5, t, p) for s, e, t, p in TIGHT_AFTER]

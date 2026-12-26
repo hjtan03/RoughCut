@@ -820,6 +820,7 @@ class Builder:
             return
         rate = float(tl.rate)
         words: list[tuple[float, float, str]] = []
+        items: list[int] = []               # the plan item each word belongs to
         for pc in tl.pieces:
             base = pc.tl_start / rate
             for w in pc.words:
@@ -828,7 +829,8 @@ class Builder:
                 s = base + (w.start - pc.src_in)
                 e = base + (min(w.end, pc.src_out) - pc.src_in)
                 words.append((max(base, s), max(s + 0.05, e), w.text))
-        tl.captions = chunk_captions(words, self.s.captions_max_words, self.s.captions_max_seconds)
+                items.append(pc.item)
+        tl.captions = chunk_captions(words, self.s.captions_max_words, self.s.captions_max_seconds, items)
 
     def _music(self, tl: Timeline) -> None:
         for mu in self.plan.music:
@@ -859,12 +861,17 @@ class Builder:
             tl.music.append(MusicCue(mu.number, path, info, f0, dur, mu.file_in, mu.gain_db))
 
 
-def chunk_captions(words: list[tuple[float, float, str]], max_words: int, max_seconds: float) -> list[CaptionCue]:
-    """Group words into caption lines: break at sentence ends and pauses, then split each run into
-    evenly sized lines (no one-word orphans), each at most `max_words` words and ~`max_seconds` long."""
+def chunk_captions(words: list[tuple[float, float, str]], max_words: int, max_seconds: float,
+                   items: list[int] | None = None) -> list[CaptionCue]:
+    """Group words into caption lines: break at sentence ends, pauses and between plan items (`items`
+    names each word's; two items cut tightly together are still two thoughts, often from two clips),
+    then split each run into evenly sized lines (no one-word orphans), each at most `max_words`
+    words and ~`max_seconds` long."""
     runs: list[list[tuple[float, float, str]]] = []
-    for w in words:
-        if runs and runs[-1] and w[0] - runs[-1][-1][1] <= 0.5 and not runs[-1][-1][2].endswith((".", "?", "!")):
+    for i, w in enumerate(words):
+        same_item = items is None or i == 0 or items[i] == items[i - 1]
+        if runs and runs[-1] and same_item and w[0] - runs[-1][-1][1] <= 0.5 \
+                and not runs[-1][-1][2].endswith((".", "?", "!")):
             runs[-1].append(w)
         else:
             runs.append([w])

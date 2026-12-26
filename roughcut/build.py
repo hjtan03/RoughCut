@@ -29,7 +29,7 @@ from .media import MediaInfo, probe
 from .plan import Anchor, BlackItem, ClipItem, Plan
 from . import loudness
 from .project import Project, Source
-from .transcribe import Word, normalize
+from .transcribe import Word, join_words, normalize
 
 log = logging.getLogger("roughcut")
 
@@ -256,6 +256,11 @@ class Builder:
         self._music(tl)
         if tl.errors:
             raise BuildError(tl.errors)
+        hdr = sorted({f"{p.clip} ({p.src.info.hdr})" for p in tl.pieces if p.src.info.hdr})
+        if hdr:
+            tl.warnings.append(f"HDR footage: {', '.join(hdr)}. The preview shows it without tone mapping, so it can "
+                               "look washed out there; the timeline itself is unaffected. In Resolve, turn on colour "
+                               "management (or add a colour space transform) for these clips.")
         return tl
 
     def _timeline_rate(self) -> Fraction:
@@ -663,12 +668,16 @@ class Builder:
                 src_out_f = timebase.seconds_to_frames(el.src_out, r)
                 # A camera cut within a frame of an edge: put the edge exactly on the cut frame,
                 # so rounding can never show one frame of the neighbouring shot.
-                for c in self.analysis(el.src).cut_times:
-                    cf = timebase.seconds_to_frames(c, r)
-                    if abs(src_out_f - cf) <= 1 and el.src_in_f < cf:
-                        src_out_f = cf
-                    if abs(el.src_in_f - cf) <= 1 and src_out_f > cf:
-                        el.src_in_f = cf
+                # With two cuts a frame apart (a flash), each edge goes to the cut it was made at, the
+                # nearest in time: stepping from one cut to the next would let the flash frame through.
+                cuts = [(c, timebase.seconds_to_frames(c, r)) for c in self.analysis(el.src).cut_times]
+                in_f, out_f = el.src_in_f, src_out_f
+                ends = [(abs(c - el.src_out), cf) for c, cf in cuts if abs(out_f - cf) <= 1 and in_f < cf]
+                if ends:
+                    src_out_f = min(ends)[1]
+                starts = [(abs(c - el.src_in), cf) for c, cf in cuts if abs(in_f - cf) <= 1 and src_out_f > cf]
+                if starts:
+                    el.src_in_f = min(starts)[1]
                 # Never past the last frame of the file (rounding can otherwise reach one frame beyond it).
                 last = int(el.src.info.duration * float(r) + 1e-6)
                 src_out_f = min(src_out_f, last)
@@ -871,7 +880,7 @@ def chunk_captions(words: list[tuple[float, float, str]], max_words: int, max_se
             m = size + (1 if j < extra else 0)
             part = run[i:i + m]
             i += m
-            cues.append(CaptionCue(part[0][0], part[-1][1], " ".join(x[2] for x in part).strip()))
+            cues.append(CaptionCue(part[0][0], part[-1][1], join_words(x[2] for x in part)))
     # No overlaps, and give very short lines a readable minimum.
     for a, b in zip(cues, cues[1:]):
         a.end = min(max(a.end, a.start + 0.7), b.start)

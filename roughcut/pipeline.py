@@ -14,6 +14,7 @@ from .config import Workspace
 from .fonts import add_font_dirs, load_font
 from .metrics import timeline_metrics
 from .plan import Plan
+from .transcribe import join_words
 from .project import Project, Source, next_id, sort_key
 from .timebase import fmt_seconds, frames_to_timecode, parse_time
 
@@ -48,14 +49,15 @@ def add_sources(proj: Project) -> list[Source]:
         if str(f) in known or media.file_identity(f) in known:
             continue
         try:
-            infos.append(media.probe(f))
+            infos.append(media.probe(f, need_video=True))
         except media.ProbeError as e:
-            log.warning("skipping %s: %s", f.name, e)
+            log.warning("skipping %s", e)
     infos.sort(key=lambda i: sort_key(i, proj.order))
     for info in infos:
         src = Source(id=next_id(proj.sources), path=info.path, info=info)
         proj.sources.append(src)
         added.append(src)
+    proj.name_sources()
     proj.save()
     return added
 
@@ -214,7 +216,7 @@ def _el_dict(tl: Timeline, e) -> dict:
         d["black"] = True
     else:
         d.update(clip=e.clip, src_in=round(e.src_in, 3), src_out=round(e.src_out, 3), scale=e.scale,
-                 words=" ".join(w.text for w in e.words))
+                 words=join_words(w.text for w in e.words))
     return d
 
 

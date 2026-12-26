@@ -202,7 +202,10 @@ def test_plan_file_with_nulls_is_reported_by_the_cli_without_a_traceback(tmp_pat
     (tmp_path / "roughcut.toml").write_text("")
     proj = tmp_path / "projects" / "trip"
     proj.mkdir(parents=True)
-    (proj / "project.json").write_text(json.dumps({"name": "trip", "footage": [], "sources": []}))
+    from dataclasses import asdict
+    from .conftest import media_info
+    clip = {"id": "C001", "path": "/x/a.mov", "info": asdict(media_info())}     # a project needs a clip to get as far as the plan
+    (proj / "project.json").write_text(json.dumps({"name": "trip", "footage": [], "sources": [clip]}))
     (proj / "plan.json").write_text(json.dumps(_with(("timeline",), "30")))
     cwd = os.getcwd()
     os.chdir(tmp_path)

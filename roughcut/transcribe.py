@@ -255,6 +255,27 @@ def refit_words(t: Transcript, feat) -> list[tuple[Word, float, float]]:
 _PUNCT = re.compile(r"[^\w\s']")
 
 
+def _unspaced(ch: str) -> bool:
+    """A character of a script written without spaces between words (Japanese, Chinese, Thai…)."""
+    o = ord(ch)
+    return (0x3000 <= o <= 0x30FF or 0x3400 <= o <= 0x4DBF or 0x4E00 <= o <= 0x9FFF or 0xF900 <= o <= 0xFAFF
+            or 0xFF00 <= o <= 0xFFEF or 0x0E00 <= o <= 0x0E7F or 0x20000 <= o <= 0x2FA1F)
+
+
+def join_words(texts) -> str:
+    """Words as a line of text: a space between them, except inside Japanese / Chinese / Thai,
+    where the recogniser's pieces are parts of words and the script has no spaces."""
+    out = ""
+    for text in texts:
+        text = text.strip()
+        if not text:
+            continue
+        if out and not (_unspaced(out[-1]) and _unspaced(text[0])):
+            out += " "
+        out += text
+    return out
+
+
 def normalize(text: str) -> str:
     return " ".join(_PUNCT.sub(" ", text).lower().split())
 

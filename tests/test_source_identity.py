@@ -28,7 +28,7 @@ def _clip(path: Path) -> Path:
 @pytest.fixture
 def fake_probe(monkeypatch):
     """probe() without ffmpeg: the real path handling, made-up stream facts."""
-    def probe(path: Path):
+    def probe(path: Path, need_video: bool = False):
         st = path.stat()
         info = media_info(path=str(media.canonical_path(path)))
         info.size, info.mtime = st.st_size, st.st_mtime

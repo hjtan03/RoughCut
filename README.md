@@ -126,7 +126,14 @@ the start of the timeline. `report.md` in the same folder lists anything to chec
 - FCPXML import is tested against the spec and the DTD, not against every Resolve version: import
   the first timeline from a new setup and spot-check a few cuts before going further. `roughcut selftest`
   builds a two-minute check for exactly this.
-- Photos and stills in the footage folder are not used yet.
+- Photos and stills in the footage folder are not used yet. Neither are audio-only files (`.wav`,
+  `.m4a`, or an `.mp4` with no picture): they are skipped with a line saying so.
+- A file that is empty, cut off or not a video is skipped with one line and the rest of the project
+  carries on. Files with the same name in different folders are told apart by folder (`day2/DJI_0001.mp4`).
+- HDR footage (iPhone HLG, HEVC 10-bit) is cut like any other and flagged `HDR` in `footage.md`; the
+  preview and contact sheets are not tone-mapped, so it can look washed out there.
+- Fillers are an English list (`fillers` in `roughcut.toml`). Other languages are transcribed and
+  cut on pauses; Japanese, Chinese and Thai are written without spaces between words.
 
 ## Development
 

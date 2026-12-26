@@ -20,7 +20,7 @@ from .analyze import Analysis, SourceCache, analysis_error, load_analysis
 from .fonts import load_font
 from .project import Project, Source
 from .timebase import fmt_seconds
-from .transcribe import Word
+from .transcribe import Word, join_words
 
 log = logging.getLogger("roughcut")
 
@@ -56,7 +56,7 @@ def pack(project: Project, every: float = 4.0, sheets: bool = True) -> Path:
         talk += a.speech_ratio * a.duration
         sheet_paths = make_sheets(project, src, a, every) if sheets else []
         body += clip_section(src, a, [p.relative_to(project.root).as_posix() for p in sheet_paths])
-        first = " ".join(w.text for w in a.words[:9])
+        first = join_words(w.text for w in a.words[:9])
         index.append(f"| {src.id} | {src.name} | {fmt_seconds(a.duration)} | {a.speech_ratio:.0%} | {len(a.shots)} | "
                      f"{('“' + first + '…”') if first else '(no speech)'} |")
     lines += [f"{len(project.sources)} clips · {fmt_seconds(total)} total · {fmt_seconds(talk)} of speech", "",
@@ -82,6 +82,8 @@ def clip_section(src: Source, a: Analysis, sheets: list[str]) -> list[str]:
         flags.append("VFR")
     if not info.has_audio:
         flags.append("no audio")
+    if info.hdr:
+        flags.append(f"HDR ({info.hdr})")
     dark = [s for s in a.shots if s.luma < 35]
     head = (f"{when}{a.duration:.1f}s ({fmt_seconds(a.duration)}) · {fps:.3f} fps · {info.width}x{info.height}"
             f" · speech {a.speech_ratio:.0%} · {len(a.shots)} shot{'s' if len(a.shots) != 1 else ''}")
@@ -122,7 +124,7 @@ def timeline_lines(a: Analysis) -> list[str]:
         start, end = utt[0].start, utt[-1].end
         if prev_end is not None and start - prev_end >= SHOW_PAUSE:
             events.append((prev_end + 0.001, 2, f"   ‖ {start - prev_end:.1f}s"))
-        text = " ".join(_word(w) for w in utt)
+        text = join_words(_word(w) for w in utt)
         events.append((start, 3, f"[{start:.2f}–{end:.2f}] {text}"))
         prev_end = end
     if not utts:
@@ -199,7 +201,7 @@ def make_sheets(project: Project, src: Source, a: Analysis, every: float) -> lis
             label = f"{src.id} {t:.1f}s"
             draw.rectangle([x, y, x + 8 + 9 * len(label), y + 20], fill=(0, 0, 0))
             draw.text((x + 4, y + 2), label, fill=(255, 220, 0), font=font)
-            said = " ".join(w.text for w in a.words_in(t - 1.2, t + 1.2))
+            said = join_words(w.text for w in a.words_in(t - 1.2, t + 1.2))
             if said:
                 said = said if len(said) <= 44 else said[:43] + "…"
                 draw.text((x + 2, y + th + 4), f"“{said}”", fill=(210, 210, 210), font=small)

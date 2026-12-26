@@ -21,10 +21,17 @@ class Source:
     info: MediaInfo
     missing: bool = False
     changed: bool = False    # the file on disk is not the one that was probed (replaced or re-exported)
+    shown: str = field(default="", compare=False)    # set by the project when two files share a name
+
+    @property
+    def filename(self) -> str:
+        return Path(self.path).name
 
     @property
     def name(self) -> str:
-        return Path(self.path).name
+        """What to call the file in lists and messages: its name, with as much of its folder as
+        it takes to tell it from another file of the same name ("day2/clip.mp4")."""
+        return self.shown or self.filename
 
     @property
     def key(self) -> str:
@@ -86,6 +93,23 @@ class Project:
         d.mkdir(parents=True, exist_ok=True)
         return d
 
+    def name_sources(self) -> None:
+        """Give files that share a name a folder prefix, so every list and message says which."""
+        groups: dict[str, list[Source]] = {}
+        for s in self.sources:
+            s.shown = ""
+            groups.setdefault(s.filename.lower(), []).append(s)
+        for same in groups.values():
+            if len(same) < 2:
+                continue
+            parts = {s.id: Path(s.path).parts for s in same}
+            for depth in range(2, max(len(p) for p in parts.values()) + 1):
+                shown = {sid: "/".join(p[-depth:]) for sid, p in parts.items()}
+                if len(set(shown.values())) == len(same):
+                    break
+            for s in same:
+                s.shown = shown[s.id]
+
     # --- persistence ---
     def save(self) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
@@ -118,6 +142,7 @@ class Project:
             src.missing = not Path(src.path).exists()
             src.changed = changed_on_disk(src.info)
             proj.sources.append(src)
+        proj.name_sources()
         return proj
 
 

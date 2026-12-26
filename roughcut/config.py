@@ -123,6 +123,8 @@ class Settings:
     retake_similarity: float = 0.82
     retake_window_s: float = 90.0
     retake_lookahead: int = 6
+    scene_gap_minutes: float = 20.0     # camera off this long = a new scene
+    scene_distance_m: float = 400.0     # moved this far (clips with GPS) = a new scene
     render_workers: int = 0             # preview / reel pieces rendered at once; 0 = half the cores (2 to 8)
     ingest_workers: int = 0             # clips whose picture is processed at once; 0 = 4 (2 on small machines)
     broll_max: float = 3.5
@@ -181,6 +183,9 @@ transcriber = "auto"
 whisper_model = "large-v3-turbo"
 # whisper_language = "en"
 
+# A new scene starts when the camera was off this long, or moved this far (clips with GPS)
+# scene_gap_minutes = 20
+# scene_distance_m = 400
 # How much runs at once. 0 = decide from the machine (ingest: 4 clips; rendering: half the cores).
 # ingest_workers = 0
 # render_workers = 0

@@ -19,6 +19,7 @@ from .config import Settings
 from .pack import utterances
 from .plan import SCHEMA
 from .project import Project
+from .scenes import scene_of, scenes_for
 from .transcribe import Word, join_words, normalize
 
 
@@ -195,15 +196,38 @@ def draft(project: Project) -> dict:
                                  "reason": f"long shot trimmed to {take:.1f}s"})
         clip_items.sort(key=lambda it: it["in"])
         items += _dedupe(clip_items)
+    labels = _scene_labels(project, items)
     return {
         "schema": SCHEMA,
         "title": project.name,
         "notes": "Draft made by `roughcut draft` (heuristics only). Edit freely.",
         "captions": "none",
         "items": items,
-        "labels": [],
+        "labels": labels,
         "rejected": rejected,
     }
+
+
+def _scene_labels(project: Project, items: list[dict]) -> list[dict]:
+    """With more than one scene: every item is filed under its scene (`section`), and the first
+    item of each scene gets a place label that is also a chapter. An unnamed scene shows its
+    placeholder ("Scene 3, 35.66N 139.70E"), which is the cue to name it."""
+    all_scenes = scenes_for(project)
+    if len(all_scenes) < 2:
+        return []
+    in_scene = scene_of(all_scenes)
+    labels: list[dict] = []
+    seen: set[int] = set()
+    for it in items:
+        sc = in_scene.get(it["clip"])
+        if sc is None:
+            continue
+        it["section"] = sc.name
+        if sc.number not in seen:
+            seen.add(sc.number)
+            labels.append({"text": sc.name, "at": {"clip": it["clip"], "t": round(it["in"] + 0.3, 2)},
+                           "dur": 2.5, "style": "place", "chapter": True})
+    return labels
 
 
 def _dedupe(items: list[dict]) -> list[dict]:

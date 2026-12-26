@@ -4,8 +4,8 @@ from __future__ import annotations
 import json
 import logging
 import os
-import shutil
 import re
+import shutil
 import subprocess
 from dataclasses import asdict, dataclass, fields
 from datetime import datetime, timezone
@@ -67,6 +67,7 @@ class MediaInfo:
     codec: str
     size: int
     mtime: float
+    gps: list[float] | None = None   # [lat, lon] where it was shot; [] = the file has none; None = not looked at
     transfer: str = ""        # colour transfer of the picture, as ffprobe names it ("arib-std-b67" = HLG)
 
     @property
@@ -204,7 +205,7 @@ def probe(path: Path, need_video: bool = False) -> MediaInfo:
         audio_channels=int(audio.get("channels") or 0) if audio else 0,
         audio_rate=int(audio.get("sample_rate") or 0) if audio else 0,
         timecode=timecode, tc_frames=tc_frames, creation_time=_creation_time(fmt, streams, stat.st_mtime),
-        codec=codec, size=stat.st_size, mtime=stat.st_mtime,
+        codec=codec, size=stat.st_size, mtime=stat.st_mtime, gps=gps_from_tags(fmt, streams),
         transfer=(video.get("color_transfer") or "") if video else "",
     )
 
@@ -242,6 +243,60 @@ def _rotation(stream: dict) -> int:
         return int(round(float(rot))) % 360 if rot is not None else 0
     except (TypeError, ValueError):
         return 0
+
+
+_ISO6709 = re.compile(r"^\s*([+-]\d{2,6}(?:\.\d+)?)([+-]\d{3,7}(?:\.\d+)?)([+-]\d+(?:\.\d+)?)?(?:CRS[\w-]*)?/?\s*$")
+GPS_TAGS = ("com.apple.quicktime.location.ISO6709", "location", "location-eng", "com.android.location", "xyz")
+
+
+def _degrees(text: str, whole: int) -> float:
+    """ISO 6709 angle: ±DD.DDD, ±DDMM.MMM or ±DDMMSS.SSS (`whole` = digits of degrees, 2 or 3)."""
+    sign = -1.0 if text[0] == "-" else 1.0
+    digits, _, frac = text[1:].partition(".")
+    frac = "0." + frac if frac else "0"
+    if len(digits) <= whole:
+        return sign * (int(digits) + float(frac))
+    if len(digits) == whole + 2:
+        return sign * (int(digits[:whole]) + (int(digits[whole:]) + float(frac)) / 60.0)
+    return sign * (int(digits[:whole]) + int(digits[whole:whole + 2]) / 60.0
+                   + (int(digits[whole + 2:]) + float(frac)) / 3600.0)
+
+
+def parse_iso6709(text: str | None) -> list[float] | None:
+    """ "+35.6595+139.7005+040.000/" (iPhone) or "+35.6595+139.7005/" (DJI, Android) -> [lat, lon].
+    None when it is not a position, or is the 0,0 cameras write when they have no fix."""
+    m = _ISO6709.match(text or "")
+    if not m:
+        return None
+    try:
+        lat, lon = _degrees(m[1], 2), _degrees(m[2], 3)
+    except ValueError:
+        return None
+    if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0) or (abs(lat) < 1e-6 and abs(lon) < 1e-6):
+        return None
+    return [round(lat, 6), round(lon, 6)]
+
+
+def gps_from_tags(fmt: dict, streams: list[dict]) -> list[float]:
+    """Where the file says it was shot, or [] when it does not say."""
+    for tags in [fmt.get("tags") or {}, *[(s.get("tags") or {}) for s in streams]]:
+        lowered = {k.lower(): v for k, v in tags.items()}
+        for key in GPS_TAGS:
+            pos = parse_iso6709(lowered.get(key.lower()))
+            if pos:
+                return pos
+    return []
+
+
+def read_gps(path: Path) -> list[float]:
+    """Just the position, for files probed before positions were read."""
+    proc = subprocess.run(["ffprobe", "-v", "error", "-print_format", "json", "-show_entries",
+                           "format_tags:stream_tags", str(path)], capture_output=True, text=True)
+    try:
+        data = json.loads(proc.stdout) if proc.returncode == 0 else {}
+    except json.JSONDecodeError:
+        data = {}
+    return gps_from_tags(data.get("format", {}), data.get("streams", []))
 
 
 def _creation_time(fmt: dict, streams: list[dict], mtime: float) -> str:

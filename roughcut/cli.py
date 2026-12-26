@@ -336,6 +336,30 @@ def broll(name: str, count: int) -> None:
 
 @main.command()
 @click.argument("name")
+@click.option("--name", "rename", nargs=2, metavar="N TEXT", help='Name scene N, e.g. --name 3 "Shibuya crossing". '
+              'An empty TEXT removes the name.')
+def scenes(name: str, rename: tuple[str, str] | None) -> None:
+    """List the project's scenes (clips shot in one place at one time), or name one."""
+    from . import scenes as sc_mod
+    proj = _proj(name)
+    found = sc_mod.scenes_for(proj)
+    if rename:
+        number, text = rename
+        match = [sc for sc in found if str(sc.number) == number.strip()]
+        if not match:
+            raise click.ClickException(f"There is no scene {number}. {proj.name} has scenes 1 to {len(found)}."
+                                       if found else f"{proj.name} has no scenes (no clips).")
+        sc_mod.save_name(proj, match[0], text)
+        found = sc_mod.scenes_for(proj)
+        click.echo(f"scene {number} is now: {match[0].placeholder if not text.strip() else text.strip()}")
+    for line in sc_mod.lines(found):
+        click.echo(line)
+    if not found:
+        click.echo("no clips, so no scenes")
+
+
+@main.command()
+@click.argument("name")
 @click.argument("time")
 @click.option("--version")
 def where(name: str, time: str, version: str | None) -> None:

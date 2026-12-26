@@ -90,6 +90,7 @@ the start of the timeline. `report.md` in the same folder lists anything to chec
 | `roughcut taste show\|add\|rm\|keys\|style\|lint` | your rules and label styles |
 | `roughcut selftest <clip or folder>` | 9-second Resolve import check: cuts at known frames, punch-in, mute, black gap, label, marker, with a checklist |
 | `roughcut process <folder>` | no-AI one-shot: new + ingest + draft + build |
+| `roughcut scenes <project> [--name N "place"]` | list scenes (clips shot in one place at one time), or name one |
 | `roughcut clean [--all]` | delete preview/reel render caches (and analysis no project uses) |
 | `roughcut clean --cache` | show what the cache holds and how big it is, by kind and by project; deletes nothing |
 
@@ -134,6 +135,17 @@ the start of the timeline. `report.md` in the same folder lists anything to chec
   `ingest_workers` (default 4) and `render_workers` (default: half the cores) are in `roughcut.toml`.
 - Preview and reel pieces are rendered several at a time and cached: a rebuild after a small plan
   change renders only the pieces that changed.
+
+## Scenes
+
+Clips are grouped into scenes from what the files themselves say: a new scene starts when the camera
+was off for more than 20 minutes, or moved more than 400 m (clips with a GPS position: iPhone always,
+DJI and Android when they had a fix; other clips follow time alone). `footage.md` lists them, and
+the draft files each item under its scene and starts each scene with a place label that is also a
+chapter. Nothing is looked up online, so a scene is `Scene 3, 35.66N 139.70E` until you name it:
+`roughcut scenes tokyo --name 3 "Shibuya crossing"`. Names stay with their clips when footage is
+added. `scene_gap_minutes` and `scene_distance_m` are in `roughcut.toml`. Times are each camera's
+own clock: two cameras set to different times will interleave wrongly.
 
 ## Limits
 

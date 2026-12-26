@@ -118,7 +118,7 @@ def test_transcript_survives_a_run_that_failed_after_transcribing(ws, monkeypatc
     def broken(*a, **k):
         raise RuntimeError("picture stage blew up")
     monkeypatch.setattr(analyze.shots_mod, "analyze_picture", broken)
-    out = rc("ingest", "trip")
+    out = rc("ingest", "trip", ok=False)                           # the only clip failed: nothing is ready
     assert "skipped C001" in out and "picture stage blew up" in out
     assert calls == [1]
     assert not (_cache(root) / "analysis.json").exists()          # the clip was never finished
@@ -142,7 +142,7 @@ def test_transcript_made_with_other_settings_is_not_kept(ws, monkeypatch):
     def broken(*a, **k):
         raise RuntimeError("stop here")
     monkeypatch.setattr(analyze.shots_mod, "analyze_picture", broken)
-    rc("ingest", "trip")
+    rc("ingest", "trip", ok=False)
     monkeypatch.undo()
     t = _cache(root) / "transcript.json"
     d = json.loads(t.read_text())

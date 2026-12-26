@@ -8,6 +8,7 @@ from roughcut.report import cut_frames, filler_lines
 from roughcut.transcribe import Word
 
 from . import synth
+from .conftest import FakeProject
 
 #           start, end, text, confidence
 BEFORE = [(1.00, 1.45, "so", 0.95), (1.50, 2.00, "today", 0.95)]
@@ -287,3 +288,34 @@ def test_footage_md_shows_wordless_hums_only(fake, tmp_path):
     _build(fake, tmp_path, spec, samples)
     lines = [line.strip() for line in timeline_lines(fake.analyses["C001"]) if "filler?" in line]
     assert len(lines) == 1 and lines[0].startswith("~ 2.1–2.6 filler?")
+
+
+def test_footage_md_says_left_in_when_the_setting_is_off(tmp_path):
+    """footage.md promised "tightening cuts it" for every wordless hum while `audio_fillers = false`
+    meant the build would leave each one in: the editor was told about a cut that never happens."""
+    from roughcut.pack import timeline_lines
+    spec, samples = _tight([(2.12, synth.hum(0.5))])
+    for on, mark in ((True, "filler?"), (False, "filler? (left in)")):
+        from roughcut.config import Settings
+        (tmp_path / str(on)).mkdir()
+        fake = FakeProject(tmp_path / str(on), Settings(audio_fillers=on))
+        tl = _build(fake, tmp_path / str(on), spec, samples)
+        lines = [ln.strip() for ln in timeline_lines(fake.analyses["C001"], fake.project.workspace.settings) if "filler?" in ln]
+        assert len(lines) == 1 and lines[0].endswith(mark)
+        assert bool(_filler_removals(tl)) is on                    # and the build does what the line says
+
+
+def test_footage_md_marks_exactly_the_hums_the_build_would_cut(fake, tmp_path):
+    """One test for both. A hum right next to a transcribed "um" is that um: footage.md marked it
+    as a second, wordless filler; the build never treated it as one."""
+    from roughcut.pack import timeline_lines
+    spec = TIGHT_BEFORE + [(2.75, 2.95, "um", 0.9)] + [(s + 0.6, e + 0.6, t, p) for s, e, t, p in TIGHT_AFTER]
+    samples = _sound(TIGHT_BEFORE + [(s + 0.6, e + 0.6, t, p) for s, e, t, p in TIGHT_AFTER],
+                     extra=[(2.12, synth.hum(0.55))])
+    _build(fake, tmp_path, spec, samples)
+    a = fake.analyses["C001"]
+    near = [h for h in a.hums if h[0] < 2.5]
+    assert len(near) == 1 and near[0][1] <= 2.75 + 0.05            # ends where the "um" starts, not on it
+    builder = fake.builder({"title": "t", "items": [{"clip": "C001", "in": 0.5, "out": 6.5, "why": "x"}]})
+    marked = [ln for ln in timeline_lines(a, fake.project.workspace.settings) if "filler?" in ln]
+    assert a.free_hums(builder.fillers) == [] and marked == []

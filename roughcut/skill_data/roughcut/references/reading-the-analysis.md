@@ -64,7 +64,7 @@ The transcript:
 | `word?` | the recogniser was unsure of this word. Check before quoting it in a label or caption. |
 | `‖ 1.8s` | a pause. Inside a kept range, pauses of 0.45 s or more are removed by the build. |
 | `♪ 25.0–25.6 loud, no speech (-19 dB)` | laugh, cheer, music, traffic. Kept by the build. Often worth keeping on purpose. |
-| `~ 25.2–25.5 filler?` | a steady voice with no word on it: an "ummm" the transcript left out. The build cuts it inside a tightened range. If the sheet or the context says it is something else (humming, a held note, someone singing), protect it with `"tighten": false` on that item. |
+| `~ 25.2–25.5 filler?` | a steady voice with no word on it: an "ummm" the transcript left out. The build cuts it inside a tightened range. If the sheet or the context says it is something else (humming, a held note, someone singing), protect it with `"tighten": false` on that item. With `audio_fillers` off the line ends `(left in)`: the build will not cut it, trim around it by hand if it should go. |
 | `── cut 12.40 · shot 2: … ──` | a camera cut inside the file, with motion and brightness of the new shot |
 | `(no speech)` | the clip has no words: b-roll |
 

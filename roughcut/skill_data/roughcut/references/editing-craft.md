@@ -39,6 +39,10 @@ notes) always wins over this file.
 
 ## Cut points
 
+- `footage.md` lists each stretch nobody talks over as `b-roll a–b: best c–d · sharp · steady ·
+  exposure · smooth · score` (0–100, higher is better). Start from the `best` window; pass over
+  stretches with low `steady` (handheld shake) or low `sharp` unless the moment matters more than the
+  picture. Scores compare well within a clip; across clips `sharp` depends on the subject, so still look.
 - Cut b-roll on motion (mid-pan, someone moving through frame) or on a stable frame; avoid the
   first 0.3 s of a shot (shaky start).
 - Use footage that starts/ends with a whip pan or a hand covering the lens as natural transitions:
@@ -66,3 +70,11 @@ notes) always wins over this file.
 `roughcut frames` sheets: every cut shows the intended shot on both sides; no single-frame flashes;
 labels readable and on the right shot; punch-ins don't cut off heads. `report.md`: no unexpected
 warnings, length within the target, style check mostly ✓ (explain any misses to the user).
+
+## Scenes and place names
+
+`footage.md` has a Scenes table: clips grouped by when and where they were shot. Use scene
+boundaries for chapters and place labels. A scene named `Scene N` or `Scene N, 35.66N 139.70E` has
+no name yet: never ship that text in a label. Work out the place from the clips (signs, what is
+said) or ask the user, then `roughcut scenes <project> --name N "the place"` and use that name.
+The coordinates are for the user to recognise the spot; do not guess a place name from them.

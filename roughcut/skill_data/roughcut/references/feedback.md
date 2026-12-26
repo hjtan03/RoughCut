@@ -13,6 +13,17 @@ The user watches the preview or the Resolve timeline and sends notes with times.
    - "flash / glitch at T" -> `roughcut frames <project> --at T` and look; usually an in/out near a
      camera cut (the build trims slivers; widen or move the range).
    - "music too loud" -> `gain_db` (music) or `volume_db` (clip).
+   - "this clip is quieter / louder than the rest" -> look at "Dialogue loudness" in report.md. A clip
+     marked ⚑ could not reach the target (its own peak, or the gain limit); a `volume_db` on the item is
+     added on top of the automatic gain, but going past the peak ceiling clips, so suggest a limiter in
+     Resolve instead.
+   - "it cut a word / a hum / my breath" -> find it in "Fillers removed" (source time and timecode).
+     `(heard …, no word)` rows were cut from the sound alone. Put it back with `"tighten": false` on an
+     item covering that range, or split the item so the range sits at an edge.
+   - "there is still an um at T" -> `roughcut where`, then check "Possible fillers left in": if it is
+     there, it was left on purpose (it sits inside a word); trim the item's in/out around it by hand.
+   - "wrong place name / chapter" -> `roughcut scenes <project>` and `--name N "place"`, then fix the
+     label text in the plan (labels already written do not follow a rename).
 3. `roughcut check`, `roughcut build`, `roughcut frames`, look at the sheets around every changed spot.
 4. Reply with: the new version folder, one line per note saying what changed, and anything you
    couldn't do. Edits the user made inside Resolve are not in plan.json: if they edited the timeline

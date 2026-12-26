@@ -41,6 +41,9 @@ roughcut init ~/Vlogs && cd ~/Vlogs
 roughcut doctor
 ```
 
+`-e` keeps the install in step with the clone (and with the skill, which is linked from it). A plain
+`pip install ".[mlx]"` works too; after it, use `roughcut skill install --copy`.
+
 Intel Macs / Linux: `pip install -e ".[whisper]"` (faster-whisper) instead of `[mlx]`. The first
 transcription downloads the Whisper model (`large-v3-turbo`, ~1.5 GB) once.
 
@@ -79,7 +82,7 @@ the start of the timeline. `report.md` in the same folder lists anything to chec
 | `roughcut new <project> <folders…>` | create a project (clips ordered by capture time across cameras); run again to add footage |
 | `roughcut ingest <project>` | transcribe + analyse every clip (cached per file) |
 | `roughcut pack <project>` | `analysis/footage.md` + contact sheets |
-| `roughcut draft <project>` | heuristic plan: all talking (retakes dropped), b-roll trimmed |
+| `roughcut draft <project>` | heuristic plan: all talking (retakes dropped), b-roll from the best-scoring window, a section and place label per scene |
 | `roughcut check <project>` | validate the plan, warnings, style check; writes nothing |
 | `roughcut build <project>` | FCPXML, captions, labels, chapters, preview, left-out reel, report → `out/vN/` |
 | `roughcut where <project> <time>` | which plan item / source clip / words are at a time in the edit |
@@ -99,12 +102,16 @@ the start of the timeline. `report.md` in the same folder lists anything to chec
 
 - Cuts land on the quietest frame near the requested time, never inside a word.
 - Pauses ≥ 0.45 s and true fillers (um, uh, er, hmm) inside talking are removed, including "ummm"s the
-  transcript left out (a steady voice with no word on it; `audio_fillers`). `report.md` lists every
-  filler that was cut with its source time and timecode, and marks any it was not sure about; laughs and other
-  loud reactions are kept. Words like "like" or "you know" are never auto-removed.
+  transcript left out (a steady voice with no word on it; turn that off with `audio_fillers = false`).
+  Laughs and other loud reactions are kept. Words like "like" or "you know" are never auto-removed.
+- Every filler that was cut is listed in `report.md` under "Fillers removed" with its source time and
+  the timecode of the cut; ones cut from the sound alone read `(heard 25.19–25.53s, no word)`. A
+  filler-like sound inside a word is not cut: it is listed under "Possible fillers left in" and gets
+  a `REVIEW` marker in the timeline, next to the ones from the plan's own `review` notes.
 - B-roll is taken from the best-looking 1–3.5 s of each stretch nobody talks over, not from its start:
   every candidate is scored for sharpness, shake, exposure and smoothness of movement (0–100, in
-  `footage.md` and in the draft's `why`).
+  `footage.md` and in the draft's `why`). `roughcut broll <project>` ranks them all and writes
+  `analysis/broll_picks.jpg`, a sheet of the best and the worst picks.
 - A range that crosses a camera cut inside a file is split there; slivers of the neighbouring shot
   and camera flashes never get through; a cut edge within a frame of a camera cut snaps onto it.
 - Jump cuts in talking alternate 100% / punch-in (scale from your taste).
@@ -112,8 +119,10 @@ the start of the timeline. `report.md` in the same folder lists anything to chec
   gated, speech only, so wind and room music don't skew it) and the build sets one clip volume so it
   lands near the target (`loudness_target`, default -16 LUFS; never more than ±`loudness_max_gain`,
   default 12 dB, and never so much that the clip's true peak passes `loudness_peak_ceiling`, default
-  -1 dBTP). Clips with no speech are left alone. `report.md` lists every gain and flags each clip
-  that hit a limit.
+  -1 dBTP). Clips with no speech are left alone. `report.md` lists every gain under "Dialogue
+  loudness" and flags each clip that hit a limit with ⚑ (`gain limit` or `true-peak ceiling`), with a
+  line under "Check these" saying where its talking lands instead. `footage.md` shows each clip's
+  measured level (`talking -24 LUFS`).
 - Labels, captions and markers are anchored to source time, so they follow the edit and never appear
   before the words they belong to.
 - Exact rational frame math: mixed frame rates, drop-frame timecode and embedded start timecode are
@@ -136,6 +145,11 @@ the start of the timeline. `report.md` in the same folder lists anything to chec
   `ingest_workers` (default 4) and `render_workers` (default: half the cores) are in `roughcut.toml`.
 - Preview and reel pieces are rendered several at a time and cached: a rebuild after a small plan
   change renders only the pieces that changed.
+- `video_encoder` in `roughcut.toml` picks the H.264 encoder for proxies, the preview and the
+  left-out reel. The default `"auto"` uses the Mac's hardware encoder for proxies and x264 for
+  preview and reel pieces (many small pieces at once is quicker in software: 78 s against 196 s on 150
+  clips). `"libx264"` or `"h264_videotoolbox"` forces one for everything. The Resolve timeline is
+  never affected: it plays your original files.
 
 ## Scenes
 
@@ -184,6 +198,8 @@ Resolve timeline with the camera muted is not built.
 
 ## Development
 
+Changes by version are in [CHANGELOG.md](CHANGELOG.md).
+
 ```bash
 pip install -e ".[dev]"
 pytest                                   # unit + end-to-end on synthesized footage (needs `say` or espeak-ng)
@@ -222,4 +238,5 @@ sidecar) · `shots` (camera cuts, flashes, punch-ins) · `analyze` (cached per f
 sheets) · `plan` (schema) · `build` (snapping, tightening, punch-ins, anchors, frame math) · `draft`
 (heuristic plan, retakes) · `fcpxml` · `overlays` (labels) · `deliver` (srt, chapters, preview, reel) ·
 `loudness` (speech LUFS, clip gain) · `style` / `taste` / `metrics` (references, rules, style check) · `report` · `pipeline` / `cli` ·
-`skill_data/roughcut` (the Claude Code skill).
+`skill_data/roughcut` (the Claude Code skill: `SKILL.md` and `references/`, including
+`reading-the-analysis.md`, which explains every mark in `footage.md` and every section of `report.md`).

@@ -476,7 +476,8 @@ class Builder:
         # between it and the word, so the walk out from the word stops inside it. As in a gap between
         # words, neither edge may land inside the filler: the stretch reaches to its far side, and
         # no breath is kept out of it.
-        for hs, he in heard:
+        said_fillers = [(w.start, w.end) for w in words if self._is_filler(w, feat)]
+        for hs, he in sorted(heard + said_fillers):
             if hs < lead_end < he:
                 lead_end = he
             if hs < tail_start < he:
@@ -494,32 +495,42 @@ class Builder:
         for w0, w1 in zip(content, content[1:]):
             g0 = self._speech_end(feat, w0.end, thr)
             g1 = self._speech_start(feat, w1.start, thr)
-            if g1 <= g0:
-                continue
             fillers_in_gap = [(w.start, w.end, w.text) for w in words
                               if self._is_filler(w, feat) and w0.end <= w.start and w.end <= w1.start]
             hums_in_gap = [(hs, he, "") for hs, he in heard
                            if hs >= w0.end - HUM_WORD_OVERLAP and he <= w1.start + HUM_WORD_OVERLAP]
-            if hums_in_gap:
-                # The voice was followed out of the word before and back from the word after; neither
-                # walk may stop inside the filler itself.
-                g0 = min(g0, max(w0.end, hums_in_gap[0][0]))
-                g1 = max(g1, min(w1.start, hums_in_gap[-1][1]))
             fillers_in_gap = sorted(fillers_in_gap + hums_in_gap)
+            joined0 = joined1 = False
+            if fillers_in_gap:
+                # The voice was followed out of the word before and back from the word after; neither
+                # walk may stop inside the filler itself, whether it was heard or transcribed. A
+                # filler joined to its neighbour with no silence would otherwise be left half in
+                # (or, when the two walks cross inside it, not cut at all).
+                first, last = fillers_in_gap[0][0], fillers_in_gap[-1][1]
+                joined0, joined1 = g0 > max(w0.end, first), g1 < min(w1.start, last)
+                g0 = min(g0, max(w0.end, first))
+                g1 = max(g1, min(w1.start, last))
+            if g1 <= g0:
+                continue
             gap = g1 - g0
             if gap < s.min_pause and not fillers_in_gap:
                 continue
             if feat.loud_fraction(g0, g1, loud_level) > 0.45 and not fillers_in_gap:
                 continue  # a laugh / reaction: keep it
             c0, c1 = g0 + s.pause_keep, g1 - s.pause_keep
-            if hums_in_gap:
-                # The breath kept on each side never comes out of the filler.
-                c0, c1 = min(c0, hums_in_gap[0][0]), max(c1, hums_in_gap[-1][1])
+            if hums_in_gap or joined0:
+                c0 = min(c0, fillers_in_gap[0][0])      # the breath kept never comes out of the filler
+            if hums_in_gap or joined1:
+                c1 = max(c1, fillers_in_gap[-1][1])
             if c1 - c0 < 0.12:
                 continue
-            if not hums_in_gap:
-                c0 = feat.quietest(max(g0 + 0.04, c0 - 0.05), min(c1, c0 + 0.05)) if feat.n else c0
-                c1 = feat.quietest(max(c0 + 0.08, c1 - 0.05), min(g1 - 0.04, c1 + 0.05)) if feat.n else c1
+            if not hums_in_gap and feat.n:
+                # Settle each edge on the quietest frame nearby, except an edge that sits on a
+                # filler joined to its word: there is no quiet there to find, only the filler.
+                if not joined0:
+                    c0 = feat.quietest(max(g0 + 0.04, c0 - 0.05), min(c1, c0 + 0.05))
+                if not joined1:
+                    c1 = feat.quietest(max(c0 + 0.08, c1 - 0.05), min(g1 - 0.04, c1 + 0.05))
             if c1 - c0 < 0.12:
                 continue
             why = self._filler_reason(fillers_in_gap) if fillers_in_gap else f"{gap:.1f}s pause"

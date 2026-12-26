@@ -38,7 +38,9 @@ def pack(project: Project, every: float = 4.0, sheets: bool = True) -> Path:
              "Times are seconds from the start of each file (use them directly in plan.json).",
              "`word?` = low ASR confidence (check before quoting). `‖ 1.8s` = pause. "
              "`♪` = loud moment with no speech (laugh, cheer, music, traffic). `── cut ──` = camera cut inside the file. "
-             "`~ filler?` = steady voice with no word on it (an \"ummm\" the transcript left out); tightening cuts it.",
+             "`~ filler?` = steady voice with no word on it (an \"ummm\" the transcript left out); "
+             + ("tightening cuts it." if project.workspace.settings.audio_fillers else
+                "left in, because `audio_fillers` is off in roughcut.toml: trim around it by hand if it should go."),
              "`b-roll a–b: best c–d` = a stretch nobody talks over and the best-looking 1–3.5 s inside it, scored "
              "0–100 (higher is better): sharp = in focus, steady = no shake, exposure = no blown or crushed areas, "
              "smooth = even camera movement. Compare scores within a clip; across clips sharpness depends on the subject.",
@@ -66,7 +68,8 @@ def pack(project: Project, every: float = 4.0, sheets: bool = True) -> Path:
         body += clip_section(src, a, [p.relative_to(project.root).as_posix() for p in sheet_paths],
                              [c.line() for c in candidates(project, src, a)],
                              scene=in_scene[src.id].name if src.id in in_scene and len(all_scenes) > 1 else "",
-                             mic=micsync.describe(micsync.load_link(project, src)))
+                             mic=micsync.describe(micsync.load_link(project, src)),
+                             settings=project.workspace.settings)
         first = join_words(w.text for w in a.words[:9])
         index.append(f"| {src.id} | {src.name} | {fmt_seconds(a.duration)} | {a.speech_ratio:.0%} | {len(a.shots)} | "
                      f"{('“' + first + '…”') if first else '(no speech)'} |")
@@ -103,7 +106,7 @@ def scene_section(project: Project, all_scenes: list) -> list[str]:
 
 
 def clip_section(src: Source, a: Analysis, sheets: list[str], broll: list[str] = (),
-                 scene: str = "", mic: str = "") -> list[str]:
+                 scene: str = "", mic: str = "", settings=None) -> list[str]:
     info = src.info
     when = ""
     if info.creation_time:
@@ -141,13 +144,17 @@ def clip_section(src: Source, a: Analysis, sheets: list[str], broll: list[str] =
         out.append("dark shots: " + ", ".join(f"{s.start:.1f}–{s.end:.1f}" for s in dark))
     out += list(broll)
     out.append("")
-    out += timeline_lines(a)
+    out += timeline_lines(a, settings)
     out.append("")
     return out
 
 
-def timeline_lines(a: Analysis) -> list[str]:
+def timeline_lines(a: Analysis, settings=None) -> list[str]:
     """Merge utterances, pauses, cuts and loud events into one chronological list."""
+    from .config import Settings
+    from .transcribe import normalize
+    settings = settings or Settings()
+    fillers = {normalize(f) for f in settings.fillers}
     events: list[tuple[float, int, str]] = []
     for i, shot in enumerate(a.shots):
         motion = "still" if shot.motion < 2 else ("moving" if shot.motion < 8 else "fast motion")
@@ -159,9 +166,8 @@ def timeline_lines(a: Analysis) -> list[str]:
         events.append((shot.start, 0, f"── cut {shot.start:.2f} · {desc} ──"))
     for s, e, db in a.loud:
         events.append((s, 1, f"   ♪ {s:.1f}–{e:.1f} loud, no speech ({db:.0f} dB)"))
-    for s, e, _hz in a.hums:
-        if not any(min(e, w.end) - max(s, w.start) > 0.05 for w in a.words):
-            events.append((s, 1, f"   ~ {s:.1f}–{e:.1f} filler?"))
+    for s, e in a.free_hums(fillers):           # the same test the build cuts by
+        events.append((s, 1, f"   ~ {s:.1f}–{e:.1f} filler?" + ("" if settings.audio_fillers else " (left in)")))
     utts = utterances(a.words, a.transcript.segments)
     prev_end = None
     for utt in utts:

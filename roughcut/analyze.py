@@ -33,6 +33,10 @@ log = logging.getLogger("roughcut")
 ANALYSIS_VERSION = 4
 
 
+# A steady voiced stretch and a word may share this much (word times are loose) and still be two things.
+HUM_WORD_OVERLAP = 0.05
+
+
 @dataclass
 class Analysis:
     duration: float
@@ -75,6 +79,26 @@ class Analysis:
 
     def words_in(self, a: float, b: float) -> list[tr.Word]:
         return [w for w in self.words if w.end > a and w.start < b]
+
+    def words_under_hum(self, hs: float, he: float, fillers: set[str]) -> list[tr.Word]:
+        """The ordinary (non-filler) words a steady voiced stretch lies under."""
+        return [w for w in self.words if min(he, w.end) - max(hs, w.start) > HUM_WORD_OVERLAP
+                and tr.normalize(w.text) not in fillers]
+
+    def free_hums(self, fillers: set[str]) -> list[tuple[float, float]]:
+        """Steady voiced stretches no word accounts for: "ummm"s the recogniser left out. Not the
+        ones under an ordinary word (that is its vowel), and not the ones under or right next to a
+        transcribed "um" (that is the um, already a word). The one test for what footage.md marks
+        `~ filler?` and what the build cuts."""
+        free = []
+        for hs, he, _hz in self.hums:
+            if self.words_under_hum(hs, he, fillers):
+                continue
+            said = any(min(he, w.end + 0.3) - max(hs, w.start - 0.3) > HUM_WORD_OVERLAP
+                       and tr.normalize(w.text) in fillers for w in self.words)
+            if not said:
+                free.append((hs, he))
+        return free
 
     def to_dict(self) -> dict:
         return {

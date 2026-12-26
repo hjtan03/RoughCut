@@ -22,7 +22,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from . import timebase
-from .analyze import Analysis, analysis_error, load_analysis, load_audio
+from .analyze import HUM_WORD_OVERLAP, Analysis, analysis_error, load_analysis, load_audio
 from .audio import AudioFeatures
 from .config import Settings
 from .media import MediaInfo, probe
@@ -39,8 +39,6 @@ MUTE_DB = -90.0   # plan volume at or below this is a mute
 # much unbroken voice under it (a little less, for 10 ms frame edges) to count as really said.
 FILLER_MIN_VOICED = 0.12
 
-# A steady voiced stretch and a word "overlap" when they share more than this (word edges are loose).
-HUM_WORD_OVERLAP = 0.05
 # A word is "stretched" when it lasts this long and takes this many times the clip's usual time
 # per letter: more sound than its letters account for.
 STRETCHED_MIN_S = 0.6
@@ -556,18 +554,12 @@ class Builder:
         freed the stretch, and it is cut like any other.)"""
         if not self.s.audio_fillers:
             return []
-        free: list[tuple[float, float]] = []
+        free = [(hs, he) for hs, he in a.free_hums(self.fillers) if hs >= r0 - 0.02 and he <= r1 + 0.02]
         for hs, he, _hz in a.hums:
             if he <= r0 or hs >= r1:
                 continue
-            over = [w for w in a.words if min(he, w.end) - max(hs, w.start) > HUM_WORD_OVERLAP
-                    and normalize(w.text) not in self.fillers]
+            over = a.words_under_hum(hs, he, self.fillers)
             if not over:
-                # Under a transcribed "um" it is that um, already counted as a word.
-                said = any(min(he, w.end + 0.3) - max(hs, w.start - 0.3) > HUM_WORD_OVERLAP
-                           and normalize(w.text) in self.fillers for w in a.words)
-                if not said and hs >= r0 - 0.02 and he <= r1 + 0.02:
-                    free.append((hs, he))
                 continue
             if len(over) == 1 and self._stretched(over[0], a):
                 w = over[0]

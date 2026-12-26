@@ -47,6 +47,13 @@ def concat_line(path: Path) -> str:
     return "file '" + Path(path).as_posix().replace("'", "'\\''") + "'"
 
 
+# Raise this when probe() starts reading a fact differently (a clip's length, its frame rate) or
+# reads a new one. Projects keep what probe() said; ingest reads every clip again whose stored
+# facts are older, so a fix here reaches projects made before it.
+#   1: 2.0.0.   2: length from the picture, 30 fps phone clips as 30, colour transfer (HDR).
+PROBE_VERSION = 2
+
+
 @dataclass
 class MediaInfo:
     path: str
@@ -69,6 +76,7 @@ class MediaInfo:
     mtime: float
     gps: list[float] | None = None   # [lat, lon] where it was shot; [] = the file has none; None = not looked at
     transfer: str = ""        # colour transfer of the picture, as ffprobe names it ("arib-std-b67" = HLG)
+    probe_version: int = 1    # the PROBE_VERSION these facts were read with (1 = before it was recorded)
 
     @property
     def hdr(self) -> str:
@@ -206,7 +214,7 @@ def probe(path: Path, need_video: bool = False) -> MediaInfo:
         audio_rate=int(audio.get("sample_rate") or 0) if audio else 0,
         timecode=timecode, tc_frames=tc_frames, creation_time=_creation_time(fmt, streams, stat.st_mtime),
         codec=codec, size=stat.st_size, mtime=stat.st_mtime, gps=gps_from_tags(fmt, streams),
-        transfer=(video.get("color_transfer") or "") if video else "",
+        transfer=(video.get("color_transfer") or "") if video else "", probe_version=PROBE_VERSION,
     )
 
 

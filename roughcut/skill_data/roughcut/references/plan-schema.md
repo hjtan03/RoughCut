@@ -2,6 +2,8 @@
 
 `projects/<name>/plan.json`. Unknown keys are errors (typos never pass silently). Numbers are
 seconds. Items, labels, markers and music are numbered from 1 in messages and anchors.
+Types are checked: a number in quotes (`"2.5"`), `"false"` in quotes, or a list where an object
+belongs is a plan error that names the key. `null` on an optional key means "not set".
 
 ```json
 {
@@ -36,7 +38,7 @@ in Resolve and the report). Optional:
 |---|---|---|
 | `tighten` | on if the range has speech | remove pauses ≥ `min_pause` and "um/uh" inside the range (also ones the transcript missed, shown as `~ filler?` in footage.md); dead air before the first / after the last word. Laughs and loud reactions are kept. Set `false` to keep a range exactly (a moment that needs its silence). |
 | `punch` | `"auto"` | `"auto"`: jump cuts inside talking alternate 100% / punch scale (taste `punch.scale`, default 1.12). A number (1.0–2.0) scales the whole item. `"none"`: never. |
-| `volume_db` | unchanged | a dB change, or `"mute"` (copyrighted music in the room, wind). |
+| `volume_db` | unchanged | a dB change, or `"mute"` (copyrighted music in the room, wind). Clips with talking are already levelled to the dialogue target automatically; a dB change here is added on top of that. |
 | `review` | | becomes a REVIEW marker: anything you're unsure about. |
 | `section` | | free label. `"teaser"` / `"intro"` / `"preview"` sections may repeat footage used later. |
 | `allow_repeat` | false | allow reusing footage outside a teaser. |

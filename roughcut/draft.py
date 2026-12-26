@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 from rapidfuzz import fuzz
 
-from .analyze import Analysis, load_analysis
+from .analyze import Analysis, analysis_error, load_analysis
 from .config import Settings
 from .pack import utterances
 from .plan import SCHEMA
@@ -135,7 +135,7 @@ def draft(project: Project) -> dict:
     items: list[dict] = []
     rejected: list[dict] = []
     for src in project.sources:
-        if src.missing:
+        if src.missing or analysis_error(project, src):
             continue
         a = load_analysis(project, src)
         takes = _takes(a, fillers)

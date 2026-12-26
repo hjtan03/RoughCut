@@ -31,6 +31,7 @@ from urllib.parse import unquote, urlparse
 
 from . import __version__
 from .build import Builder, BuildError, Timeline
+from .taste import settings_for
 from .plan import Plan
 from .project import Project, Source
 
@@ -378,12 +379,12 @@ def _commit() -> str:
 
 
 def snapshot(project: Project, labels: Labels, res: Result) -> dict:
-    s = project.workspace.settings
+    s = settings_for(project)          # what the tightening was really run with, taste rules included
     return {
         "when": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "roughcut": __version__, "commit": _commit(), "labels_sha": labels.sha,
         "settings": {k: getattr(s, k) for k in ("whisper_model", "min_pause", "pause_keep", "filler_min_confidence",
-                                                "audio_fillers", "fillers") if hasattr(s, k)},
+                                                "audio_fillers", "fillers")},
         "metrics": res.metrics,
         "labels": {lab.key: ok for lab, ok, _ in res.labels},
         "wrong_removals": sorted(r.key for r in res.removals if r.verdict != "right"),

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
+from .taste import settings_for
 from . import media, quality
 from .analyze import Analysis, SourceCache, load_analysis, load_quality
 from .fonts import load_font
@@ -50,7 +51,7 @@ def free_spans(a: float, b: float, words: list[Word], pad: float = 0.6) -> list[
 def candidates(project: Project, src: Source, a: Analysis, q: quality.Quality | None = None) -> list[Candidate]:
     """Stretches the draft may use as b-roll, each with its best window. Inside a talking shot only a
     long silent stretch counts."""
-    s = project.workspace.settings
+    s = settings_for(project)
     if q is None:
         q = load_quality(project, src)
     out: list[Candidate] = []

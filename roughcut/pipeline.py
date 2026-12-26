@@ -163,8 +163,7 @@ def check(proj: Project, plan_path: Path | None = None) -> tuple[Timeline, dict,
     """Build the timeline in memory (no files) and compute metrics vs taste."""
     ws = proj.workspace
     plan = Plan.load(plan_path or proj.plan_file)
-    settings = taste.apply_to_settings(ws, ws.settings)
-    b = Builder(proj, plan, settings=settings)
+    b = Builder(proj, plan, settings=taste.settings_for(proj))
     b.label_styles = taste.load(ws).get("label_styles", {})
     tl = b.build()
     eff = taste.effective(ws)

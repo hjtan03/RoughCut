@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 from rapidfuzz import fuzz
 
+from .taste import settings_for
 from .analyze import Analysis, analysis_error, load_analysis
 from .broll import candidates
 from .config import Settings
@@ -132,7 +133,7 @@ def find_retakes(takes: list[Take], s: Settings) -> dict[int, tuple[int, float]]
 
 
 def draft(project: Project) -> dict:
-    s = project.workspace.settings
+    s = settings_for(project)
     fillers = {normalize(f) for f in s.fillers}
     items: list[dict] = []
     rejected: list[dict] = []

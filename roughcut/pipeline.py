@@ -91,6 +91,37 @@ def refresh_changed(proj: Project, unreadable: dict[str, str] | None = None) -> 
     return refreshed
 
 
+def stale_probes(proj: Project) -> list[Source]:
+    """Sources whose stored facts were read by an older probe (see media.PROBE_VERSION)."""
+    return [s for s in proj.sources if not s.missing and not s.changed and s.info.probe_version < media.PROBE_VERSION]
+
+
+def refresh_probes(proj: Project) -> list[Source]:
+    """Read again every clip whose facts in project.json come from an older RoughCut, so fixes to
+    how a clip's length or frame rate is read reach projects made before them. The file itself has
+    not changed: the clip keeps its id and its cache. Returns the clips whose facts changed."""
+    differ: list[Source] = []
+    stale = stale_probes(proj)
+    for src in stale:
+        try:
+            info = media.probe(Path(src.path))
+        except media.ProbeError as e:
+            log.warning("%s could not be read again: %s", src.id, e)
+            continue
+        info.path = src.info.path                       # the spelling the project already uses
+        old = src.info
+        if (old.duration, old.rate, old.transfer) != (info.duration, info.rate, info.transfer):
+            differ.append(src)
+            what = [f"length {old.duration:.3f} s, now {info.duration:.3f} s"] if old.duration != info.duration else []
+            what += [f"frame rate {old.rate}, now {info.rate}"] if old.rate != info.rate else []
+            what += [f"HDR ({info.hdr})"] if info.hdr and old.transfer != info.transfer else []
+            log.warning("%s (%s) read again with this version: %s", src.id, src.name, "; ".join(what) or "updated")
+        src.info = info
+    if stale:
+        proj.save()
+    return differ
+
+
 def ingest(proj: Project, force: bool = False, transcribe: bool = True, proxy: bool = True,
            stats: dict | None = None) -> dict[str, str]:
     """Analyse every source. Picture work (proxies, cut detection: ffmpeg) runs in the background
@@ -111,6 +142,7 @@ def ingest(proj: Project, force: bool = False, transcribe: bool = True, proxy: b
                 "otherwise `pip install 'roughcut[whisper]'`. Or run with --no-transcribe.")
     failed: dict[str, str] = {}
     refresh_changed(proj, failed)
+    refresh_probes(proj)
     for sid, reason in failed.items():      # replaced by a file that cannot be read: skipped like any bad clip
         record_error(proj, proj.source(sid), reason)
     sources = [s for s in proj.sources if not s.missing and not s.changed]
@@ -167,6 +199,11 @@ def check(proj: Project, plan_path: Path | None = None) -> tuple[Timeline, dict,
     b = Builder(proj, plan, settings=settings)
     b.label_styles = taste.load(ws).get("label_styles", {})
     tl = b.build()
+    old = stale_probes(proj)
+    if old:
+        tl.warnings.append(f"{len(old)} clip(s) were last read by an older RoughCut ({', '.join(s.id for s in old[:6])}"
+                           f"{'…' if len(old) > 6 else ''}): run `roughcut ingest {proj.name}` once so their length and "
+                           "frame rate are read again")
     eff = taste.effective(ws)
     return tl, timeline_metrics(tl), eff
 

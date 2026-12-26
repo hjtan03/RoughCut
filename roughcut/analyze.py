@@ -16,7 +16,7 @@ import logging
 import threading
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import audio as audio_mod
@@ -327,6 +327,9 @@ def measure_true_peak(src: Source) -> float | None:
 def finalize(project: Project, src: Source, feat: audio_mod.AudioFeatures, transcript: tr.Transcript,
              shots: list[Shot], params: dict) -> Analysis:
     speech = audio_mod.intervals(feat.vad, min_len_s=0.2, merge_gap_s=0.3)
+    # Shots kept from an earlier run may reach past a length that has since been read more exactly.
+    end = src.info.duration
+    shots = [replace(s, end=min(s.end, end)) for s in shots if s.start < end] or shots
     analysis = Analysis(
         duration=src.info.duration, transcript=transcript, speech=speech,
         loud=audio_mod.loud_events(feat, transcript.spans) if src.info.has_audio else [],

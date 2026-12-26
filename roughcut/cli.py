@@ -176,11 +176,22 @@ def ingest(name: str, force: bool, no_transcribe: bool, no_proxy: bool) -> None:
         click.echo(f"found {len(added)} new clip(s): {', '.join(s.id for s in added)}")
     if not proj.sources:
         raise click.ClickException(_no_clips(proj))
-    failed = do_ingest(proj, force=force, transcribe=not no_transcribe, proxy=not no_proxy)
+    import time
+    from . import analyze
+    from .timebase import fmt_seconds
+    t0 = time.perf_counter()
+    analyze.STAGE_SECONDS.clear()
+    stats: dict = {}
+    failed = do_ingest(proj, force=force, transcribe=not no_transcribe, proxy=not no_proxy, stats=stats)
     for sid, reason in failed.items():
         click.echo(f"skipped {sid} ({proj.source(sid).name}): {reason}")
     if failed:
         click.echo(f"{len(failed)} clip(s) could not be analysed and are left out; the rest are ready.")
+    took = time.perf_counter() - t0
+    work = ", ".join(f"{k} {fmt_seconds(v)}" for k, v in sorted(analyze.STAGE_SECONDS.items(), key=lambda kv: -kv[1])
+                     if v >= 0.05)
+    click.echo(f"{stats.get('analysed', 0)} analysed, {stats.get('cached', 0)} already done, in {fmt_seconds(took)}"
+               + (f" (work: {work})" if work else ""))
     click.echo(f"Done. Next: roughcut pack {name}")
 
 
@@ -366,11 +377,17 @@ def selftest(footage: tuple[Path, ...], from_project: str | None) -> None:
 @main.command()
 @click.option("--all", "everything", is_flag=True,
               help="Also delete analysis of files no project uses any more (re-ingest needed to get it back).")
-def clean(everything: bool) -> None:
+@click.option("--cache", "show", is_flag=True, help="Only show what the cache holds and how big it is; delete nothing.")
+def clean(everything: bool, show: bool) -> None:
     """Free disk space: preview/reel render caches (and with --all, unused analysis)."""
     import shutil
     from .project import Project
     ws = _ws()
+    if show:
+        from . import cacheinfo
+        for line in cacheinfo.lines(cacheinfo.report(ws)):
+            click.echo(line)
+        return
     freed = 0
 
     def rm(p: Path) -> None:

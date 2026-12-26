@@ -91,6 +91,7 @@ the start of the timeline. `report.md` in the same folder lists anything to chec
 | `roughcut selftest <clip or folder>` | 9-second Resolve import check: cuts at known frames, punch-in, mute, black gap, label, marker, with a checklist |
 | `roughcut process <folder>` | no-AI one-shot: new + ingest + draft + build |
 | `roughcut clean [--all]` | delete preview/reel render caches (and analysis no project uses) |
+| `roughcut clean --cache` | show what the cache holds and how big it is, by kind and by project; deletes nothing |
 
 ## What the build guarantees
 
@@ -118,6 +119,21 @@ the start of the timeline. `report.md` in the same folder lists anything to chec
   conformed to their nominal rate.
 - FCPXML 1.9 that validates against Apple's DTD; every build is self-checked before it's written.
 - Builds never overwrite: `out/v1`, `out/v2`, …
+
+## A whole trip
+
+- `roughcut ingest` can be stopped with Ctrl-C at any point and run again: clips that were finished
+  are skipped, and work that had finished for unfinished clips (a proxy, camera cuts, a transcript)
+  is kept. No half-written file is ever taken for a finished one.
+- New files in the footage folder are picked up by the next `ingest`; existing clips keep their ids
+  and are not analysed again.
+- It ends with what it did and where the time went, e.g.
+  `5 analysed, 20 already done, in 0:33.7 (work: proxies 1:13.6, transcription 0:23.9, camera cuts 0:07.1)`.
+- Ingest speed is set by the video decoder. On an Apple Silicon Mac, 4K HEVC decodes at roughly 10–12×
+  real time however many clips run at once, so two hours of 4K takes ten minutes or more.
+  `ingest_workers` (default 4) and `render_workers` (default: half the cores) are in `roughcut.toml`.
+- Preview and reel pieces are rendered several at a time and cached: a rebuild after a small plan
+  change renders only the pieces that changed.
 
 ## Limits
 
@@ -174,7 +190,7 @@ labels were cut into. The first run is stored as the baseline in `projects/<proj
 run that does worse on any label, or removes something new that no label asks for, prints
 `REGRESSION` with the list and exits 1. `--accept` stores the current result as the baseline.
 
-Layout: `evaluate` (labels, scoring, baseline) · `quality` / `broll` (picture scores, b-roll candidates) · `media` (probe, proxies) · `audio` (voice-band energy, VAD) · `transcribe` (mlx / faster-whisper /
+Layout: `cacheinfo` (cache sizes) · `evaluate` (labels, scoring, baseline) · `quality` / `broll` (picture scores, b-roll candidates) · `media` (probe, proxies) · `audio` (voice-band energy, VAD) · `transcribe` (mlx / faster-whisper /
 sidecar) · `shots` (camera cuts, flashes, punch-ins) · `analyze` (cached per file) · `pack` (footage.md,
 sheets) · `plan` (schema) · `build` (snapping, tightening, punch-ins, anchors, frame math) · `draft`
 (heuristic plan, retakes) · `fcpxml` · `overlays` (labels) · `deliver` (srt, chapters, preview, reel) ·

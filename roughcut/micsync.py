@@ -228,6 +228,17 @@ def mics_for(project) -> list[Path]:
     return project.__dict__["_mics"]
 
 
+def cache_names(project) -> set[str]:
+    """The cache folders that hold this project's mic audio (so `clean` knows they are in use)."""
+    names = set()
+    for m in find_mics(project):
+        try:
+            names.add(f"mic-{mic_key(m)}")
+        except OSError:
+            pass
+    return names
+
+
 def mic_key(path: Path) -> str:
     st = path.stat()
     return hashlib.sha1(f"{path}|{st.st_size}|{int(st.st_mtime)}".encode()).hexdigest()[:16]
@@ -404,11 +415,15 @@ def report(project) -> list[str]:
     mics = mics_for(project)
     if not mics:
         return []
+    from .analyze import SourceCache
     links = [(src, load_link(project, src)) for src in project.sources]
+    looked = any(SourceCache(project, src).p("mic.json").is_file() for src in project.sources)
     out = ["| audio file | clip | clip starts at (in the audio file) | confidence | transcribed from |", "|---|---|---|---|---|"]
     for m in mics:
         rows = [(src, ln) for src, ln in links if ln.mic == str(m)]
-        if not rows:
+        if not rows and not looked:
+            out.append(f"| {m.name} | | | not lined up yet: nothing has been transcribed | |")
+        elif not rows:
             out.append(f"| {m.name} | none | | no clip matches it | |")
         for src, ln in rows:
             out.append(f"| {m.name} | {src.id} {src.name} | {ln.offset:.3f} s | {ln.confidence} "

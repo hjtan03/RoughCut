@@ -189,6 +189,11 @@ def stage_transcript(project: Project, src: Source, feat: audio_mod.AudioFeature
     s = project.workspace.settings
     cache = SourceCache(project, src)
     tjson = cache.p("transcript.json")
+    if not src.info.has_audio or not transcribe or s.transcriber == "none":
+        # Nothing will be transcribed, and the transcript is all a separate mic is used for so far:
+        # do not read and line up every audio file in the footage folder for nothing.
+        cached = _read_transcript(tjson) if not force else None
+        return (cached[0], None) if cached else (tr.Transcript(), None)
     want = _transcript_params(s, src)
     # An external mic's recording of this clip, if there is one and it is the cleaner of the two.
     link = micsync.link_source(project, src, feat, force)
@@ -198,8 +203,6 @@ def stage_transcript(project: Project, src: Source, feat: audio_mod.AudioFeature
     vad_speech = audio_mod.intervals(feat.vad, min_len_s=0.2, merge_gap_s=0.3)
     speech_seconds = sum(e - b for b, e in vad_speech)
     cached = _read_transcript(tjson) if not force else None
-    if not src.info.has_audio or not transcribe or s.transcriber == "none":
-        return (cached[0], None) if cached else (tr.Transcript(), None)
     if cached:
         transcript, made_with = cached
         recorded = old_params.get("transcript") == want

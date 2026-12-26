@@ -5,6 +5,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import micsync
 from .config import Workspace
 from .project import Project
 
@@ -80,6 +81,11 @@ def report(ws: Workspace) -> CacheReport:
             rep.projects[d.name] = (sum(sizes[k] for k in mine), len(mine))
             for k in mine:
                 used[k] = used.get(k, 0) + 1
+            try:                          # a separate mic's audio belongs to the project whose footage holds it
+                for k in micsync.cache_names(Project.load(ws, d.name)):
+                    used.setdefault(k, 1)
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
     rep.shared = sum(sizes[k] * (n - 1) for k, n in used.items() if n > 1)
     orphans = [k for k in sizes if k not in used]
     rep.unused = (sum(sizes[k] for k in orphans), len(orphans))

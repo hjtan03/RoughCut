@@ -425,6 +425,7 @@ def selftest(footage: tuple[Path, ...], from_project: str | None) -> None:
 def clean(everything: bool, show: bool) -> None:
     """Free disk space: preview/reel render caches (and with --all, unused analysis)."""
     import shutil
+    from . import micsync
     from .project import Project
     ws = _ws()
     if show:
@@ -446,7 +447,8 @@ def clean(everything: bool, show: bool) -> None:
         used = set()
         for d in ws.projects_dir.iterdir() if ws.projects_dir.is_dir() else []:
             if (d / "project.json").is_file():
-                used |= {s.key for s in Project.load(ws, d.name).sources}
+                proj = Project.load(ws, d.name)
+                used |= {s.key for s in proj.sources} | micsync.cache_names(proj)
         for d in ws.cache_dir.iterdir():
             if d.is_dir() and d.name not in ("preview_segments", "reel_segments") and d.name not in used:
                 rm(d)

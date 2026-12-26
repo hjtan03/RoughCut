@@ -293,3 +293,44 @@ def test_no_audio_files_changes_nothing_and_sync_can_be_turned_off(tmp_path, mic
     toml.write_text(toml.read_text().replace("mic_sync = false", "mic_sync = true"))
     rc(ws, "ingest", "p", "--no-proxy")
     assert Path(link_of(ws)["mic"]).name == "REC001.wav"
+
+
+@needs_ffmpeg
+def test_nothing_is_lined_up_when_nothing_will_be_transcribed(tmp_path, mic):
+    """`ingest --no-transcribe` (and selftest, and transcriber = "none") read and correlated every
+    audio file in the footage folder, then said "transcribed from the mic" about a clip that has no
+    transcript at all."""
+    footage, ws = workspace(tmp_path)
+    film(footage / "a.mp4", clip_from(mic, 17.3, 8), tmp_path)
+    write_wav(footage / "REC001.wav", mic[:SR * 40])
+    rc(ws, "new", "p", footage)
+    rc(ws, "ingest", "p", "--no-proxy", "--no-transcribe")
+    assert not list((ws / ".cache").glob("mic-*")) and not list((ws / ".cache").glob("*/mic.json"))
+    out = rc(ws, "mics", "p")
+    assert "REC001.wav" in out and "not lined up yet: nothing has been transcribed" in out
+    assert "transcribed from the" not in out and "no clip matches it" not in out
+
+    sidecar(footage / "a.mp4")
+    rc(ws, "ingest", "p", "--no-proxy")                                              # now it is wanted
+    assert Path(link_of(ws)["mic"]).name == "REC001.wav"
+
+
+@needs_ffmpeg
+def test_the_mic_cache_belongs_to_the_project_whose_footage_holds_the_file(tmp_path, mic):
+    """`clean --cache` listed the mic's audio as "analysis of 1 file no project uses" and
+    `clean --all` deleted it, so the next ingest read the whole recording again."""
+    footage, ws = workspace(tmp_path)
+    sidecar(film(footage / "a.mp4", clip_from(mic, 17.3, 8), tmp_path))
+    write_wav(footage / "REC001.wav", mic[:SR * 40])
+    rc(ws, "new", "p", footage)
+    rc(ws, "ingest", "p", "--no-proxy")
+    kept = [p.name for p in (ws / ".cache").glob("mic-*")]
+    assert len(kept) == 1
+    assert "no project uses" not in rc(ws, "clean", "--cache")
+    rc(ws, "clean", "--all")
+    assert [p.name for p in (ws / ".cache").glob("mic-*")] == kept
+
+    (footage / "REC001.wav").unlink()                                                # the recording is gone:
+    assert "analysis of 1 file no project uses" in rc(ws, "clean", "--cache")        # now it really is unused
+    rc(ws, "clean", "--all")
+    assert not list((ws / ".cache").glob("mic-*"))

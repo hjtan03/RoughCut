@@ -37,6 +37,7 @@ EXTRA_KEYS: dict[str, str] = {
     "structure.teaser": "true/false: open with a teaser of the best moments",
     "structure.length_min": "target length of the finished vlog (minutes)",
     "music.gain_db": "music level under talking (dB)",
+    "audio.dialogue_lufs": "loudness dialogue is levelled to, per clip (LUFS, default -16)",
 }
 
 SETTINGS_MAP = {
@@ -45,6 +46,7 @@ SETTINGS_MAP = {
     "tighten.pause_keep": "pause_keep",
     "captions.max_words": "captions_max_words",
     "pacing.broll_max": "broll_max",
+    "audio.dialogue_lufs": "loudness_target",
 }
 
 

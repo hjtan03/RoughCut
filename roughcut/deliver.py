@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .analyze import SourceCache
 from .build import Black, Piece, Timeline
-from .media import h264_args, run
+from .media import concat_line, h264_args, run
 from .timebase import fmt_seconds
 
 log = logging.getLogger("roughcut")
@@ -75,6 +75,17 @@ def _segment_key(*parts) -> str:
     return hashlib.sha1(json.dumps(parts, default=str).encode()).hexdigest()[:16]
 
 
+def _media_stamp(path: Path) -> tuple[str, int, int]:
+    """The file a segment is rendered from, for its cache key: path, size and modified time. The
+    path alone is not enough: a source replaced on disk, or a proxy made again at another size,
+    keeps its path, and the old segments would be served for the new picture."""
+    try:
+        st = path.stat()
+        return (str(path), st.st_size, st.st_mtime_ns)
+    except OSError:
+        return (str(path), -1, -1)
+
+
 def render_preview(project, tl: Timeline, out: Path, height: int = 540, encoder: str = "auto") -> Path:
     """Low-res render of the whole edit, including punch-ins, volume changes, black beats and labels.
     Segments are cached by content, so after a small plan change only the changed pieces re-render."""
@@ -98,7 +109,7 @@ def render_preview(project, tl: Timeline, out: Path, height: int = 540, encoder:
         pc: Piece = el
         cache = SourceCache(project, pc.src)
         src = cache.proxy or Path(pc.src.path)
-        key = _segment_key("piece", str(src), pc.src_in, el.tl_dur, pc.scale, pc.volume_db, rate, width, height,
+        key = _segment_key("piece", _media_stamp(src), pc.src_in, el.tl_dur, pc.scale, pc.volume_db, rate, width, height,
                            SEG_VERSION)
         f = seg_dir / f"{key}.mov"
         if not f.is_file():
@@ -124,7 +135,7 @@ def render_preview(project, tl: Timeline, out: Path, height: int = 540, encoder:
 
     with tempfile.TemporaryDirectory(prefix="roughcut_preview_") as tmp:
         lst = Path(tmp) / "list.txt"
-        lst.write_text("\n".join(f"file '{p.as_posix()}'" for p in segs))
+        lst.write_text("\n".join(concat_line(p) for p in segs))
         base = Path(tmp) / "base.mov"
         run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", str(base)])
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -235,7 +246,9 @@ def render_cut_reel(project, tl: Timeline, out: Path, height: int = 360, encoder
             break
         cache = SourceCache(project, src)
         video = cache.proxy or Path(src.path)
-        key = _segment_key("reel", str(video), a, b, width, height, SEG_VERSION, "pil-labels-5")
+        # The clip id is part of the key because it is drawn into the picture: the same file can be
+        # C003 in one project and C007 in another, and the cache is shared by the whole workspace.
+        key = _segment_key("reel", _media_stamp(video), src.id, a, b, width, height, SEG_VERSION, "pil-labels-5")
         f = seg_dir / f"{key}.mov"
         if not f.is_file():
             n = max(1, int(round((b - a) * REEL_FPS)))
@@ -275,7 +288,7 @@ def render_cut_reel(project, tl: Timeline, out: Path, height: int = 360, encoder
         total += b - a
     with tempfile.TemporaryDirectory(prefix="roughcut_reel_") as tmp:
         lst = Path(tmp) / "list.txt"
-        lst.write_text("\n".join(f"file '{p.as_posix()}'" for p in segs))
+        lst.write_text("\n".join(concat_line(p) for p in segs))
         out.parent.mkdir(parents=True, exist_ok=True)
         run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(lst), "-c:v", "copy",
              "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(out)])

@@ -108,6 +108,7 @@ class Settings:
     sliver: float = 0.20                # source left before/after a camera cut that is trimmed off
     fillers: list[str] = field(default_factory=lambda: list(DEFAULT_FILLERS))
     filler_min_confidence: float = 0.50
+    audio_fillers: bool = True          # also cut "ummm"s the recogniser left out (steady voice, no word on it)
 
     # --- dialogue loudness ---
     normalize_loudness: bool = True     # one gain per clip so talking lands near the target
@@ -181,6 +182,8 @@ whisper_model = "large-v3-turbo"
 # Pause tightening inside talking shots
 min_pause = 0.45
 pause_keep = 0.12
+# Also cut "ummm"s the transcript left out (steady voice with no word on it). Each one is listed in report.md.
+audio_fillers = true
 
 # Dialogue loudness: one gain per clip so talking lands near the target (LUFS, speech only)
 normalize_loudness = true

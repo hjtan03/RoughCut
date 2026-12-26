@@ -36,6 +36,7 @@ class Analysis:
     loud: list[tuple[float, float, float]] = field(default_factory=list)
     shots: list[Shot] = field(default_factory=list)
     speech_level: float = -30.0
+    hums: list[tuple[float, float, float]] = field(default_factory=list)   # steady voiced stretches (start, end, Hz)
     speech_lufs: float | None = None     # BS.1770 integrated loudness of the talking; None = no speech to measure
     true_peak: float | None = None       # dBTP of the whole clip's audio; None = unknown or silent
     params: dict = field(default_factory=dict)
@@ -74,7 +75,7 @@ class Analysis:
         return {
             "version": ANALYSIS_VERSION, "duration": self.duration, "speech": self.speech,
             "loud": self.loud, "shots": [s.to_list() for s in self.shots],
-            "speech_level": self.speech_level, "speech_lufs": self.speech_lufs,
+            "speech_level": self.speech_level, "hums": self.hums, "speech_lufs": self.speech_lufs,
             "true_peak": self.true_peak, "params": self.params,
         }
 
@@ -172,12 +173,15 @@ def stage_transcript(project: Project, src: Source, feat: audio_mod.AudioFeature
         return (cached[0], None) if cached else (tr.Transcript(), None)
     if cached:
         transcript, made_with = cached
-        if old_params.get("transcript") == want:
-            return transcript, None
-        if made_with == want:
-            # Transcribed by a run that stopped before the clip was finished (Ctrl-C, or a later stage
-            # failed): analysis.json never recorded it. Keep it; this is the most expensive stage.
-            return transcript, want
+        recorded = old_params.get("transcript") == want
+        if recorded or made_with == want:
+            if transcript.refit < tr.REFIT_VERSION:
+                # Transcribed before word times were re-fitted to the audio: do that now, no re-transcription.
+                _refit(src, transcript, feat)
+                cachefile.write_json(tjson, {**transcript.to_dict(), "params": want})
+            # Not recorded: transcribed by a run that stopped before the clip was finished (Ctrl-C, or a
+            # later stage failed), so analysis.json never noted it. Keep it; this is the most expensive stage.
+            return transcript, (None if recorded else want)
     if want["transcriber"] == "sidecar" and not tr.sidecar_path(Path(src.path)).is_file():
         transcript = tr.Transcript(backend="sidecar")
     elif speech_seconds < 0.5 and want["transcriber"] != "sidecar":
@@ -185,9 +189,16 @@ def stage_transcript(project: Project, src: Source, feat: audio_mod.AudioFeature
     else:
         log.info("  %s: transcribing %.0f s of speech (%s)", src.id, speech_seconds, want["transcriber"])
         transcript = tr.clean(tr.transcribe(cache.p("audio16k.wav"), Path(src.path), s), vad_speech)
+    _refit(src, transcript, feat)
     # The transcript carries what it was made with, so it stands on its own if this run stops here.
     cachefile.write_json(tjson, {**transcript.to_dict(), "params": want})
     return transcript, want
+
+
+def _refit(src: Source, transcript: tr.Transcript, feat: audio_mod.AudioFeatures) -> None:
+    for w, start, end in tr.refit_words(transcript, feat):
+        log.info("  %s: \"%s\" %.2f–%.2f s held %.1f s of silence; now %.2f–%.2f s", src.id, w.text, start, end,
+                 (end - start) - (w.end - w.start), w.start, w.end)
 
 
 def _proxy_height(cache: "SourceCache") -> int | None:
@@ -245,6 +256,14 @@ def stage_picture(project: Project, src: Source, old: dict, force: bool = False,
     return shots, pic_params
 
 
+def measure_hums(project: Project, src: Source, feat: audio_mod.AudioFeatures) -> list[tuple[float, float, float]]:
+    """Steady voiced stretches in a source ("ummm"), from its cached analysis audio."""
+    wav = SourceCache(project, src).p("audio16k.wav")
+    if not src.info.has_audio or not wav.is_file():
+        return []
+    return audio_mod.find_hums(audio_mod.read_wav(wav), feat)
+
+
 def measure_speech_lufs(project: Project, src: Source, transcript: tr.Transcript,
                         vad_speech: list[tuple[float, float]]) -> float | None:
     """Loudness of the talking in a source, from its cached analysis audio. None if nobody talks
@@ -266,7 +285,7 @@ def finalize(project: Project, src: Source, feat: audio_mod.AudioFeatures, trans
     analysis = Analysis(
         duration=src.info.duration, transcript=transcript, speech=speech,
         loud=audio_mod.loud_events(feat, transcript.spans) if src.info.has_audio else [],
-        shots=shots, speech_level=round(feat.speech_level(), 1),
+        shots=shots, speech_level=round(feat.speech_level(), 1), hums=measure_hums(project, src, feat),
         speech_lufs=measure_speech_lufs(project, src, transcript, speech),
         true_peak=measure_true_peak(src), params=params,
     )
@@ -314,11 +333,16 @@ def load_analysis(project: Project, src: Source) -> Analysis:
     if "true_peak" not in d:
         d["true_peak"] = measure_true_peak(src)
         cachefile.write_json(meta, d)
+    if "hums" not in d:
+        # Analysed before steady voiced stretches were looked for: add them from the cached audio.
+        d["hums"] = measure_hums(project, src, load_audio(project, src))
+        cachefile.write_json(meta, d)
     return Analysis(
         duration=d["duration"], transcript=transcript,
         speech=speech, loud=[tuple(x) for x in d.get("loud", [])],
         shots=[Shot.from_list(v) for v in d.get("shots", [])], speech_level=d.get("speech_level", -30.0),
-        speech_lufs=d.get("speech_lufs"), true_peak=d.get("true_peak"), params=d.get("params", {}),
+        hums=[tuple(x) for x in d.get("hums", [])], speech_lufs=d.get("speech_lufs"), true_peak=d.get("true_peak"),
+        params=d.get("params", {}),
     )
 
 

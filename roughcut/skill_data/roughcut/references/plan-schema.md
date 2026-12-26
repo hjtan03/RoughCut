@@ -36,7 +36,7 @@ in Resolve and the report). Optional:
 
 | key | default | meaning |
 |---|---|---|
-| `tighten` | on if the range has speech | remove pauses ≥ `min_pause` and "um/uh" inside the range; dead air before the first / after the last word. Laughs and loud reactions are kept. Set `false` to keep a range exactly (a moment that needs its silence). |
+| `tighten` | on if the range has speech | remove pauses ≥ `min_pause` and "um/uh" inside the range (also ones the transcript missed, shown as `~ filler?` in footage.md); dead air before the first / after the last word. Laughs and loud reactions are kept. Set `false` to keep a range exactly (a moment that needs its silence). |
 | `punch` | `"auto"` | `"auto"`: jump cuts inside talking alternate 100% / punch scale (taste `punch.scale`, default 1.12). A number (1.0–2.0) scales the whole item. `"none"`: never. |
 | `volume_db` | unchanged | a dB change, or `"mute"` (copyrighted music in the room, wind). Clips with talking are already levelled to the dialogue target automatically; a dB change here is added on top of that. |
 | `review` | | becomes a REVIEW marker: anything you're unsure about. |

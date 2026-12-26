@@ -93,7 +93,9 @@ the start of the timeline. `report.md` in the same folder lists anything to chec
 ## What the build guarantees
 
 - Cuts land on the quietest frame near the requested time, never inside a word.
-- Pauses ≥ 0.45 s and true fillers (um, uh, er, hmm) inside talking are removed; laughs and other
+- Pauses ≥ 0.45 s and true fillers (um, uh, er, hmm) inside talking are removed, including "ummm"s the
+  transcript left out (a steady voice with no word on it; `audio_fillers`). `report.md` lists every
+  filler that was cut with its source time and timecode, and marks any it was not sure about; laughs and other
   loud reactions are kept. Words like "like" or "you know" are never auto-removed.
 - A range that crosses a camera cut inside a file is split there; slivers of the neighbouring shot
   and camera flashes never get through; a cut edge within a frame of a camera cut snaps onto it.

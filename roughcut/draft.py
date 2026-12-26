@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from rapidfuzz import fuzz
 
 from .analyze import Analysis, analysis_error, load_analysis
+from .broll import candidates
 from .config import Settings
 from .pack import utterances
 from .plan import SCHEMA
@@ -174,27 +175,24 @@ def draft(project: Project) -> dict:
             block.append(t)
         flush()
 
-        # B-roll: shots (or parts of shots) without speech.
-        for shot in a.shots:
-            talk = [w for w in a.words if w.end > shot.start and w.start < shot.end]
-            free = _free_spans(shot.start, shot.end, talk)
-            # Inside a talking shot, only a long silent stretch is worth using as b-roll.
-            min_len = s.broll_min if not talk else max(3.0, s.broll_min)
-            for f0, f1 in free:
-                length = f1 - f0
-                if length < min_len:
-                    continue
-                if shot.luma < s.dark_luma:
-                    rejected.append({"clip": src.id, "in": round(f0, 2), "out": round(f1, 2),
-                                     "reason": f"very dark shot (brightness {shot.luma:.0f})"})
-                    continue
+        # B-roll: shots (or parts of shots) without speech; inside each, the best-looking window.
+        for cand in candidates(project, src, a):
+            shot, f0, f1, length = cand.shot, cand.start, cand.end, cand.length
+            if shot.luma < s.dark_luma:
+                rejected.append({"clip": src.id, "in": round(f0, 2), "out": round(f1, 2),
+                                 "reason": f"very dark shot (brightness {shot.luma:.0f})"})
+                continue
+            why = f"b-roll ({length:.1f}s shot, {'moving' if shot.motion >= 2 else 'still'})"
+            if cand.best is not None:
+                start, take = cand.best.start, cand.best.end - cand.best.start
+                why += f" · {cand.best.text()}"
+            else:                                    # no picture measurements: as before
                 take = min(s.broll_max, length)
                 start = f0 + 0.35 * (length - take)  # skip the shaky start of a shot
-                clip_items.append({"clip": src.id, "in": round(start, 2), "out": round(start + take, 2),
-                                   "why": f"b-roll ({length:.1f}s shot, {'moving' if shot.motion >= 2 else 'still'})"})
-                if length - take > 6:
-                    rejected.append({"clip": src.id, "in": round(f0, 2), "out": round(f1, 2),
-                                     "reason": f"long shot trimmed to {take:.1f}s"})
+            clip_items.append({"clip": src.id, "in": round(start, 2), "out": round(start + take, 2), "why": why})
+            if length - take > 6:
+                rejected.append({"clip": src.id, "in": round(f0, 2), "out": round(f1, 2),
+                                 "reason": f"long shot trimmed to {take:.1f}s"})
         clip_items.sort(key=lambda it: it["in"])
         items += _dedupe(clip_items)
     return {
@@ -206,18 +204,6 @@ def draft(project: Project) -> dict:
         "labels": [],
         "rejected": rejected,
     }
-
-
-def _free_spans(a: float, b: float, words: list[Word], pad: float = 0.6) -> list[tuple[float, float]]:
-    spans = []
-    cur = a
-    for w in sorted(words, key=lambda w: w.start):
-        if w.start - pad > cur:
-            spans.append((cur, w.start - pad))
-        cur = max(cur, w.end + pad)
-    if b > cur:
-        spans.append((cur, b))
-    return spans
 
 
 def _dedupe(items: list[dict]) -> list[dict]:

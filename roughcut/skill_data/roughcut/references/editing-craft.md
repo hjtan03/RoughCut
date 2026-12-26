@@ -39,6 +39,10 @@ notes) always wins over this file.
 
 ## Cut points
 
+- `footage.md` lists each stretch nobody talks over as `b-roll a–b: best c–d · sharp · steady ·
+  exposure · smooth · score` (0–100, higher is better). Start from the `best` window; pass over
+  stretches with low `steady` (handheld shake) or low `sharp` unless the moment matters more than the
+  picture. Scores compare well within a clip; across clips `sharp` depends on the subject, so still look.
 - Cut b-roll on motion (mid-pan, someone moving through frame) or on a stable frame; avoid the
   first 0.3 s of a shot (shaky start).
 - Use footage that starts/ends with a whip pan or a hand covering the lens as natural transitions:

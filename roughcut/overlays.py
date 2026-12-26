@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import shutil
 import subprocess
 import tempfile
 from fractions import Fraction
@@ -17,7 +18,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-from .fonts import emoji_font_path, load_font, split_emoji
+from .fonts import emoji_font_path, find_font, load_font, split_emoji
 from .media import concat_line, run
 
 log = logging.getLogger("roughcut")
@@ -276,7 +277,11 @@ def render_label(text: str, style: str | dict, out_dir: Path, rate: Fraction, wi
                  n_frames: int, taste_styles: dict | None = None) -> Path:
     """Render one label to `out_dir/label_<hash>.mov` (ProRes 4444 + alpha). Cached by content."""
     st = resolve_style(style, taste_styles)
-    key = hashlib.sha1(json.dumps([text, st, str(rate), width, height, n_frames], sort_keys=True).encode()).hexdigest()[:12]
+    # The font file that will really be drawn is part of the key: a label made with a fallback
+    # because the font was missing must be made again once the font is installed.
+    font_file = Path(find_font(st["font"]) or find_font(None) or "builtin").name
+    key = hashlib.sha1(json.dumps([text, st, str(rate), width, height, n_frames, font_file],
+                                  sort_keys=True).encode()).hexdigest()[:12]
     out_dir.mkdir(parents=True, exist_ok=True)
     slug = "".join(ch for ch in text.lower() if ch.isalnum() or ch == " ").strip().replace(" ", "-")[:28] or "label"
     mov = out_dir / f"label_{slug}_{key}.mov"
@@ -295,11 +300,19 @@ def render_label(text: str, style: str | dict, out_dir: Path, rate: Fraction, wi
         lines.append(concat_line(tmpd / f"f{len(frames) - 1:04d}.png"))
         (tmpd / "list.txt").write_text("\n".join(lines))
         full = max(frames, key=lambda p: p[1])[0]
-        full.save(png)
-        run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(tmpd / "list.txt"),
-             "-r", f"{rate.numerator}/{rate.denominator}", "-frames:v", str(n_frames),
-             "-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le", "-vendor", "apl0",
-             "-qscale:v", "9", str(mov)])
+        # Both files appear under their final names only when complete (the .png last), so a render
+        # that was interrupted is never mistaken for a cached label.
+        part = mov.with_name(mov.stem + ".part.mov")
+        try:
+            run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(tmpd / "list.txt"),
+                 "-r", f"{rate.numerator}/{rate.denominator}", "-frames:v", str(n_frames),
+                 "-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le", "-vendor", "apl0",
+                 "-qscale:v", "9", str(part)])
+            part.replace(mov)
+        finally:
+            part.unlink(missing_ok=True)
+        full.save(tmpd / "full.png")
+        shutil.move(str(tmpd / "full.png"), png)
     return mov
 
 
@@ -314,8 +327,6 @@ def render_all(tl, out_dir: Path, taste_styles: dict | None = None) -> list[str]
 
 
 def missing_fonts(tl, taste_styles: dict | None = None) -> list[str]:
-    from .fonts import find_font
-
     out = []
     for ov in tl.overlays:
         try:

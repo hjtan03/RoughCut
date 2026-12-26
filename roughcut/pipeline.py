@@ -201,6 +201,8 @@ def build(proj: Project, plan_path: Path | None = None, preview: bool | None = N
         log.info("rendering preview (%s)…", fmt_seconds(tl.duration))
         outputs["preview"] = deliver.render_preview(proj, tl, out / f"{slug}_preview.mp4", encoder=s.video_encoder)
     unused = deliver.unused_ranges(proj, tl)
+    for src, why in deliver.unusable_sources(proj):
+        log.warning("%s (%s) is in neither the edit nor the left-out reel: %s", src.id, src.name, why)
     if reel if reel is not None else s.cut_reel:
         log.info("rendering left-out reel…")
         outputs["reel"] = deliver.render_cut_reel(proj, tl, out / f"{slug}_left_out.mp4", encoder=s.video_encoder)

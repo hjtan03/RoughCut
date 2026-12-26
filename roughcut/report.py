@@ -182,5 +182,12 @@ def write_report(project, tl: Timeline, path: Path, outputs: dict[str, Path | No
         if len(unused) > 80:
             L.append(f"- … and {len(unused) - 80} more")
         L.append("")
+    from .deliver import unusable_sources
+    unusable = unusable_sources(project)
+    if unusable:
+        L += ["## Not in the edit or the reel", "",
+              "These clips could not be used at all, so they are not in the left-out reel either.", ""]
+        L += [f"- {src.id} ({src.name}): {why}" for src, why in unusable]
+        L.append("")
     path.write_text("\n".join(L))
     return path

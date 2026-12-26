@@ -338,6 +338,24 @@ def finalize(project: Project, src: Source, feat: audio_mod.AudioFeatures, trans
     return analysis
 
 
+def up_to_date(project: Project, src: Source, old: dict) -> bool:
+    """True when the clip's analysis.json already says everything finalize() would work out again:
+    it has every measurement, it is for the clip's current length, and nothing it was put together
+    from (audio, transcript, shots) has been written since. Then a re-run has nothing to do for this
+    clip, and must not read its audio three more times to find that out."""
+    if not old or any(k not in old for k in ("hums", "speech_lufs", "true_peak")):
+        return False
+    if abs(float(old.get("duration", -1.0)) - src.info.duration) > 1e-6:
+        return False
+    cache = SourceCache(project, src)
+    try:
+        done = cache.p("analysis.json").stat().st_mtime_ns
+    except OSError:
+        return False
+    parts = [cache.p(n) for n in ("audio16k.wav", "audio.npz", "transcript.json", "shots.json", "picture.npz")]
+    return all(p.stat().st_mtime_ns <= done for p in parts if p.is_file())
+
+
 def ingest_source(project: Project, src: Source, *, force: bool = False, transcribe: bool = True,
                   proxy: bool = True) -> Analysis:
     """All stages for one source, in order (see pipeline.ingest for the parallel version)."""

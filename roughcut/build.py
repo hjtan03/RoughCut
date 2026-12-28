@@ -202,7 +202,10 @@ class Builder:
                  punch_scale: float | None = None):
         self.p = project
         self.plan = plan
-        self.s = settings or project.workspace.settings
+        if settings is None:
+            from .taste import settings_for
+            settings = settings_for(project)
+        self.s = settings
         self.punch_scale = punch_scale or self.s.punch_scale
         self._analysis: dict[str, Analysis] = {}
         self._audio: dict[str, AudioFeatures] = {}

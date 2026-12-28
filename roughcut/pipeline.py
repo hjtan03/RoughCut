@@ -1,6 +1,7 @@
 """High-level operations shared by the CLI and tests."""
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import os
@@ -103,12 +104,8 @@ def ingest(proj: Project, force: bool = False, transcribe: bool = True, proxy: b
     from .analyze import (SourceCache, _old_meta, finalize, load_quality, one_line, record_error, stage_audio,
                           stage_picture, stage_transcript)
 
-    if transcribe and proj.workspace.settings.transcriber != "none":
-        backend = tr.pick_backend(proj.workspace.settings)
-        if backend == "missing":
-            raise tr.TranscriberUnavailable(
-                "No transcription backend installed. On Apple Silicon: `pip install 'roughcut[mlx]'`; "
-                "otherwise `pip install 'roughcut[whisper]'`. Or run with --no-transcribe.")
+    if transcribe:
+        tr.check_backend(proj.workspace.settings)
     failed: dict[str, str] = {}
     refresh_changed(proj, failed)
     for sid, reason in failed.items():      # replaced by a file that cannot be read: skipped like any bad clip
@@ -148,7 +145,13 @@ def ingest(proj: Project, force: bool = False, transcribe: bool = True, proxy: b
                 if stats is not None:
                     key = "cached" if tp is None and pp is None and olds[src.id] else "analysed"
                     stats[key] = stats.get(key, 0) + 1
+            except tr.TranscriberUnavailable:
+                raise                           # not this clip's fault, and the same for every clip after it
             except Exception as e:  # noqa: BLE001 - one bad clip must not take down the project
+                if isinstance(e, OSError) and e.errno == errno.ENOSPC:
+                    raise RuntimeError(f"The disk is full ({e.filename or proj.workspace.cache_dir}). Free some space "
+                                       f"(`roughcut clean --cache` shows what the cache holds) and run ingest again; "
+                                       "finished clips are kept.") from e
                 failed[src.id] = one_line(e)
                 record_error(proj, src, failed[src.id])
                 log.warning("  %s %s: skipped, could not be analysed (%s)", src.id, src.name, failed[src.id])

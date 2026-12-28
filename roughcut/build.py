@@ -202,7 +202,10 @@ class Builder:
                  punch_scale: float | None = None):
         self.p = project
         self.plan = plan
-        self.s = settings or project.workspace.settings
+        if settings is None:
+            from .taste import settings_for
+            settings = settings_for(project)
+        self.s = settings
         self.punch_scale = punch_scale or self.s.punch_scale
         self._analysis: dict[str, Analysis] = {}
         self._audio: dict[str, AudioFeatures] = {}
@@ -389,6 +392,11 @@ class Builder:
                     f"item {it.number}: {edge} point {t:.2f}s was inside \"{w.text}\"; moved to {new:.2f}s "
                     f"({'before' if before else 'after'} the word)")
                 return new
+            # A point within 30 ms inside a word's edge is on that edge (word times are no finer),
+            # and must be looked at from there: from just inside, the word it sits in is neither
+            # the one before nor the one after, and the search would run into it.
+            t = next((w.start for w in words if w.start < t <= w.start + 0.03),
+                     next((w.end for w in words if w.end - 0.03 <= t < w.end), t))
             prv, nxt = gap_around(t)
             lo, hi = max(prv, t - win), min(nxt, t + win)
             if edge == "in" and nxt - t < win + self.s.lead_in:      # keep a breath before the first word

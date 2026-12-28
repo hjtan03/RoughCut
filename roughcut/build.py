@@ -149,6 +149,17 @@ class FillerCheck:
 
 
 @dataclass
+class LeftOutLine:
+    """A transcript line dropped as "nobody spoke here", inside a range the plan asked for."""
+    clip: str
+    start: float
+    end: float
+    text: str
+    reason: str
+    fate: str       # what the edit did with that stretch: "kept", "partly cut" or "cut"
+
+
+@dataclass
 class Timeline:
     title: str
     rate: Fraction
@@ -161,6 +172,7 @@ class Timeline:
     markers: list[MarkerCue] = field(default_factory=list)
     removed: list[Removed] = field(default_factory=list)
     filler_checks: list[FillerCheck] = field(default_factory=list)
+    left_out_lines: list[LeftOutLine] = field(default_factory=list)
     gains: dict[str, ClipGain] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
@@ -252,6 +264,7 @@ class Builder:
         self._markers(tl)
         self._captions(tl)
         self._music(tl)
+        self._left_out_lines(tl)
         if tl.errors:
             raise BuildError(tl.errors)
         hdr = sorted({f"{p.clip} ({p.src.info.hdr})" for p in tl.pieces if p.src.info.hdr})
@@ -260,6 +273,26 @@ class Builder:
                                "look washed out there; the timeline itself is unaffected. In Resolve, turn on colour "
                                "management (or add a colour space transform) for these clips.")
         return tl
+
+    def _left_out_lines(self, tl: Timeline) -> None:
+        """Dropped transcript lines that touched the edit. The build took those stretches for silence:
+        it may have tightened them away, and they have no caption."""
+        asked: dict[str, list[tuple[float, float]]] = {}
+        for it in self.plan.items:
+            if isinstance(it, ClipItem):
+                asked.setdefault(self.p.source(it.clip).id, []).append((it.tin, it.tout))
+        for clip, ranges in asked.items():
+            kept = [(p.src_in, p.src_out) for p in tl.pieces if p.clip == clip]
+            for d in self.analysis(self.p.source(clip)).transcript.dropped or []:
+                if not any(d.start < b and a < d.end for a, b in ranges + kept):
+                    continue
+                shown, upto = 0.0, d.start
+                for a, b in sorted(kept):           # pieces of one clip can overlap: count each moment once
+                    a, b = max(a, upto), min(b, d.end)
+                    if b > a:
+                        shown, upto = shown + b - a, b
+                fate = "cut" if shown < 0.05 else ("kept" if shown > d.end - d.start - 0.05 else "partly cut")
+                tl.left_out_lines.append(LeftOutLine(clip, d.start, d.end, d.text, d.reason, fate))
 
     def _timeline_rate(self) -> Fraction:
         want = self.plan.fps or self.s.timeline_fps

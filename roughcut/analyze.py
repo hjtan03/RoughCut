@@ -203,7 +203,10 @@ def stage_transcript(project: Project, src: Source, feat: audio_mod.AudioFeature
     if cached:
         transcript, made_with = cached
         recorded = old_params.get("transcript") == want
-        if recorded or made_with == want:
+        # What the transcript says it was made with decides. analysis.json only speaks for transcripts
+        # written before they carried that: it can be a run behind (see below), and then it would
+        # vouch for a transcript made with other settings by a run that stopped half way.
+        if made_with == want if made_with is not None else recorded:
             if transcript.refit < tr.REFIT_VERSION:
                 # Transcribed before word times were re-fitted to the audio: do that now, no re-transcription.
                 _refit(src, transcript, feat)

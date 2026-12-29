@@ -51,6 +51,7 @@ class Quality:
     dx: np.ndarray          # global motion, % of frame width per second
     dy: np.ndarray
     sure: np.ndarray        # phase-correlation response 0..1 (low = no texture to track)
+    basis: str = ""         # the picture it was measured from ("proxy 540", "original"); "" = not recorded
 
     @property
     def n(self) -> int:
@@ -115,7 +116,8 @@ def measure(path: Path) -> Quality:
 
 def save(q: Quality, path: Path) -> None:
     tmp = path.with_name(path.name + ".tmp.npz")
-    np.savez_compressed(tmp, version=VERSION, fps=q.fps, sharp=q.sharp, bad=q.bad, dx=q.dx, dy=q.dy, sure=q.sure)
+    np.savez_compressed(tmp, version=VERSION, fps=q.fps, sharp=q.sharp, bad=q.bad, dx=q.dx, dy=q.dy, sure=q.sure,
+                        basis=q.basis)
     tmp.replace(path)
 
 
@@ -125,7 +127,8 @@ def load(path: Path) -> Quality | None:
         with np.load(path) as d:
             if int(d["version"]) != VERSION:
                 return None
-            return Quality(float(d["fps"]), d["sharp"], d["bad"], d["dx"], d["dy"], d["sure"])
+            return Quality(float(d["fps"]), d["sharp"], d["bad"], d["dx"], d["dy"], d["sure"],
+                           str(d["basis"]) if "basis" in d else "")
     except (OSError, ValueError, KeyError, EOFError):
         return None
 

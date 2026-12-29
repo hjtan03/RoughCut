@@ -229,7 +229,10 @@ def checklist(tl: Timeline, clips: list[Source], out: Path, fcpxml_name: str, st
             f"(ends before {tc(ov.tl_start + ov.tl_dur)}). It is a separate clip you can move."
         )
     for mk in tl.markers:
-        L.append(f"- [ ] Marker “{mk.note}” at {tc(mk.tl_frame)} (Markers index, or the flag on the clip).")
+        L.append(
+            f"- [ ] Marker “{mk.note}” at {tc(mk.tl_frame)}: Resolve is reported to drop markers from an FCPXML, so "
+            "expect **none** in the Markers index. If it is there, tell Claude: that is good news."
+        )
     L += [
         "",
         "## Whole timeline",

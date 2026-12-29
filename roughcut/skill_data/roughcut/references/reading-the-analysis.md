@@ -131,10 +131,10 @@ Read it top to bottom before telling the user the build is ready.
   item around it.
 - **`### Possible fillers left in`**: a steady "uhh" inside a word that lasts much longer than its
   letters. It was **not** cut, and each one has a `REVIEW: possible filler inside "so" (C004
-  12.10–12.62s), left in` marker in the timeline. List them for the user with the others.
-- **REVIEW markers** in the timeline come from two places: the `review` key you wrote on a plan item,
-  and the possible fillers above. Tell the user the total and that Resolve's marker index jumps
-  between them.
+  12.10–12.62s), left in` line under "Markers". List them for the user with the others.
+- **REVIEW notes** (under `## Markers`) come from two places: the `review` key you wrote on a plan item,
+  and the possible fillers above. Tell the user the total and give them the timecodes: Resolve drops
+  markers when it imports an FCPXML, so nothing on the timeline points at them.
 - **`## Tightened`** opens with `Removed inside the kept ranges: fillers 3.6s, …`: seconds removed
   by kind (fillers, pauses, dead air before the first or after the last word of an item).
 - **`## Lines left out of the transcript`**: dropped lines (see `✗` above) inside ranges this edit uses, and
@@ -143,7 +143,7 @@ Read it top to bottom before telling the user the build is ready.
   stops after 80 ranges (`… and 141 more`); the reel always holds all of it.
 
 One thing has three names: the `review` key in the plan, a `⚑ text` flag in the Timeline table, and a
-`REVIEW:` marker in Resolve (the import steps call them yellow-flag notes). `⚑ gain limit` /
+`REVIEW:` line under Markers. `⚑ gain limit` /
 `⚑ true-peak ceiling` under "Dialogue loudness" are a different thing: loudness, not a note.
 
 ## Measuring tightening against the user's ear
@@ -152,7 +152,8 @@ If the user says the cuts are wrong often ("it keeps cutting my breaths", "it mi
 example is not enough to change a setting. Ask them to label two or three clips in Resolve: put the
 clips on a timeline whole, add markers named `um` (or `uh`, `filler`), `dead` (or `pause`), `cut`
 (a cut belongs on this frame) and `keep` (or `no cut`: nothing here may be removed), then
-File > Export > Timeline as FCPXML. Run `roughcut eval <name> <labels.fcpxml>`. It prints recall and
+File > Export > Timeline as FCPXML. (Resolve 21 is reported to leave markers out of that file. If `eval`
+says there are none, ask for the clip names and times in chat instead.) Run `roughcut eval <name> <labels.fcpxml>`. It prints recall and
 precision for fillers and dead air and which labels were missed. The first run becomes the baseline;
 after a settings change, run it again: `REGRESSION` and exit code 1 mean the change made a labelled
 spot worse. `--accept` stores a new baseline; only use it when the user agrees the new result is better.

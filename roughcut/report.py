@@ -187,12 +187,21 @@ def write_report(
         f"   frame rate to {float(tl.rate):.3f} fps.",
         "2. Clips link to your original files (full quality, nothing re-encoded). Labels sit on V2 as normal",
         "   clips you can move, trim or delete; music (if any) is on its own audio track.",
-        "3. Yellow-flag notes from the plan are clip markers (open the Markers index to jump between them).",
     ]
-    if srt:
+    if tl.markers:
         L += [
-            f"4. Captions: **File → Import → Subtitle…**, pick `{srt.name}`, drag it onto the timeline at",
-            "   the very start. Restyle on the subtitle track (free version included).",
+            "3. Resolve does not show the notes from this file as markers. They are listed under **Markers** below:",
+            "   go through them by timecode (if your timeline starts at 01:00:00:00, add an hour).",
+        ]
+    else:
+        L.append("3. There are no notes to go through in this edit.")
+    if srt:
+        first = round(tl.captions[0].start * float(tl.rate)) if tl.captions else 0
+        L += [
+            f"4. Captions: **File → Import → Subtitle…**, pick `{srt.name}`. In the Media Pool, right-click it and",
+            "   choose **Insert Selected Subtitles to Timeline Using Timecode** (right if the timeline starts at",
+            f"   00:00:00:00). Or drag it so that it starts at **{_tc(tl, first)}** of the edit, where the first caption",
+            "   is said: dropped at the very start, every caption would be early. Restyle on the subtitle track.",
         ]
     L += [
         "",

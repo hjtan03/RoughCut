@@ -91,7 +91,8 @@ anything else.
    brought to the loudness target, and why), "Fillers removed" and "Possible fillers left in".
 9. **Deliver.** Tell the user the output folder, the length, and the import steps (in report.md).
    Then what to check, in this order: fillers cut from sound alone (`no word` rows: the ones to listen
-   to), possible fillers left in and your own `review` notes (both are REVIEW markers in Resolve), and
+   to), possible fillers left in and your own `review` notes (both under "Markers" in report.md: give the
+   user the timecodes, Resolve does not show them on the timeline), and
    clips flagged ⚑ for loudness. Mention the preview and the left-out reel. If a mic recording was
    matched, say the timeline still plays the camera's audio. Say "none" for a category that is
    empty (no "Possible fillers left in" section means there were none). If the user wants chapters,

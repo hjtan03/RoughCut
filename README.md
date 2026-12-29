@@ -118,7 +118,7 @@ when the last run went wrong.
 - Every filler that was cut is listed in `report.md` under "Fillers removed" with its source time and
   the timecode of the cut; ones cut from the sound alone read `(heard 25.19–25.53s, no word)`. A
   filler-like sound inside a word is not cut: it is listed under "Possible fillers left in" and gets
-  a `REVIEW` marker in the timeline, next to the ones from the plan's own `review` notes.
+  a `REVIEW` note in `report.md`, next to the ones from the plan's own `review` notes.
 - B-roll is taken from the best-looking 1–3.5 s of each stretch nobody talks over, not from its start:
   every candidate is scored for sharpness, shake, exposure and smoothness of movement (0–100, in
   `footage.md` and in the draft's `why`). `roughcut broll <project>` ranks them all and writes
@@ -235,7 +235,9 @@ Put two or three clips on a Resolve timeline, whole, and add markers. The marker
 
 Anything after the first word is a free note (`keep - breath before the punchline`). Other markers are
 ignored. Mark every one of each kind in the clips you label: precision counts a removal no label asks
-for as wrong. Export with File > Export > Timeline (FCPXML), then:
+for as wrong. Export with File > Export > Timeline (FCPXML). Resolve 21 is reported to leave markers out of
+that export, and to write a folder with an `Info.fcpxml` in it: `eval` takes the folder too, and says so
+if there is no marker in it. Final Cut Pro exports them. Then:
 
 ```bash
 roughcut eval <project> labels.fcpxml

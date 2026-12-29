@@ -1,4 +1,5 @@
 """ffprobe/ffmpeg helpers. Source media is only ever read, never modified or moved."""
+
 from __future__ import annotations
 
 import json
@@ -58,25 +59,25 @@ PROBE_VERSION = 2
 class MediaInfo:
     path: str
     duration: float
-    rate: str                 # exact snapped rate, e.g. "30000/1001"
+    rate: str  # exact snapped rate, e.g. "30000/1001"
     rate_measured: float
     variable_rate: bool
-    width: int                # display width (rotation applied)
+    width: int  # display width (rotation applied)
     height: int
     rotation: int
     has_video: bool
     has_audio: bool
     audio_channels: int
     audio_rate: int
-    timecode: str | None      # embedded start timecode, if any
-    tc_frames: int            # start timecode as a frame count at `rate`
-    creation_time: str | None # ISO capture time, best available
+    timecode: str | None  # embedded start timecode, if any
+    tc_frames: int  # start timecode as a frame count at `rate`
+    creation_time: str | None  # ISO capture time, best available
     codec: str
     size: int
     mtime: float
-    gps: list[float] | None = None   # [lat, lon] where it was shot; [] = the file has none; None = not looked at
-    transfer: str = ""        # colour transfer of the picture, as ffprobe names it ("arib-std-b67" = HLG)
-    probe_version: int = 1    # the PROBE_VERSION these facts were read with (1 = before it was recorded)
+    gps: list[float] | None = None  # [lat, lon] where it was shot; [] = the file has none; None = not looked at
+    transfer: str = ""  # colour transfer of the picture, as ffprobe names it ("arib-std-b67" = HLG)
+    probe_version: int = 1  # the PROBE_VERSION these facts were read with (1 = before it was recorded)
 
     @property
     def hdr(self) -> str:
@@ -95,7 +96,7 @@ class MediaInfo:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, d: dict) -> "MediaInfo":
+    def from_dict(cls, d: dict) -> MediaInfo:
         known = {f.name for f in fields(cls)}
         return cls(**{k: v for k, v in d.items() if k in known})
 
@@ -113,7 +114,7 @@ def _why_unreadable(stderr: str) -> str:
         return "the file is not there"
     lines = [ln.strip() for ln in stderr.splitlines() if ln.strip()]
     last = lines[-1] if lines else "ffprobe could not read it"
-    last = last.rsplit(": ", 1)[-1] if ": " in last else last          # drop "[mov @ 0x…] " and the path
+    last = last.rsplit(": ", 1)[-1] if ": " in last else last  # drop "[mov @ 0x…] " and the path
     return last[:140]
 
 
@@ -135,8 +136,11 @@ def nominal_rate(r_rate: Fraction | None, avg_rate: Fraction | None) -> tuple[Fr
     if r_rate and avg_rate:
         exact = timebase.snap_rate(avg_rate, tolerance=0.00005)
         snapped_r = timebase.snap_rate(r_rate, tolerance=0.001)
-        if exact not in timebase.STANDARD_RATES and snapped_r in timebase.STANDARD_RATES \
-                and float(r_rate) <= 1.5 * float(avg_rate):
+        if (
+            exact not in timebase.STANDARD_RATES
+            and snapped_r in timebase.STANDARD_RATES
+            and float(r_rate) <= 1.5 * float(avg_rate)
+        ):
             rate = snapped_r
     return rate, float(measured_rate), variable
 
@@ -148,24 +152,27 @@ def probe(path: Path, need_video: bool = False) -> MediaInfo:
     try:
         size = path.stat().st_size
     except OSError as e:
-        raise ProbeError(f"{path.name}: {e.strerror or e}")
+        raise ProbeError(f"{path.name}: {e.strerror or e}") from e
     if size == 0:
         raise ProbeError(f"{path.name}: empty file (0 bytes)")
     proc = subprocess.run(
         ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)],
-        capture_output=True, text=True,
+        capture_output=True,
+        text=True,
     )
     if proc.returncode != 0:
         raise ProbeError(f"{path.name}: {_why_unreadable(proc.stderr)}")
     try:
         data = json.loads(proc.stdout)
     except json.JSONDecodeError:
-        raise ProbeError(f"{path.name}: ffprobe gave no readable description of it")
+        raise ProbeError(f"{path.name}: ffprobe gave no readable description of it") from None
 
     fmt = data.get("format", {})
     streams = data.get("streams", [])
-    video = next((s for s in streams if s.get("codec_type") == "video"
-                  and not s.get("disposition", {}).get("attached_pic")), None)
+    video = next(
+        (s for s in streams if s.get("codec_type") == "video" and not s.get("disposition", {}).get("attached_pic")),
+        None,
+    )
     audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
 
     if need_video and video is None:
@@ -185,8 +192,9 @@ def probe(path: Path, need_video: bool = False) -> MediaInfo:
     width = height = rotation = 0
     codec = ""
     if video:
-        rate, measured, variable = nominal_rate(timebase.parse_rate(video.get("r_frame_rate")),
-                                                timebase.parse_rate(video.get("avg_frame_rate")))
+        rate, measured, variable = nominal_rate(
+            timebase.parse_rate(video.get("r_frame_rate")), timebase.parse_rate(video.get("avg_frame_rate"))
+        )
         width = int(video.get("width") or 0)
         height = int(video.get("height") or 0)
         rotation = _rotation(video)
@@ -207,14 +215,27 @@ def probe(path: Path, need_video: bool = False) -> MediaInfo:
 
     stat = path.stat()
     return MediaInfo(
-        path=str(canonical_path(path)), duration=float(duration), rate=f"{rate.numerator}/{rate.denominator}",
-        rate_measured=round(measured, 4), variable_rate=variable, width=width, height=height,
-        rotation=rotation, has_video=video is not None, has_audio=audio is not None,
+        path=str(canonical_path(path)),
+        duration=float(duration),
+        rate=f"{rate.numerator}/{rate.denominator}",
+        rate_measured=round(measured, 4),
+        variable_rate=variable,
+        width=width,
+        height=height,
+        rotation=rotation,
+        has_video=video is not None,
+        has_audio=audio is not None,
         audio_channels=int(audio.get("channels") or 0) if audio else 0,
         audio_rate=int(audio.get("sample_rate") or 0) if audio else 0,
-        timecode=timecode, tc_frames=tc_frames, creation_time=_creation_time(fmt, streams, stat.st_mtime),
-        codec=codec, size=stat.st_size, mtime=stat.st_mtime, gps=gps_from_tags(fmt, streams),
-        transfer=(video.get("color_transfer") or "") if video else "", probe_version=PROBE_VERSION,
+        timecode=timecode,
+        tc_frames=tc_frames,
+        creation_time=_creation_time(fmt, streams, stat.st_mtime),
+        codec=codec,
+        size=stat.st_size,
+        mtime=stat.st_mtime,
+        gps=gps_from_tags(fmt, streams),
+        transfer=(video.get("color_transfer") or "") if video else "",
+        probe_version=PROBE_VERSION,
     )
 
 
@@ -266,8 +287,9 @@ def _degrees(text: str, whole: int) -> float:
         return sign * (int(digits) + float(frac))
     if len(digits) == whole + 2:
         return sign * (int(digits[:whole]) + (int(digits[whole:]) + float(frac)) / 60.0)
-    return sign * (int(digits[:whole]) + int(digits[whole:whole + 2]) / 60.0
-                   + (int(digits[whole + 2:]) + float(frac)) / 3600.0)
+    return sign * (
+        int(digits[:whole]) + int(digits[whole : whole + 2]) / 60.0 + (int(digits[whole + 2 :]) + float(frac)) / 3600.0
+    )
 
 
 def parse_iso6709(text: str | None) -> list[float] | None:
@@ -298,8 +320,11 @@ def gps_from_tags(fmt: dict, streams: list[dict]) -> list[float]:
 
 def read_gps(path: Path) -> list[float]:
     """Just the position, for files probed before positions were read."""
-    proc = subprocess.run(["ffprobe", "-v", "error", "-print_format", "json", "-show_entries",
-                           "format_tags:stream_tags", str(path)], capture_output=True, text=True)
+    proc = subprocess.run(
+        ["ffprobe", "-v", "error", "-print_format", "json", "-show_entries", "format_tags:stream_tags", str(path)],
+        capture_output=True,
+        text=True,
+    )
     try:
         data = json.loads(proc.stdout) if proc.returncode == 0 else {}
     except json.JSONDecodeError:
@@ -345,7 +370,8 @@ def canonical_path(path: Path) -> Path:
     resolved = Path(os.path.realpath(path))
     try:
         import fcntl
-        if not hasattr(fcntl, "F_GETPATH"):        # only macOS can ask the kernel for the real name
+
+        if not hasattr(fcntl, "F_GETPATH"):  # only macOS can ask the kernel for the real name
             return resolved
         fd = os.open(resolved, os.O_RDONLY)
         try:
@@ -403,8 +429,26 @@ def extract_audio(src: Path, dst: Path, sample_rate: int = 16000) -> Path:
     require_ffmpeg()
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_suffix(".part.wav")
-    run(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-map", "0:a:0", "-vn", "-ac", "1",
-         "-ar", str(sample_rate), "-sample_fmt", "s16", str(tmp)])
+    run(
+        [
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-i",
+            str(src),
+            "-map",
+            "0:a:0",
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            str(sample_rate),
+            "-sample_fmt",
+            "s16",
+            str(tmp),
+        ]
+    )
     tmp.replace(dst)
     return dst
 
@@ -412,8 +456,25 @@ def extract_audio(src: Path, dst: Path, sample_rate: int = 16000) -> Path:
 def true_peak(src: Path) -> float | None:
     """True peak of a file's audio in dBTP (BS.1770 oversampled peak, loudest channel), or None if
     it cannot be measured (no audio, digital silence, unreadable)."""
-    res = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(src), "-vn", "-map", "0:a:0",
-                          "-af", "ebur128=peak=true", "-f", "null", "-"], capture_output=True, text=True)
+    res = subprocess.run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-nostats",
+            "-i",
+            str(src),
+            "-vn",
+            "-map",
+            "0:a:0",
+            "-af",
+            "ebur128=peak=true",
+            "-f",
+            "null",
+            "-",
+        ],
+        capture_output=True,
+        text=True,
+    )
     if res.returncode != 0:
         return None
     found = re.findall(r"True peak:\s*Peak:\s*(-?[\d.]+|-?inf) dBFS", res.stderr)
@@ -443,16 +504,25 @@ def h264_args(preference: str = "auto", quality: int = 24) -> list[str]:
     (B-frame reordering adds per-file start offsets that a stream-copy join would ignore)."""
     enc = available_encoders()
     if preference == "libx264" and "libx264" not in enc and "h264_videotoolbox" in enc:
-        preference = "h264_videotoolbox"              # an ffmpeg built without x264
+        preference = "h264_videotoolbox"  # an ffmpeg built without x264
     if preference in ("auto", "h264_videotoolbox") and "h264_videotoolbox" in enc and preference != "libx264":
-        return ["-c:v", "h264_videotoolbox", "-q:v", str(max(1, min(100, 100 - quality * 2))), "-bf", "0",
-                "-pix_fmt", "yuv420p"]
+        return [
+            "-c:v",
+            "h264_videotoolbox",
+            "-q:v",
+            str(max(1, min(100, 100 - quality * 2))),
+            "-bf",
+            "0",
+            "-pix_fmt",
+            "yuv420p",
+        ]
     return ["-c:v", "libx264", "-preset", "veryfast", "-crf", str(quality), "-bf", "0", "-pix_fmt", "yuv420p"]
 
 
 def hw_decode() -> list[str]:
     """Hardware video decoding on macOS (VideoToolbox); falls back to software automatically."""
     import platform
+
     return ["-hwaccel", "videotoolbox"] if platform.system() == "Darwin" else []
 
 
@@ -461,23 +531,68 @@ def make_proxy(src: Path, dst: Path, height: int, encoder: str = "auto") -> Path
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_name(dst.stem + ".part.mp4")
     vf = f"scale=-2:{height}:flags=bilinear,format=yuv420p"
-    run(["ffmpeg", "-y", "-v", "error", *hw_decode(), "-i", str(src), "-map", "0:v:0", "-map", "0:a:0?",
-         "-vf", vf, *h264_args(encoder, 26), "-g", "30", "-keyint_min", "1",
-         "-c:a", "aac", "-b:a", "96k", "-ac", "2", "-movflags", "+faststart", str(tmp)])
+    run(
+        [
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            *hw_decode(),
+            "-i",
+            str(src),
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a:0?",
+            "-vf",
+            vf,
+            *h264_args(encoder, 26),
+            "-g",
+            "30",
+            "-keyint_min",
+            "1",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "96k",
+            "-ac",
+            "2",
+            "-movflags",
+            "+faststart",
+            str(tmp),
+        ]
+    )
     tmp.replace(dst)
     return dst
 
 
 def grab_frames(src: Path, times: list[float], width: int) -> list:
     """Grab one frame per timestamp (accurate seek), scaled to `width`."""
-    from PIL import Image
     import io
+
+    from PIL import Image
 
     images = []
     for t in times:
         proc = subprocess.run(
-            ["ffmpeg", "-v", "error", "-ss", f"{max(0.0, t):.3f}", "-i", str(src), "-frames:v", "1",
-             "-vf", f"scale={width}:-2", "-f", "image2pipe", "-vcodec", "png", "-"],
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-ss",
+                f"{max(0.0, t):.3f}",
+                "-i",
+                str(src),
+                "-frames:v",
+                "1",
+                "-vf",
+                f"scale={width}:-2",
+                "-f",
+                "image2pipe",
+                "-vcodec",
+                "png",
+                "-",
+            ],
             capture_output=True,
         )
         if proc.returncode != 0 or not proc.stdout:

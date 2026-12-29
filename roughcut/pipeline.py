@@ -1,4 +1,5 @@
 """High-level operations shared by the CLI and tests."""
+
 from __future__ import annotations
 
 import errno
@@ -16,9 +17,9 @@ from .config import Workspace
 from .fonts import add_font_dirs, load_font
 from .metrics import timeline_metrics
 from .plan import Plan
-from .transcribe import join_words
 from .project import Project, Source, next_id, sort_key
 from .timebase import fmt_seconds, frames_to_timecode, parse_time
+from .transcribe import join_words
 
 log = logging.getLogger("roughcut")
 
@@ -32,7 +33,7 @@ def new_project(ws: Workspace, name: str, footage: list[Path], order: str = "cap
     listed = {media.file_identity(p) or p for p in proj.footage}
     for f in footage:
         f = media.canonical_path(f)
-        if (media.file_identity(f) or str(f)) not in listed:      # the same folder, however it was typed
+        if (media.file_identity(f) or str(f)) not in listed:  # the same folder, however it was typed
             proj.footage.append(str(f))
             listed.add(media.file_identity(f) or str(f))
     add_sources(proj)
@@ -72,6 +73,7 @@ def refresh_changed(proj: Project, unreadable: dict[str, str] | None = None) -> 
     A replacement that cannot be read is left out; its one-line reason goes into `unreadable`
     ({clip id: reason}) so ingest reports it with the other skipped clips."""
     from .analyze import one_line
+
     refreshed: list[Source] = []
     for src in proj.sources:
         if src.missing or not src.changed:
@@ -85,8 +87,12 @@ def refresh_changed(proj: Project, unreadable: dict[str, str] | None = None) -> 
             continue
         src.changed = False
         refreshed.append(src)
-        log.warning("%s (%s) was replaced on disk: analysing the new file. Plan ranges written for the "
-                    "old one may no longer fit.", src.id, src.name)
+        log.warning(
+            "%s (%s) was replaced on disk: analysing the new file. Plan ranges written for the "
+            "old one may no longer fit.",
+            src.id,
+            src.name,
+        )
     if refreshed:
         proj.save()
     return refreshed
@@ -109,7 +115,7 @@ def refresh_probes(proj: Project) -> list[Source]:
         except media.ProbeError as e:
             log.warning("%s could not be read again: %s", src.id, e)
             continue
-        info.path = src.info.path                       # the spelling the project already uses
+        info.path = src.info.path  # the spelling the project already uses
         old = src.info
         if (old.duration, old.rate, old.transfer) != (info.duration, info.rate, info.transfer):
             differ.append(src)
@@ -123,24 +129,36 @@ def refresh_probes(proj: Project) -> list[Source]:
     return differ
 
 
-def ingest(proj: Project, force: bool = False, transcribe: bool = True, proxy: bool = True,
-           stats: dict | None = None) -> dict[str, str]:
+def ingest(
+    proj: Project, force: bool = False, transcribe: bool = True, proxy: bool = True, stats: dict | None = None
+) -> dict[str, str]:
     """Analyse every source. Picture work (proxies, cut detection: ffmpeg) runs in the background
     while transcription (GPU / CPU-heavy) runs in the foreground, one file at a time.
 
     A clip that cannot be read (truncated, zero-length, not really a video) is skipped with a
     one-line reason and the rest of the project carries on. Returns {clip id: reason} for those."""
     from concurrent.futures import ThreadPoolExecutor
+
     from . import transcribe as tr
-    from .analyze import (SourceCache, _old_meta, finalize, load_quality, one_line, record_error, stage_audio,
-                          stage_picture, stage_transcript, up_to_date)
+    from .analyze import (
+        SourceCache,
+        _old_meta,
+        finalize,
+        load_quality,
+        one_line,
+        record_error,
+        stage_audio,
+        stage_picture,
+        stage_transcript,
+        up_to_date,
+    )
 
     if transcribe:
         tr.check_backend(proj.workspace.settings)
     failed: dict[str, str] = {}
     refresh_changed(proj, failed)
     refresh_probes(proj)
-    for sid, reason in failed.items():      # replaced by a file that cannot be read: skipped like any bad clip
+    for sid, reason in failed.items():  # replaced by a file that cannot be read: skipped like any bad clip
         record_error(proj, proj.source(sid), reason)
     sources = [s for s in proj.sources if not s.missing and not s.changed]
     for s in proj.sources:
@@ -151,7 +169,7 @@ def ingest(proj: Project, force: bool = False, transcribe: bool = True, proxy: b
 
     def picture(s: Source):
         result = stage_picture(proj, s, olds[s.id], force, proxy)
-        load_quality(proj, s, force)                # measured once, from the proxy just made
+        load_quality(proj, s, force)  # measured once, from the proxy just made
         return result
 
     # Proxies are bound by the video decoder, cut detection by the CPU: four at a time keeps the
@@ -179,12 +197,14 @@ def ingest(proj: Project, force: bool = False, transcribe: bool = True, proxy: b
                     key = "cached" if tp is None and pp is None and olds[src.id] else "analysed"
                     stats[key] = stats.get(key, 0) + 1
             except tr.TranscriberUnavailable:
-                raise                           # not this clip's fault, and the same for every clip after it
-            except Exception as e:  # noqa: BLE001 - one bad clip must not take down the project
+                raise  # not this clip's fault, and the same for every clip after it
+            except Exception as e:
                 if isinstance(e, OSError) and e.errno == errno.ENOSPC:
-                    raise RuntimeError(f"The disk is full ({e.filename or proj.workspace.cache_dir}). Free some space "
-                                       f"(`roughcut clean --cache` shows what the cache holds) and run ingest again; "
-                                       "finished clips are kept.") from e
+                    raise RuntimeError(
+                        f"The disk is full ({e.filename or proj.workspace.cache_dir}). Free some space "
+                        f"(`roughcut clean --cache` shows what the cache holds) and run ingest again; "
+                        "finished clips are kept."
+                    ) from e
                 failed[src.id] = one_line(e)
                 record_error(proj, src, failed[src.id])
                 log.warning("  %s %s: skipped, could not be analysed (%s)", src.id, src.name, failed[src.id])
@@ -204,15 +224,22 @@ def check(proj: Project, plan_path: Path | None = None) -> tuple[Timeline, dict,
     tl = b.build()
     old = stale_probes(proj)
     if old:
-        tl.warnings.append(f"{len(old)} clip(s) were last read by an older RoughCut ({', '.join(s.id for s in old[:6])}"
-                           f"{'…' if len(old) > 6 else ''}): run `roughcut ingest {proj.name}` once so their length and "
-                           "frame rate are read again")
+        tl.warnings.append(
+            f"{len(old)} clip(s) were last read by an older RoughCut ({', '.join(s.id for s in old[:6])}"
+            f"{'…' if len(old) > 6 else ''}): run `roughcut ingest {proj.name}` once so their length and "
+            "frame rate are read again"
+        )
     eff = taste.effective(ws)
     return tl, timeline_metrics(tl), eff
 
 
-def build(proj: Project, plan_path: Path | None = None, preview: bool | None = None,
-          reel: bool | None = None, version: str | None = None) -> dict[str, Path | None]:
+def build(
+    proj: Project,
+    plan_path: Path | None = None,
+    preview: bool | None = None,
+    reel: bool | None = None,
+    version: str | None = None,
+) -> dict[str, Path | None]:
     ws = proj.workspace
     add_font_dirs(ws.settings.font_dirs)
     plan_path = plan_path or proj.plan_file
@@ -247,20 +274,46 @@ def build(proj: Project, plan_path: Path | None = None, preview: bool | None = N
         log.info("rendering left-out reel…")
         outputs["reel"] = deliver.render_cut_reel(proj, tl, out / f"{slug}_left_out.mp4", encoder=s.video_encoder)
     stats = {
-        "duration": round(tl.duration, 3), "fps": str(tl.rate), "metrics": metrics,
-        "targets": eff["targets"], "warnings": tl.warnings,
+        "duration": round(tl.duration, 3),
+        "fps": str(tl.rate),
+        "metrics": metrics,
+        "targets": eff["targets"],
+        "warnings": tl.warnings,
         "elements": [_el_dict(tl, e) for e in tl.elements],
-        "labels": [{"n": o.number, "text": o.text, "at": round(o.tl_start / float(tl.rate), 3),
-                    "dur": round(o.tl_dur / float(tl.rate), 3)} for o in tl.overlays],
+        "labels": [
+            {
+                "n": o.number,
+                "text": o.text,
+                "at": round(o.tl_start / float(tl.rate), 3),
+                "dur": round(o.tl_dur / float(tl.rate), 3),
+            }
+            for o in tl.overlays
+        ],
         "captions": [[round(c.start, 3), round(c.end, 3), c.text] for c in tl.captions],
-        "gains": {g.clip: {"speech_lufs": g.lufs, "gain_db": g.gain_db, "capped": g.capped,
-                          "limit": g.limit, "true_peak": g.peak}
-                  for g in tl.gains.values()},
+        "gains": {
+            g.clip: {
+                "speech_lufs": g.lufs,
+                "gain_db": g.gain_db,
+                "capped": g.capped,
+                "limit": g.limit,
+                "true_peak": g.peak,
+            }
+            for g in tl.gains.values()
+        },
     }
-    outputs["stats"] = out / "timeline.json"
-    outputs["stats"].write_text(json.dumps(stats, indent=1))
-    outputs["report"] = report.write_report(proj, tl, out / "report.md", outputs, metrics, eff["targets"],
-                                            eff["origin"], unused, overlays.missing_fonts(tl, styles))
+    outputs["stats"] = stats_file = out / "timeline.json"
+    stats_file.write_text(json.dumps(stats, indent=1))
+    outputs["report"] = report.write_report(
+        proj,
+        tl,
+        out / "report.md",
+        outputs,
+        metrics,
+        eff["targets"],
+        eff["origin"],
+        unused,
+        overlays.missing_fonts(tl, styles),
+    )
     _latest(proj, out)
     return outputs
 
@@ -272,15 +325,22 @@ def _el_dict(tl: Timeline, e) -> dict:
     if isinstance(e, Black):
         d["black"] = True
     else:
-        d.update(clip=e.clip, src_in=round(e.src_in, 3), src_out=round(e.src_out, 3), scale=e.scale,
-                 words=join_words(w.text for w in e.words))
+        d.update(
+            clip=e.clip,
+            src_in=round(e.src_in, 3),
+            src_out=round(e.src_out, 3),
+            scale=e.scale,
+            words=join_words(w.text for w in e.words),
+        )
     return d
 
 
 def _next_version(proj: Project) -> str:
     n = 1
     if proj.out_dir.is_dir():
-        nums = [int(p.name[1:]) for p in proj.out_dir.iterdir() if p.is_dir() and p.name[1:].isdigit() and p.name[0] == "v"]
+        nums = [
+            int(p.name[1:]) for p in proj.out_dir.iterdir() if p.is_dir() and p.name[1:].isdigit() and p.name[0] == "v"
+        ]
         n = max(nums, default=0) + 1
     return f"v{n}"
 
@@ -298,16 +358,19 @@ def latest_out(proj: Project) -> Path:
 
 def _slug(title: str) -> str:
     import re
+
     return re.sub(r"[^A-Za-z0-9]+", "_", title).strip("_")[:60] or "roughcut"
 
 
 # ---------------------------------------------------------------- feedback helpers
+
 
 def where(proj: Project, when: str, version: str | None = None) -> str:
     """Map a time in the built edit (as you see it in Resolve or the preview) back to the plan and source."""
     out = proj.out_dir / version if version else latest_out(proj)
     data = json.loads((out / "timeline.json").read_text())
     from fractions import Fraction
+
     rate = Fraction(data["fps"])
     frame, note = edit_frame(when, rate, round(data["duration"] * float(rate)))
     t = frame / float(rate)
@@ -359,8 +422,9 @@ def edit_frame(when: str, rate, total_frames: int) -> tuple[int, str]:
     return frame, ""
 
 
-def cut_frames(proj: Project, version: str | None = None, at: list | None = None,
-               width: int = 320, labels: bool = False) -> list[Path]:
+def cut_frames(
+    proj: Project, version: str | None = None, at: list | None = None, width: int = 320, labels: bool = False
+) -> list[Path]:
     """Contact sheets taken from the preview, for checking by eye. By default the frames just
     before/after every cut (`cuts_NN.jpg`). With `at`, those times (`at_NN.jpg`): seconds, or text
     in any form `roughcut where` takes ("0:47", a Resolve timecode). With `labels`, the middle of
@@ -373,6 +437,7 @@ def cut_frames(proj: Project, version: str | None = None, at: list | None = None
     video = previews[0]
     data = json.loads((out / "timeline.json").read_text())
     from fractions import Fraction
+
     fd = 1 / float(Fraction(data["fps"]))
     pairs: list[tuple[str, float]] = []
     rate = Fraction(data["fps"])
@@ -408,9 +473,11 @@ def cut_frames(proj: Project, version: str | None = None, at: list | None = None
         old.unlink()
     per = cols * 5
     for k in range(0, len(frames), per):
-        chunk = list(zip(pairs[k:k + per], frames[k:k + per]))
+        chunk = list(zip(pairs[k : k + per], frames[k : k + per]))
         th = max(f.height for _, f in chunk)
-        sheet = Image.new("RGB", (cols * (width + 4) + 4, ((len(chunk) + cols - 1) // cols) * (th + 24) + 4), (20, 20, 20))
+        sheet = Image.new(
+            "RGB", (cols * (width + 4) + 4, ((len(chunk) + cols - 1) // cols) * (th + 24) + 4), (20, 20, 20)
+        )
         d = ImageDraw.Draw(sheet)
         for j, ((label, t), img) in enumerate(chunk):
             x, y = 4 + (j % cols) * (width + 4), 4 + (j // cols) * (th + 24)

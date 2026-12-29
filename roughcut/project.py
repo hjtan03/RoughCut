@@ -3,6 +3,7 @@
 Ids never change once assigned, so a plan written against them keeps working
 when new footage is added later (new files get the next free id).
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -20,8 +21,8 @@ class Source:
     path: str
     info: MediaInfo
     missing: bool = False
-    changed: bool = False    # the file on disk is not the one that was probed (replaced or re-exported)
-    shown: str = field(default="", compare=False)    # set by the project when two files share a name
+    changed: bool = False  # the file on disk is not the one that was probed (replaced or re-exported)
+    shown: str = field(default="", compare=False)  # set by the project when two files share a name
 
     @property
     def filename(self) -> str:
@@ -45,7 +46,7 @@ def changed_on_disk(info: MediaInfo) -> bool:
     try:
         st = Path(info.path).stat()
     except OSError:
-        return False     # gone: that is `missing`, not `changed`
+        return False  # gone: that is `missing`, not `changed`
     return st.st_size != info.size or int(st.st_mtime) != int(info.mtime)
 
 
@@ -124,19 +125,27 @@ class Project:
         tmp.replace(self.file)
 
     @classmethod
-    def load(cls, ws: Workspace, name: str) -> "Project":
+    def load(cls, ws: Workspace, name: str) -> Project:
         root = ws.project_dir(name)
         f = root / "project.json"
         if not f.is_file():
-            existing = sorted(p.name for p in ws.projects_dir.iterdir() if (p / "project.json").is_file()) \
-                if ws.projects_dir.is_dir() else []
+            existing = (
+                sorted(p.name for p in ws.projects_dir.iterdir() if (p / "project.json").is_file())
+                if ws.projects_dir.is_dir()
+                else []
+            )
             raise FileNotFoundError(
                 f"No project {name!r} in {ws.projects_dir}. Existing: {', '.join(existing) or 'none'}. "
                 f"Create one with `roughcut new {name} <footage folder>`."
             )
         data = json.loads(f.read_text())
-        proj = cls(name=data["name"], root=root, workspace=ws, footage=data.get("footage", []),
-                   order=data.get("order", "capture"))
+        proj = cls(
+            name=data["name"],
+            root=root,
+            workspace=ws,
+            footage=data.get("footage", []),
+            order=data.get("order", "capture"),
+        )
         for s in data["sources"]:
             src = Source(id=s["id"], path=s["path"], info=MediaInfo.from_dict(s["info"]))
             src.missing = not Path(src.path).exists()

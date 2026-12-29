@@ -1,5 +1,6 @@
 """A source file replaced on disk (same path, new content) is analysed again, never served from
 the analysis of the old file."""
+
 from __future__ import annotations
 
 import json
@@ -21,9 +22,33 @@ pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg
 
 
 def _make_clip(path: Path, seconds: float, word: str) -> None:
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=s=320x180:r=30:d={seconds}",
-                    "-f", "lavfi", "-i", f"sine=frequency=300:duration={seconds}", "-c:v", "libx264",
-                    "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(path)], check=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            f"testsrc2=s=320x180:r=30:d={seconds}",
+            "-f",
+            "lavfi",
+            "-i",
+            f"sine=frequency=300:duration={seconds}",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+            str(path),
+        ],
+        check=True,
+    )
     path.with_name(path.name + ".words.json").write_text(json.dumps({"words": [[0.2, 0.8, word, 0.99]]}))
 
 
@@ -71,6 +96,7 @@ def _load(root: Path) -> Project:
 
 def test_replaced_file_is_analysed_again_under_the_same_id(ws, caplog):
     from roughcut.analyze import load_analysis
+
     root, footage, rc = ws
     proj = _load(root)
     old_key = proj.sources[0].key
@@ -108,12 +134,12 @@ def test_changed_on_disk_compares_size_and_time(tmp_path):
     info.size, info.mtime = st.st_size, st.st_mtime
     assert not changed_on_disk(info)
     os.utime(f, (st.st_atime, st.st_mtime + 0.4 if int(st.st_mtime + 0.4) == int(st.st_mtime) else st.st_mtime))
-    assert not changed_on_disk(info)                      # same second: the cache key is the same too
+    assert not changed_on_disk(info)  # same second: the cache key is the same too
     os.utime(f, (st.st_atime, st.st_mtime + 2))
     assert changed_on_disk(info)
     os.utime(f, (st.st_atime, st.st_mtime))
     f.write_bytes(b"123456")
     os.utime(f, (st.st_atime, st.st_mtime))
-    assert changed_on_disk(info)                          # same time, other size
+    assert changed_on_disk(info)  # same time, other size
     f.unlink()
-    assert not changed_on_disk(info)                      # gone is "missing", not "changed"
+    assert not changed_on_disk(info)  # gone is "missing", not "changed"

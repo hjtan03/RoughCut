@@ -1,4 +1,5 @@
 """roughcut command line. Run `roughcut --help`, or `roughcut <command> --help`."""
+
 from __future__ import annotations
 
 import json
@@ -22,15 +23,16 @@ def _ws() -> Workspace:
     try:
         return Workspace.find()
     except WorkspaceNotFound as e:
-        raise click.ClickException(str(e))
+        raise click.ClickException(str(e)) from e
 
 
 def _proj(name: str, need_clips: bool = False):
     from .project import Project
+
     try:
         proj = Project.load(_ws(), name)
     except FileNotFoundError as e:
-        raise click.ClickException(str(e))
+        raise click.ClickException(str(e)) from e
     if need_clips and not proj.sources:
         raise click.ClickException(_no_clips(proj))
     return proj
@@ -38,8 +40,10 @@ def _proj(name: str, need_clips: bool = False):
 
 def _no_clips(proj) -> str:
     where = ", ".join(proj.footage) or "its footage folder"
-    return (f"Project {proj.name} has no clips: no usable video was found in {where}. "
-            f"Add video there and run `roughcut new {proj.name} <footage folder>` again.")
+    return (
+        f"Project {proj.name} has no clips: no usable video was found in {where}. "
+        f"Add video there and run `roughcut new {proj.name} <footage folder>` again."
+    )
 
 
 class _Group(click.Group):
@@ -49,19 +53,20 @@ class _Group(click.Group):
         from .build import BuildError
         from .plan import PlanError
         from .transcribe import TranscriberUnavailable
+
         try:
             return super().invoke(ctx)
         except (click.exceptions.Exit, click.exceptions.Abort):
-            raise          # `--help` on a command and Ctrl-C at a prompt are RuntimeErrors too: not errors
+            raise  # `--help` on a command and Ctrl-C at a prompt are RuntimeErrors too: not errors
         except PlanError as e:
-            raise click.ClickException("plan.json has problems:\n  - " + "\n  - ".join(e.errors))
+            raise click.ClickException("plan.json has problems:\n  - " + "\n  - ".join(e.errors)) from e
         except BuildError as e:
-            raise click.ClickException("cannot build:\n  - " + "\n  - ".join(e.errors))
+            raise click.ClickException("cannot build:\n  - " + "\n  - ".join(e.errors)) from e
         except (TranscriberUnavailable, FileNotFoundError, KeyError, ValueError, RuntimeError) as e:
             if ctx.obj and ctx.obj.get("verbose"):
                 raise
             msg = e.args[0] if isinstance(e, KeyError) and e.args else str(e)
-            raise click.ClickException(msg)
+            raise click.ClickException(msg) from e
 
 
 @click.group(cls=_Group)
@@ -89,6 +94,7 @@ def main(ctx, verbose: bool) -> None:
 
 # ---------------------------------------------------------------- setup
 
+
 @main.command()
 @click.argument("folder", type=click.Path(file_okay=False, path_type=Path), default=".")
 def init(folder: Path) -> None:
@@ -101,6 +107,7 @@ def init(folder: Path) -> None:
 def doctor() -> None:
     """Check what is installed and say what this workspace's settings will really use."""
     from .doctor import run_checks
+
     ok = run_checks(Workspace.find() if _has_ws() else None)
     if not ok:
         sys.exit(1)
@@ -125,6 +132,7 @@ def skill() -> None:
 def skill_install(dest: Path, copy: bool) -> None:
     """Make the roughcut skill available to Claude Code."""
     import shutil
+
     src = Path(__file__).parent / "skill_data" / "roughcut"
     dest = dest.expanduser() / "roughcut"
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -142,23 +150,33 @@ def skill_install(dest: Path, copy: bool) -> None:
 
 # ---------------------------------------------------------------- projects
 
+
 @main.command()
 @click.argument("name")
 @click.argument("footage", nargs=-1, required=True, type=click.Path(exists=True, path_type=Path))
-@click.option("--order", type=click.Choice(["capture", "name"]), default="capture", show_default=True,
-              help="Clip order: by capture time (mixes cameras correctly) or by file name.")
+@click.option(
+    "--order",
+    type=click.Choice(["capture", "name"]),
+    default="capture",
+    show_default=True,
+    help="Clip order: by capture time (mixes cameras correctly) or by file name.",
+)
 def new(name: str, footage: tuple[Path, ...], order: str) -> None:
     """Create project NAME from footage files/folders (or add more footage to it)."""
     from .pipeline import new_project
+
     proj = new_project(_ws(), name, list(footage), order)
     if not proj.sources:
         raise click.ClickException(_no_clips(proj))
     total = sum(s.info.duration for s in proj.sources)
     from .timebase import fmt_seconds
+
     click.echo(f"{proj.name}: {len(proj.sources)} clips, {fmt_seconds(total)} of footage")
     for s in proj.sources[:40]:
-        click.echo(f"  {s.id}  {fmt_seconds(s.info.duration):>8}  {float(s.info.fps):6.3f} fps  "
-                   f"{s.info.width}x{s.info.height}  {s.name}")
+        click.echo(
+            f"  {s.id}  {fmt_seconds(s.info.duration):>8}  {float(s.info.fps):6.3f} fps  "
+            f"{s.info.width}x{s.info.height}  {s.name}"
+        )
     if len(proj.sources) > 40:
         click.echo(f"  … {len(proj.sources) - 40} more")
     click.echo(f"Next: roughcut ingest {proj.name}")
@@ -171,7 +189,9 @@ def new(name: str, footage: tuple[Path, ...], order: str) -> None:
 @click.option("--no-proxy", is_flag=True, help="Don't make low-res proxies (slower sheets/previews).")
 def ingest(name: str, force: bool, no_transcribe: bool, no_proxy: bool) -> None:
     """Transcribe and analyse every clip (cached per file; re-runs are instant)."""
-    from .pipeline import add_sources, ingest as do_ingest
+    from .pipeline import add_sources
+    from .pipeline import ingest as do_ingest
+
     proj = _proj(name)
     added = add_sources(proj)
     if added:
@@ -179,8 +199,10 @@ def ingest(name: str, force: bool, no_transcribe: bool, no_proxy: bool) -> None:
     if not proj.sources:
         raise click.ClickException(_no_clips(proj))
     import time
+
     from . import analyze
     from .timebase import fmt_seconds
+
     t0 = time.perf_counter()
     analyze.STAGE_SECONDS.clear()
     stats: dict = {}
@@ -189,15 +211,19 @@ def ingest(name: str, force: bool, no_transcribe: bool, no_proxy: bool) -> None:
         click.echo(f"skipped {sid} ({proj.source(sid).name}): {reason}")
     done = stats.get("analysed", 0) + stats.get("cached", 0)
     if failed and not done:
-        raise click.ClickException(f"None of the {len(failed)} clip(s) could be analysed (reasons above). "
-                                   "Nothing is ready to pack.")
+        raise click.ClickException(
+            f"None of the {len(failed)} clip(s) could be analysed (reasons above). Nothing is ready to pack."
+        )
     if failed:
         click.echo(f"{len(failed)} clip(s) could not be analysed and are left out; the rest are ready.")
     took = time.perf_counter() - t0
-    work = ", ".join(f"{k} {fmt_seconds(v)}" for k, v in sorted(analyze.STAGE_SECONDS.items(), key=lambda kv: -kv[1])
-                     if v >= 0.05)
-    click.echo(f"{stats.get('analysed', 0)} analysed, {stats.get('cached', 0)} already done, in {fmt_seconds(took)}"
-               + (f" (work: {work})" if work else ""))
+    work = ", ".join(
+        f"{k} {fmt_seconds(v)}" for k, v in sorted(analyze.STAGE_SECONDS.items(), key=lambda kv: -kv[1]) if v >= 0.05
+    )
+    click.echo(
+        f"{stats.get('analysed', 0)} analysed, {stats.get('cached', 0)} already done, in {fmt_seconds(took)}"
+        + (f" (work: {work})" if work else "")
+    )
     click.echo(f"Done. Next: roughcut pack {name}")
 
 
@@ -208,6 +234,7 @@ def ingest(name: str, force: bool, no_transcribe: bool, no_proxy: bool) -> None:
 def pack(name: str, every: float, no_sheets: bool) -> None:
     """Write analysis/footage.md (transcripts, cuts, pauses) and contact sheets."""
     from .pack import pack as do_pack
+
     proj = _proj(name, need_clips=True)
     p = do_pack(proj, every=every, sheets=not no_sheets)
     n = len(list((proj.analysis_dir / "sheets").glob("*.jpg")))
@@ -221,6 +248,7 @@ def pack(name: str, every: float, no_sheets: bool) -> None:
 def draft(name: str, force: bool, out: Path | None) -> None:
     """Heuristic first plan: all talking (retakes dropped, pauses tightened) + trimmed b-roll."""
     from .draft import draft as do_draft
+
     proj = _proj(name, need_clips=True)
     target = out or proj.plan_file
     if target.exists() and not force:
@@ -238,19 +266,25 @@ def check(name: str, plan_path: Path | None) -> None:
     from .metrics import compare
     from .pipeline import check as do_check
     from .timebase import fmt_seconds
+
     proj = _proj(name, need_clips=True)
     tl, metrics, eff = do_check(proj, plan_path)
-    click.echo(f"OK: {fmt_seconds(tl.duration)}, {len(tl.pieces)} shots, {len(tl.overlays)} labels, "
-               f"{len(tl.captions)} caption lines, {len(tl.markers)} markers")
+    click.echo(
+        f"OK: {fmt_seconds(tl.duration)}, {len(tl.pieces)} shots, {len(tl.overlays)} labels, "
+        f"{len(tl.captions)} caption lines, {len(tl.markers)} markers"
+    )
     for w in tl.warnings:
         click.echo(f"  ! {w}")
     rows = compare(metrics, eff["targets"])
     if rows:
         click.echo("style check (this edit vs your taste):")
         for label, ours, target, verdict in rows:
-            click.echo(f"  {'✓' if verdict == 'ok' else '·'} {label}: {ours} vs {target}"
-                       f"{'' if verdict == 'ok' else f' ({verdict})'}")
+            click.echo(
+                f"  {'✓' if verdict == 'ok' else '·'} {label}: {ours} vs {target}"
+                f"{'' if verdict == 'ok' else f' ({verdict})'}"
+            )
     from .metrics import audio_notes
+
     for note in audio_notes(eff["targets"]):
         click.echo(f"  ♪ {note}")
 
@@ -264,11 +298,14 @@ def check(name: str, plan_path: Path | None) -> None:
 def build(name: str, plan_path: Path | None, preview, reel, version) -> None:
     """Build the Resolve timeline (FCPXML), captions, labels, preview and report."""
     from .pipeline import build as do_build
+
     proj = _proj(name, need_clips=True)
     outputs = do_build(proj, plan_path, preview=preview, reel=reel, version=version)
-    folder = outputs["fcpxml"].parent
+    fcp = outputs["fcpxml"]
+    assert fcp is not None  # build always writes it
+    folder = fcp.parent
     click.echo(f"built {folder.relative_to(proj.workspace.root)}/")
-    for k, p in outputs.items():
+    for p in outputs.values():
         if p:
             click.echo(f"  {p.name}")
 
@@ -281,12 +318,15 @@ def eval_cmd(name: str, labels: Path, accept: bool) -> None:
     """Score tightening against markers you placed by ear (um / dead / cut / keep) in an FCPXML
     exported from Resolve. Fails if the result is worse than the stored baseline."""
     from . import evaluate
+
     proj = _proj(name)
     r = evaluate.run(proj, labels, accept=accept)
     lab, status = r["labels"], r["status"]
     clips = len({x.clip for x in lab.labels})
-    click.echo(f"{len(lab.labels)} labels on {clips} clip{'s' if clips != 1 else ''}"
-               + (f"; {len(lab.ignored)} other markers ignored" if lab.ignored else ""))
+    click.echo(
+        f"{len(lab.labels)} labels on {clips} clip{'s' if clips != 1 else ''}"
+        + (f"; {len(lab.ignored)} other markers ignored" if lab.ignored else "")
+    )
     if lab.unmatched:
         click.echo(f"  ! not in this project, skipped: {', '.join(lab.unmatched)}")
     compared = status in ("regression", "better", "same")
@@ -306,13 +346,18 @@ def eval_cmd(name: str, labels: Path, accept: bool) -> None:
         if accept:
             click.echo("The labels file changed; this result is the new baseline.")
         else:
-            click.echo("The labels file has changed since the baseline was stored, so the two cannot be compared.\n"
-                       "Run again with --accept to make this result the baseline.", err=True)
+            click.echo(
+                "The labels file has changed since the baseline was stored, so the two cannot be compared.\n"
+                "Run again with --accept to make this result the baseline.",
+                err=True,
+            )
             raise SystemExit(1)
     else:
         click.echo("", err=True)
-        click.echo(f"REGRESSION: {len(r['worse'])} thing{'s' if len(r['worse']) != 1 else ''} got worse "
-                   "than the baseline:", err=True)
+        click.echo(
+            f"REGRESSION: {len(r['worse'])} thing{'s' if len(r['worse']) != 1 else ''} got worse than the baseline:",
+            err=True,
+        )
         for line in r["worse"]:
             click.echo(f"  - {line}", err=True)
         for line in r["better"]:
@@ -330,31 +375,41 @@ def eval_cmd(name: str, labels: Path, accept: bool) -> None:
 def broll(name: str, count: int) -> None:
     """Rank every b-roll candidate by picture quality and make a sheet of the best and worst picks."""
     from .broll import picks_sheet
+
     proj = _proj(name)
     path, top, bottom = picks_sheet(proj, count)
     for title, rows in (("best", top), ("worst", bottom)):
         if rows:
             click.echo(f"{title}:")
         for c in rows:
-            click.echo(f"  {c.clip} {c.best.start:7.1f}–{c.best.end:<7.1f} {c.best.text()}")
+            click.echo(f"  {c.clip} {c.pick.start:7.1f}–{c.pick.end:<7.1f} {c.pick.text()}")
     click.echo(f"wrote {path.relative_to(proj.workspace.root)}")
 
 
 @main.command()
 @click.argument("name")
-@click.option("--name", "rename", nargs=2, metavar="N TEXT", help='Name scene N, e.g. --name 3 "Shibuya crossing". '
-              'An empty TEXT removes the name.')
+@click.option(
+    "--name",
+    "rename",
+    nargs=2,
+    metavar="N TEXT",
+    help='Name scene N, e.g. --name 3 "Shibuya crossing". An empty TEXT removes the name.',
+)
 def scenes(name: str, rename: tuple[str, str] | None) -> None:
     """List the project's scenes (clips shot in one place at one time), or name one."""
     from . import scenes as sc_mod
+
     proj = _proj(name)
     found = sc_mod.scenes_for(proj)
     if rename:
         number, text = rename
         match = [sc for sc in found if str(sc.number) == number.strip()]
         if not match:
-            raise click.ClickException(f"There is no scene {number}. {proj.name} has scenes 1 to {len(found)}."
-                                       if found else f"{proj.name} has no scenes (no clips).")
+            raise click.ClickException(
+                f"There is no scene {number}. {proj.name} has scenes 1 to {len(found)}."
+                if found
+                else f"{proj.name} has no scenes (no clips)."
+            )
         sc_mod.save_name(proj, match[0], text)
         found = sc_mod.scenes_for(proj)
         click.echo(f"scene {number} is now: {match[0].placeholder if not text.strip() else text.strip()}")
@@ -369,6 +424,7 @@ def scenes(name: str, rename: tuple[str, str] | None) -> None:
 def mics(name: str) -> None:
     """Show the separate audio files (an external mic's recording) and the clips they line up with."""
     from . import micsync
+
     proj = _proj(name)
     rows = micsync.report(proj)
     if not rows:
@@ -389,18 +445,23 @@ def mics(name: str) -> None:
 def where(name: str, time: str, version: str | None) -> None:
     """Map a time in the edit (e.g. 3:12 or 00:03:12:05) to its plan item, source clip and words."""
     from .pipeline import where as do_where
+
     click.echo(do_where(_proj(name), time, version))
 
 
 @main.command()
 @click.argument("name")
-@click.option("--at", help="These edit times instead of every cut, comma-separated: 47, 0:47 or a Resolve "
-                           "timecode, as `roughcut where` takes them. Written as qa/at_NN.jpg.")
+@click.option(
+    "--at",
+    help="These edit times instead of every cut, comma-separated: 47, 0:47 or a Resolve "
+    "timecode, as `roughcut where` takes them. Written as qa/at_NN.jpg.",
+)
 @click.option("--labels", is_flag=True, help="The middle of every label instead of every cut (qa/labels_NN.jpg).")
 @click.option("--version")
 def frames(name: str, at: str | None, labels: bool, version: str | None) -> None:
     """Contact sheets of the frames around every cut (from the preview), for checking by eye."""
     from .pipeline import cut_frames
+
     if at and labels:
         raise click.UsageError("use --at or --labels, not both")
     times = [x.strip() for x in at.split(",") if x.strip()] if at else None
@@ -417,27 +478,37 @@ def selftest(footage: tuple[Path, ...], from_project: str | None) -> None:
 
     FOOTAGE is a clip or a folder (the clip with embedded timecode / 59.94 fps is preferred)."""
     from .selftest import run_selftest
+
     if not footage and not from_project:
         raise click.ClickException("give a clip or folder, or --project NAME")
     ws = _ws()
     outputs = run_selftest(ws, list(footage), from_project)
-    folder = outputs["fcpxml"].parent
+    fcp = outputs["fcpxml"]
+    assert fcp is not None  # build always writes it
+    folder = fcp.parent
     click.echo(f"built {folder.relative_to(ws.root)}/")
-    click.echo(f"  import {outputs['fcpxml'].name} into Resolve, then follow report.md (about two minutes)")
+    click.echo(f"  import {fcp.name} into Resolve, then follow report.md (about two minutes)")
 
 
 @main.command()
-@click.option("--all", "everything", is_flag=True,
-              help="Also delete analysis of files no project uses any more (re-ingest needed to get it back).")
+@click.option(
+    "--all",
+    "everything",
+    is_flag=True,
+    help="Also delete analysis of files no project uses any more (re-ingest needed to get it back).",
+)
 @click.option("--cache", "show", is_flag=True, help="Only show what the cache holds and how big it is; delete nothing.")
 def clean(everything: bool, show: bool) -> None:
     """Free disk space: preview/reel render caches (and with --all, unused analysis)."""
     import shutil
+
     from . import micsync
     from .project import Project
+
     ws = _ws()
     if show:
         from . import cacheinfo
+
         for line in cacheinfo.lines(cacheinfo.report(ws)):
             click.echo(line)
         return
@@ -470,7 +541,10 @@ def clean(everything: bool, show: bool) -> None:
 def process(folder: Path, name: str | None, no_transcribe: bool) -> None:
     """One shot, no AI: new + ingest + draft + build. Run inside a workspace."""
     from .draft import draft as do_draft
-    from .pipeline import build as do_build, ingest as do_ingest, new_project
+    from .pipeline import build as do_build
+    from .pipeline import ingest as do_ingest
+    from .pipeline import new_project
+
     ws = _ws()
     pname = name or folder.resolve().name.replace(" ", "-").lower()
     proj = new_project(ws, pname, [folder])
@@ -487,6 +561,7 @@ def process(folder: Path, name: str | None, no_transcribe: bool) -> None:
 
 # ---------------------------------------------------------------- style / taste
 
+
 @main.group()
 def style() -> None:
     """Learn a style from reference vlogs."""
@@ -499,6 +574,7 @@ def style() -> None:
 def style_add(source: str, name: str | None, weight: float) -> None:
     """Analyse a YouTube link or a video file you like the style of."""
     from .style import add_reference
+
     ws = _ws()
     d = add_reference(ws, source, name, weight)
     m = json.loads((d / "metrics.json").read_text())["metrics"]
@@ -510,14 +586,17 @@ def style_add(source: str, name: str | None, weight: float) -> None:
 def style_list() -> None:
     """List references and their key metrics."""
     from .style import list_refs
+
     refs = list_refs(_ws())
     if not refs:
         click.echo("no references yet: roughcut style add <youtube link>")
     for r in refs:
         m = r["metrics"]
-        click.echo(f"{r['slug']}  (weight {r['meta'].get('weight', 1.0)})  median shot {m.get('pacing.median_shot')}s, "
-                   f"{m.get('pacing.cuts_per_min')} cuts/min, punch-ins {m.get('punch.per_min')}/min, "
-                   f"speech {m.get('speech.share')}%  notes: {'filled' if r['notes_filled'] else 'EMPTY'}")
+        click.echo(
+            f"{r['slug']}  (weight {r['meta'].get('weight', 1.0)})  median shot {m.get('pacing.median_shot')}s, "
+            f"{m.get('pacing.cuts_per_min')} cuts/min, punch-ins {m.get('punch.per_min')}/min, "
+            f"speech {m.get('speech.share')}%  notes: {'filled' if r['notes_filled'] else 'EMPTY'}"
+        )
 
 
 @style.command("rm")
@@ -525,7 +604,9 @@ def style_list() -> None:
 def style_rm(slug: str) -> None:
     """Remove a reference."""
     import shutil
+
     from .style import refs_dir
+
     d = refs_dir(_ws()) / slug
     if not d.is_dir():
         raise click.ClickException(f"no reference {slug}")
@@ -539,6 +620,7 @@ def style_rm(slug: str) -> None:
 def style_weight(slug: str, weight: float) -> None:
     """Change how much a reference counts in the blend."""
     from .style import refs_dir
+
     f = refs_dir(_ws()) / slug / "meta.json"
     if not f.is_file():
         raise click.ClickException(f"no reference {slug}")
@@ -552,6 +634,7 @@ def style_weight(slug: str, weight: float) -> None:
 def style_build() -> None:
     """Blend all references into taste/profile.json (targets for the style check)."""
     from .style import build_profile
+
     prof = build_profile(_ws())
     click.echo(f"profile from {len(prof['references'])} reference(s):")
     for k, v in prof["targets"].items():
@@ -569,12 +652,18 @@ def taste() -> None:
 def taste_show(as_json: bool) -> None:
     """Effective targets (references + rules), every active rule, label styles."""
     from . import taste as t
+
     ws = _ws()
     eff = t.effective(ws)
     data = t.load(ws)
     if as_json:
-        click.echo(json.dumps({"effective": eff, "rules": t.active_rules(data),
-                               "label_styles": data.get("label_styles", {})}, indent=1, ensure_ascii=False))
+        click.echo(
+            json.dumps(
+                {"effective": eff, "rules": t.active_rules(data), "label_styles": data.get("label_styles", {})},
+                indent=1,
+                ensure_ascii=False,
+            )
+        )
         return
     click.echo("targets:")
     for k, v in sorted(eff["targets"].items()):
@@ -600,6 +689,7 @@ def taste_show(as_json: bool) -> None:
 def taste_add(text: str, key: str | None, value: str | None, source: str, replaces: tuple[str, ...]) -> None:
     """Add a rule, e.g. roughcut taste add "keep captions lowercase" --key captions.case --value lower"""
     from . import taste as t
+
     rule = t.add_rule(_ws(), text, key, _parse_value(value), source, list(replaces))
     click.echo(f"added {rule['id']}")
 
@@ -620,6 +710,7 @@ def _parse_value(v: str | None):
 def taste_rm(rule_id: str) -> None:
     """Delete a rule."""
     from . import taste as t
+
     t.remove_rule(_ws(), rule_id)
     click.echo(f"removed {rule_id}")
 
@@ -629,6 +720,7 @@ def taste_keys() -> None:
     """Keys a rule can set."""
     from .metrics import METRICS
     from .taste import EXTRA_KEYS
+
     for k, (label, unit) in METRICS.items():
         click.echo(f"  {k:28} {label} ({unit})")
     for k, desc in EXTRA_KEYS.items():
@@ -641,10 +733,11 @@ def taste_keys() -> None:
 def taste_style(name: str, style_json: str) -> None:
     """Save a label style, e.g. roughcut taste style place '{"font": "Playfair Display Italic", "size": 0.05}'"""
     from . import taste as t
+
     try:
         st = json.loads(style_json)
     except json.JSONDecodeError as e:
-        raise click.ClickException(f"not JSON: {e}")
+        raise click.ClickException(f"not JSON: {e}") from e
     t.set_style(_ws(), name, st)
     click.echo(f"saved label style {name!r}")
 
@@ -653,6 +746,7 @@ def taste_style(name: str, style_json: str) -> None:
 def taste_lint() -> None:
     """Find conflicting or stale rules, empty reference notes, an outdated profile."""
     from . import taste as t
+
     issues = t.lint(_ws())
     if not issues:
         click.echo("taste is consistent")

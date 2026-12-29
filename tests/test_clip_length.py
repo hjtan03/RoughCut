@@ -1,4 +1,5 @@
 """A clip is as long as its picture, not as long as its longest stream."""
+
 from __future__ import annotations
 
 import shutil
@@ -21,8 +22,23 @@ def _clip(path: Path, video_s: float, audio_s: float | None) -> Path:
 
 
 def _video_frames(path: Path) -> int:
-    out = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries",
-                          "stream=nb_read_frames", "-of", "csv=p=0", str(path)], capture_output=True, text=True)
+    out = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-count_frames",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=nb_read_frames",
+            "-of",
+            "csv=p=0",
+            str(path),
+        ],
+        capture_output=True,
+        text=True,
+    )
     return int(out.stdout.strip().strip(","))
 
 

@@ -1,5 +1,6 @@
 """Property tests: frame arithmetic that must hold for every rate and every frame, and timeline
 invariants that must hold for every plan."""
+
 from __future__ import annotations
 
 import tempfile
@@ -12,8 +13,16 @@ from hypothesis import strategies as st
 
 from roughcut import fcpxml, timebase
 from roughcut.build import Black, BuildError, Piece
-from roughcut.timebase import (STANDARD_RATES, fcp_time, frames_to_seconds, frames_to_timecode, parse_time,
-                               seconds_to_frames, snap_rate, timecode_to_frames)
+from roughcut.timebase import (
+    STANDARD_RATES,
+    fcp_time,
+    frames_to_seconds,
+    frames_to_timecode,
+    parse_time,
+    seconds_to_frames,
+    snap_rate,
+    timecode_to_frames,
+)
 
 from .conftest import FakeProject, words_from
 
@@ -31,13 +40,14 @@ frame_at = st.builds(lambda r, x: (r, int(x * (day_of_frames(r) - 1))), rates, s
 
 # ------------------------------------------------------------------------------- frames <-> time
 
+
 @given(frame_at)
 def test_frame_to_seconds_and_back_is_exact_at_every_rate(rf):
     rate, n = rf
     exact = frames_to_seconds(n, rate)
     assert seconds_to_frames(exact, rate) == n
-    assert seconds_to_frames(float(exact), rate) == n                    # also through a float (plan.json, JSON)
-    assert seconds_to_frames(round(float(exact), 3), rate) == n or float(rate) > 480   # and rounded to a millisecond
+    assert seconds_to_frames(float(exact), rate) == n  # also through a float (plan.json, JSON)
+    assert seconds_to_frames(round(float(exact), 3), rate) == n or float(rate) > 480  # and rounded to a millisecond
 
 
 @given(frame_at, st.floats(-0.49, 0.49))
@@ -59,7 +69,7 @@ def test_fcpxml_times_are_exact_fractions_on_the_frame_grid(rf):
     assert text.endswith("s")
     back = Fraction(text[:-1])
     assert back == Fraction(n) / rate and (back * rate).denominator == 1
-    assert back.denominator <= rate.numerator                               # 1001/30000s, never a float dump
+    assert back.denominator <= rate.numerator  # 1001/30000s, never a float dump
 
 
 @given(rates, st.floats(-0.004, 0.004))
@@ -70,6 +80,7 @@ def test_a_measured_rate_snaps_to_its_standard_rate(rate, drift):
 
 
 # ------------------------------------------------------------------------------- timecode
+
 
 @given(frame_at)
 def test_non_drop_timecode_round_trips(rf):
@@ -117,22 +128,32 @@ def test_drop_frame_timecode_counts_up_one_frame_at_a_time(rate, n):
 
 @given(st.sampled_from([r for r in STANDARD_RATES if r not in DROP]), st.integers(0, 10**6))
 def test_drop_frame_is_only_used_where_it_exists(rate, n):
-    assert frames_to_timecode(n, rate, drop_frame=True) == frames_to_timecode(n, rate)       # 23.976, 25, 30 …
+    assert frames_to_timecode(n, rate, drop_frame=True) == frames_to_timecode(n, rate)  # 23.976, 25, 30 …
 
 
 @given(frame_at)
 def test_a_timecode_typed_by_the_user_lands_on_its_frame(rf):
     rate, n = rf
-    assume(timebase.nominal_fps(rate) <= 100)            # hh:mm:ss:ff has two frame digits
+    assume(timebase.nominal_fps(rate) <= 100)  # hh:mm:ss:ff has two frame digits
     seconds = parse_time(frames_to_timecode(n, rate), rate)
     assert seconds_to_frames(seconds, rate) == n
 
 
 # ------------------------------------------------------------------------------- build quantisation
 
-TMP = Path(tempfile.mkdtemp(prefix="roughcut-prop-"))
-CLIP_RATES = [Fraction(24000, 1001), Fraction(24), Fraction(25), Fraction(30000, 1001), Fraction(30),
-              Fraction(50), Fraction(60000, 1001), Fraction(60), Fraction(120)]
+_FOLDER = tempfile.TemporaryDirectory(prefix="roughcut-prop-")  # removed when the tests end
+TMP = Path(_FOLDER.name)
+CLIP_RATES = [
+    Fraction(24000, 1001),
+    Fraction(24),
+    Fraction(25),
+    Fraction(30000, 1001),
+    Fraction(30),
+    Fraction(50),
+    Fraction(60000, 1001),
+    Fraction(60),
+    Fraction(120),
+]
 
 
 @st.composite
@@ -145,7 +166,9 @@ def clips(draw):
         length = draw(st.floats(0.08, 0.9))
         if t + length > duration:
             break
-        words.append((round(t, 3), round(t + length, 3), draw(st.sampled_from(["so", "um", "today", "we", "uh", "walked"]))))
+        words.append(
+            (round(t, 3), round(t + length, 3), draw(st.sampled_from(["so", "um", "today", "we", "uh", "walked"])))
+        )
         t += length + draw(st.sampled_from([0.02, 0.05, 0.2, 0.44, 0.46, 0.8, 1.5, 4.0]))
     cuts = sorted(set(draw(st.lists(st.floats(0.2, max(0.21, duration - 0.2)).map(lambda v: round(v, 3)), max_size=3))))
     return rate, duration, words, [c for c in cuts if 0.1 < c < duration - 0.1]
@@ -162,7 +185,7 @@ def plans(draw):
         k = draw(st.integers(0, len(sources) - 1))
         duration = sources[k][1]
         a = round(draw(st.floats(0.0, duration)), 3)
-        b = round(a + draw(st.one_of(st.floats(0.002, 0.2), st.floats(0.2, duration + 2.0))), 3)   # may run past the end
+        b = round(a + draw(st.one_of(st.floats(0.002, 0.2), st.floats(0.2, duration + 2.0))), 3)  # may run past the end
         item = {"clip": f"C{k + 1:03d}", "in": a, "out": b}
         tighten = draw(st.sampled_from([None, True, False]))
         if tighten is not None:
@@ -201,13 +224,13 @@ def test_every_timeline_is_gapless_non_overlapping_and_inside_its_media(case):
         assert el.tl_dur >= 1
         pos += el.tl_dur
         if isinstance(el, Black):
-            assert el.tl_dur == max(1, seconds_to_frames(el.seconds, tl.rate))        # planned gaps keep their length
+            assert el.tl_dur == max(1, seconds_to_frames(el.seconds, tl.rate))  # planned gaps keep their length
             continue
         assert isinstance(el, Piece)
         r = el.src.info.fps
         frames_in_file = int(el.src.info.duration * float(r) + 1e-6)
         assert 0 <= el.src_in_f < frames_in_file
-        used = Fraction(el.tl_dur) / tl.rate * r                                      # source frames this piece plays
+        used = Fraction(el.tl_dur) / tl.rate * r  # source frames this piece plays
         assert el.src_in_f + used <= frames_in_file, "plays past the end of the file"
         assert el.src_in == pytest.approx(float(Fraction(el.src_in_f) / r), abs=1e-9)
         assert 0 <= el.src_in and el.src_out <= el.src.info.duration + 1e-6
@@ -230,7 +253,9 @@ def test_every_timeline_is_gapless_non_overlapping_and_inside_its_media(case):
     for p in tl.pieces:
         for c in fake.analyses[p.clip].cut_times:
             cf = seconds_to_frames(c, p.src.info.fps)
-            assert not (p.src_in_f < cf <= last_shown(p)), f"piece {p.src_in_f}–{last_shown(p)} crosses the cut at frame {cf}"
+            assert not (p.src_in_f < cf <= last_shown(p)), (
+                f"piece {p.src_in_f}–{last_shown(p)} crosses the cut at frame {cf}"
+            )
 
     # And the file Resolve reads says the same thing.
     out = fcpxml.write(tl, TMP / "t.fcpxml")

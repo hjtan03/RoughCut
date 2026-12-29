@@ -4,6 +4,7 @@ They land on V2 of the Resolve timeline as ordinary clips, so you can move,
 trim, delete or restyle them without re-rendering anything. Styles come from
 built-in presets, then your taste (`roughcut taste style ...`), then the plan.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -25,32 +26,102 @@ log = logging.getLogger("roughcut")
 
 PRESETS: dict[str, dict] = {
     # place / location name, lower left, editorial serif italic
-    "place": {"font": "Playfair Display Italic", "size": 0.052, "color": "#FFFFFF", "pos": "bottom-left",
-              "margin": 0.06, "shadow": 0.6, "case": "lower", "animation": "fade"},
+    "place": {
+        "font": "Playfair Display Italic",
+        "size": 0.052,
+        "color": "#FFFFFF",
+        "pos": "bottom-left",
+        "margin": 0.06,
+        "shadow": 0.6,
+        "case": "lower",
+        "animation": "fade",
+    },
     # day / chapter title, big and centred
-    "day": {"font": "Fredoka", "variation": "SemiBold", "size": 0.11, "color": "#FFFFFF", "pos": "center",
-            "shadow": 0.7, "case": "lower", "animation": "type"},
+    "day": {
+        "font": "Fredoka",
+        "variation": "SemiBold",
+        "size": 0.11,
+        "color": "#FFFFFF",
+        "pos": "center",
+        "shadow": 0.7,
+        "case": "lower",
+        "animation": "type",
+    },
     # series / episode title
-    "title": {"font": "Playfair Display", "size": 0.09, "color": "#FFFFFF", "pos": "center", "shadow": 0.7,
-              "animation": "fade"},
+    "title": {
+        "font": "Playfair Display",
+        "size": 0.09,
+        "color": "#FFFFFF",
+        "pos": "center",
+        "shadow": 0.7,
+        "animation": "fade",
+    },
     # handwritten side note
-    "note": {"font": "Caveat", "size": 0.065, "color": "#FFFFFF", "pos": "top-left", "margin": 0.06,
-             "shadow": 0.6, "case": "lower", "animation": "pop"},
+    "note": {
+        "font": "Caveat",
+        "size": 0.065,
+        "color": "#FFFFFF",
+        "pos": "top-left",
+        "margin": 0.06,
+        "shadow": 0.6,
+        "case": "lower",
+        "animation": "pop",
+    },
     # small diary-style caption, bottom centre
-    "caption": {"font": "Jost", "size": 0.036, "color": "#FFFFFF", "pos": "bottom", "margin": 0.075,
-                "shadow": 0.7, "case": "lower", "animation": "fade"},
+    "caption": {
+        "font": "Jost",
+        "size": 0.036,
+        "color": "#FFFFFF",
+        "pos": "bottom",
+        "margin": 0.075,
+        "shadow": 0.7,
+        "case": "lower",
+        "animation": "fade",
+    },
     # clock / time stamp
-    "time": {"font": "DIN Condensed", "size": 0.07, "color": "#FFFFFF", "pos": "top-right", "margin": 0.06,
-             "shadow": 0.5, "case": "lower", "animation": "type"},
+    "time": {
+        "font": "DIN Condensed",
+        "size": 0.07,
+        "color": "#FFFFFF",
+        "pos": "top-right",
+        "margin": 0.06,
+        "shadow": 0.5,
+        "case": "lower",
+        "animation": "type",
+    },
     # big reaction text in the middle of the frame
-    "reaction": {"font": "Playfair Display Italic", "size": 0.1, "color": "#FFFFFFDD", "pos": "center",
-                 "shadow": 0.4, "case": "lower", "animation": "pop"},
+    "reaction": {
+        "font": "Playfair Display Italic",
+        "size": 0.1,
+        "color": "#FFFFFFDD",
+        "pos": "center",
+        "shadow": 0.4,
+        "case": "lower",
+        "animation": "pop",
+    },
 }
 
-DEFAULTS = {"font": None, "variation": None, "size": 0.05, "color": "#FFFFFF", "pos": "bottom-left",
-            "margin": 0.06, "shadow": 0.6, "stroke": 0.0, "stroke_color": "#000000", "bg": None, "pad": 0.4,
-            "radius": 0.5, "case": None, "align": "left", "line_spacing": 1.15, "animation": "fade",
-            "fade": 0.2, "x": None, "y": None}
+DEFAULTS = {
+    "font": None,
+    "variation": None,
+    "size": 0.05,
+    "color": "#FFFFFF",
+    "pos": "bottom-left",
+    "margin": 0.06,
+    "shadow": 0.6,
+    "stroke": 0.0,
+    "stroke_color": "#000000",
+    "bg": None,
+    "pad": 0.4,
+    "radius": 0.5,
+    "case": None,
+    "align": "left",
+    "line_spacing": 1.15,
+    "animation": "fade",
+    "fade": 0.2,
+    "x": None,
+    "y": None,
+}
 
 POSITIONS = {"center", "top", "bottom", "left", "right", "top-left", "top-right", "bottom-left", "bottom-right"}
 
@@ -85,7 +156,7 @@ def _rgba(c: str | None) -> tuple[int, int, int, int] | None:
         c += "FF"
     if len(c) != 8:
         raise ValueError(f"colour must be #RRGGBB or #RRGGBBAA, got #{c}")
-    return tuple(int(c[i:i + 2], 16) for i in (0, 2, 4, 6))  # type: ignore[return-value]
+    return tuple(int(c[i : i + 2], 16) for i in (0, 2, 4, 6))  # type: ignore[return-value]
 
 
 def _apply_case(text: str, case: str | None) -> str:
@@ -126,7 +197,7 @@ def _emoji_image(seq: str, height: int) -> Image.Image | None:
         return None
     img = img.crop(bbox)
     scale = height / img.height
-    return img.resize((max(1, int(img.width * scale)), height), Image.LANCZOS)
+    return img.resize((max(1, int(img.width * scale)), height), Image.Resampling.LANCZOS)
 
 
 def render_text(text: str, st: dict, width: int, height: int, chars: int | None = None) -> Image.Image:
@@ -144,20 +215,20 @@ def render_text(text: str, st: dict, width: int, height: int, chars: int | None 
 
     # Lay out runs line by line.
     lines = text.split("\n")
-    laid: list[list[tuple[str, object, int]]] = []
-    widths = []
+    laid: list[list[tuple[str | Image.Image, int]]] = []
+    widths: list[int] = []
     for line in lines:
-        runs = []
+        runs: list[tuple[str | Image.Image, int]] = []
         w = 0
         for run_text, is_emoji in split_emoji(line):
             if is_emoji:
                 img = _emoji_image(run_text, int(size * 0.92))
                 if img is None:
                     continue
-                runs.append(("emoji", img, w))
+                runs.append((img, w))
                 w += img.width + int(size * 0.08)
             else:
-                runs.append(("text", run_text, w))
+                runs.append((run_text, w))
                 w += int(font.getlength(run_text))
         laid.append(runs)
         widths.append(w)
@@ -189,7 +260,9 @@ def render_text(text: str, st: dict, width: int, height: int, chars: int | None 
         pad = int(st["pad"] * size)
         ImageDraw.Draw(canvas).rounded_rectangle(
             [x0 - pad, y0 - pad // 2, x0 + block_w + pad, y0 + block_h + pad // 2],
-            radius=int(st["radius"] * (block_h + pad)), fill=bg)
+            radius=int(st["radius"] * (block_h + pad)),
+            fill=bg,
+        )
 
     text_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(text_layer)
@@ -200,12 +273,12 @@ def render_text(text: str, st: dict, width: int, height: int, chars: int | None 
         elif st["align"] == "right":
             lx = x0 + block_w - widths[li]
         ly = y0 + li * line_h
-        for kind, payload, off in runs:
-            if kind == "text":
+        for payload, off in runs:
+            if isinstance(payload, str):
                 draw.text((lx + off, ly), payload, font=font, fill=color, stroke_width=stroke, stroke_fill=stroke_color)
             else:
-                img: Image.Image = payload  # type: ignore[assignment]
-                text_layer.alpha_composite(img, (lx + off, ly + max(0, (ascent - img.height) // 2 + int(size * 0.08))))
+                down = max(0, (ascent - payload.height) // 2 + int(size * 0.08))
+                text_layer.alpha_composite(payload, (lx + off, ly + down))
 
     if st["shadow"]:
         alpha = text_layer.getchannel("A")
@@ -267,21 +340,30 @@ def _scaled(img: Image.Image, scale: float, width: int, height: int, alpha: floa
         return img
     cx, cy = (bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2
     crop = img.crop(bbox)
-    crop = crop.resize((max(1, int(crop.width * scale)), max(1, int(crop.height * scale))), Image.LANCZOS)
+    crop = crop.resize((max(1, int(crop.width * scale)), max(1, int(crop.height * scale))), Image.Resampling.LANCZOS)
     out = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     out.alpha_composite(crop, (int(cx - crop.width / 2), int(cy - crop.height / 2)))
     return _with_alpha(out, alpha)
 
 
-def render_label(text: str, style: str | dict, out_dir: Path, rate: Fraction, width: int, height: int,
-                 n_frames: int, taste_styles: dict | None = None) -> Path:
+def render_label(
+    text: str,
+    style: str | dict,
+    out_dir: Path,
+    rate: Fraction,
+    width: int,
+    height: int,
+    n_frames: int,
+    taste_styles: dict | None = None,
+) -> Path:
     """Render one label to `out_dir/label_<hash>.mov` (ProRes 4444 + alpha). Cached by content."""
     st = resolve_style(style, taste_styles)
     # The font file that will really be drawn is part of the key: a label made with a fallback
     # because the font was missing must be made again once the font is installed.
     font_file = Path(find_font(st["font"]) or find_font(None) or "builtin").name
-    key = hashlib.sha1(json.dumps([text, st, str(rate), width, height, n_frames, font_file],
-                                  sort_keys=True).encode()).hexdigest()[:12]
+    key = hashlib.sha1(
+        json.dumps([text, st, str(rate), width, height, n_frames, font_file], sort_keys=True).encode()
+    ).hexdigest()[:12]
     out_dir.mkdir(parents=True, exist_ok=True)
     slug = "".join(ch for ch in text.lower() if ch.isalnum() or ch == " ").strip().replace(" ", "-")[:28] or "label"
     mov = out_dir / f"label_{slug}_{key}.mov"
@@ -304,10 +386,35 @@ def render_label(text: str, style: str | dict, out_dir: Path, rate: Fraction, wi
         # that was interrupted is never mistaken for a cached label.
         part = mov.with_name(mov.stem + ".part.mov")
         try:
-            run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(tmpd / "list.txt"),
-                 "-r", f"{rate.numerator}/{rate.denominator}", "-frames:v", str(n_frames),
-                 "-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le", "-vendor", "apl0",
-                 "-qscale:v", "9", str(part)])
+            run(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-v",
+                    "error",
+                    "-f",
+                    "concat",
+                    "-safe",
+                    "0",
+                    "-i",
+                    str(tmpd / "list.txt"),
+                    "-r",
+                    f"{rate.numerator}/{rate.denominator}",
+                    "-frames:v",
+                    str(n_frames),
+                    "-c:v",
+                    "prores_ks",
+                    "-profile:v",
+                    "4444",
+                    "-pix_fmt",
+                    "yuva444p10le",
+                    "-vendor",
+                    "apl0",
+                    "-qscale:v",
+                    "9",
+                    str(part),
+                ]
+            )
             part.replace(mov)
         finally:
             part.unlink(missing_ok=True)
@@ -322,7 +429,7 @@ def render_all(tl, out_dir: Path, taste_styles: dict | None = None) -> list[str]
         try:
             ov.file = render_label(ov.text, ov.style, out_dir, tl.rate, tl.width, tl.height, ov.tl_dur, taste_styles)
         except (ValueError, RuntimeError, subprocess.SubprocessError) as e:
-            errors.append(f"labels[{ov.number}] \"{ov.text}\": {e}")
+            errors.append(f'labels[{ov.number}] "{ov.text}": {e}')
     return errors
 
 

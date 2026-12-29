@@ -1,5 +1,6 @@
 """Word times pulled off the silence they were stretched over, so pause removal can see the pause.
 Audio is synthetic (tests/synth.py) and goes through the real analysis."""
+
 from __future__ import annotations
 
 import json
@@ -45,18 +46,18 @@ def test_trailing_silence_is_taken_off_the_end(tmp_path):
 
 @pytest.mark.parametrize("name", ["short-gap", "hiss", "held-vowel", "no-sound-at-all", "normal"])
 def test_words_that_must_not_change(tmp_path, name):
-    if name == "short-gap":       # 0.2 s of silence inside a word: a stop consonant, not a pause
+    if name == "short-gap":  # 0.2 s of silence inside a word: a stop consonant, not a pause
         x = synth.mix(4.0, [(1.0, synth.voice(0.3)), (1.5, synth.voice(0.3, seed=2))])
         t = _t((1.0, 1.8, "upbeat"))
-    elif name == "hiss":          # "sssso": 0.4 s with nothing in the voice band, but it is sound
+    elif name == "hiss":  # "sssso": 0.4 s with nothing in the voice band, but it is sound
         rng = np.random.default_rng(3)
-        hiss = np.diff(rng.standard_normal(int(0.4 * synth.SR) + 2), 2) * 0.02      # energy up high
+        hiss = np.diff(rng.standard_normal(int(0.4 * synth.SR) + 2), 2) * 0.02  # energy up high
         x = synth.mix(4.0, [(1.0, hiss), (1.4, synth.voice(0.4)), (2.5, synth.voice(0.5, seed=5))])
         t = _t((1.0, 1.8, "so"), (2.5, 3.0, "then"))
-    elif name == "held-vowel":    # "sooo" for a full second
+    elif name == "held-vowel":  # "sooo" for a full second
         x = synth.mix(4.0, [(1.0, synth.hum(1.0)), (2.5, synth.voice(0.5, seed=5))])
         t = _t((1.0, 2.0, "sooo"), (2.5, 3.0, "then"))
-    elif name == "no-sound-at-all":   # nothing under the word: not ours to move
+    elif name == "no-sound-at-all":  # nothing under the word: not ours to move
         x = synth.mix(4.0, [(2.5, synth.voice(0.5, seed=5))])
         t = _t((1.0, 1.8, "ghost"), (2.5, 3.0, "then"))
     else:
@@ -75,15 +76,22 @@ def test_refit_runs_once_and_survives_saving(tmp_path):
     again = Transcript.from_dict(json.loads(json.dumps(t.to_dict())))
     assert again.refit == tr.REFIT_VERSION and _times(again) == _times(t)
     assert tr.refit_words(again, feat) == []
-    assert Transcript.from_dict({"words": [[0, 1, "old"]]}).refit == 0       # transcripts from before
+    assert Transcript.from_dict({"words": [[0, 1, "old"]]}).refit == 0  # transcripts from before
 
 
 def test_pause_hidden_in_a_word_is_now_cut_by_the_build(fake, tmp_path):
     """End to end on the build: before the re-fit the 1.4 s pause sits inside "too" and stays in
     the edit; after it, tighten removes it like any other pause."""
     spec = [(1.0, 1.4, "but"), (1.4, 3.05, "too"), (3.05, 3.55, "much"), (3.6, 4.1, "stuff")]
-    x = synth.mix(6.0, [(1.0, synth.voice(0.4)), (2.8, synth.voice(0.25, seed=2)), (3.05, synth.voice(0.5, seed=3)),
-                        (3.6, synth.voice(0.5, seed=4))])
+    x = synth.mix(
+        6.0,
+        [
+            (1.0, synth.voice(0.4)),
+            (2.8, synth.voice(0.25, seed=2)),
+            (3.05, synth.voice(0.5, seed=3)),
+            (3.6, synth.voice(0.5, seed=4)),
+        ],
+    )
     feat = synth.features(tmp_path, x)
 
     def build(refit: bool):
@@ -94,11 +102,12 @@ def test_pause_hidden_in_a_word_is_now_cut_by_the_build(fake, tmp_path):
         fake.add(sid, 6.0, t.words)
         fake.audio[sid] = feat
         fake.analyses[sid].speech_level = round(feat.speech_level(), 1)
-        return fake.builder({"schema": "roughcut.plan/1", "title": "t",
-                             "items": [{"clip": sid, "in": 0.8, "out": 4.3, "why": "x"}]}).build()
+        return fake.builder(
+            {"schema": "roughcut.plan/1", "title": "t", "items": [{"clip": sid, "in": 0.8, "out": 4.3, "why": "x"}]}
+        ).build()
 
     stretched = build(refit=False)
-    assert len(stretched.pieces) == 1                                   # the bug: the pause is kept
+    assert len(stretched.pieces) == 1  # the bug: the pause is kept
     fixed = build(refit=True)
     assert len(fixed.pieces) == 2
     pause = [r for r in fixed.removed if "pause" in r.reason]
@@ -110,19 +119,45 @@ def test_ingest_refits_new_and_already_cached_transcripts(tmp_path, monkeypatch)
     import os
     import shutil
     import subprocess
+
     from click.testing import CliRunner
+
     from roughcut import analyze
     from roughcut.cli import main
+
     if not shutil.which("ffmpeg"):
         pytest.skip("needs ffmpeg")
     footage = tmp_path / "footage"
     footage.mkdir()
-    wav = synth.write_wav(tmp_path / "a.wav", synth.mix(6.0, [(1.0, synth.voice(0.4)), (2.8, synth.voice(0.25, seed=2)),
-                                                             (3.05, synth.voice(0.5, seed=3))]))
+    wav = synth.write_wav(
+        tmp_path / "a.wav",
+        synth.mix(6.0, [(1.0, synth.voice(0.4)), (2.8, synth.voice(0.25, seed=2)), (3.05, synth.voice(0.5, seed=3))]),
+    )
     clip = footage / "a.mp4"
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=6", "-i", str(wav),
-                    "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le",
-                    str(clip.with_suffix(".mov"))], check=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=320x180:r=30:d=6",
+            "-i",
+            str(wav),
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "pcm_s16le",
+            str(clip.with_suffix(".mov")),
+        ],
+        check=True,
+    )
     clip = clip.with_suffix(".mov")
     stretched = [[1.0, 1.4, "but", 0.9], [1.4, 3.05, "too", 0.9], [3.05, 3.55, "much", 0.9]]
     clip.with_name(clip.name + ".words.json").write_text(json.dumps({"words": stretched}))
@@ -158,4 +193,4 @@ def test_ingest_refits_new_and_already_cached_transcripts(tmp_path, monkeypatch)
     assert d["refit"] == tr.REFIT_VERSION and d["words"][1][0] == pytest.approx(2.8, abs=0.05)
     rc("pack", "trip", "--no-sheets")
     md = (root / "projects" / "trip" / "analysis" / "footage.md").read_text()
-    assert "‖ 1.4s" in md or "‖ 1.3s" in md or "‖ 1.5s" in md        # the pause is now visible to whoever edits
+    assert "‖ 1.4s" in md or "‖ 1.3s" in md or "‖ 1.5s" in md  # the pause is now visible to whoever edits

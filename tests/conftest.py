@@ -21,29 +21,50 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def media_info(duration=30.0, rate="30000/1001", w=1920, h=1080, tc_frames=0, has_audio=True, path="/x/a.mov"):
-    return MediaInfo(path=path, duration=duration, rate=rate, rate_measured=float(Fraction(rate)), variable_rate=False,
-                     width=w, height=h, rotation=0, has_video=True, has_audio=has_audio, audio_channels=2,
-                     audio_rate=48000, timecode=None, tc_frames=tc_frames, creation_time=None, codec="h264",
-                     size=1, mtime=0.0)
+    return MediaInfo(
+        path=path,
+        duration=duration,
+        rate=rate,
+        rate_measured=float(Fraction(rate)),
+        variable_rate=False,
+        width=w,
+        height=h,
+        rotation=0,
+        has_video=True,
+        has_audio=has_audio,
+        audio_channels=2,
+        audio_rate=48000,
+        timecode=None,
+        tc_frames=tc_frames,
+        creation_time=None,
+        codec="h264",
+        size=1,
+        mtime=0.0,
+    )
 
 
 def words_from(spec: list[tuple[float, float, str]], prob=0.95) -> list[Word]:
     return [Word(text=t, start=s, end=e, prob=prob) for s, e, t in spec]
 
 
-def features(duration: float, speech: list[tuple[float, float]], loud: list[tuple[float, float]] = (),
-             speech_db=-20.0, quiet_db=-60.0) -> AudioFeatures:
+def features(
+    duration: float,
+    speech: list[tuple[float, float]],
+    loud: list[tuple[float, float]] = (),
+    speech_db=-20.0,
+    quiet_db=-60.0,
+) -> AudioFeatures:
     n = int(round(duration / 0.01))
     voice = np.full(n, quiet_db, np.float32)
     total = np.full(n, quiet_db, np.float32)
     vad = np.zeros(n, bool)
     for s, e in speech:
-        voice[int(s * 100):int(e * 100)] = speech_db
-        total[int(s * 100):int(e * 100)] = speech_db
-        vad[int(s * 100):int(e * 100)] = True
+        voice[int(s * 100) : int(e * 100)] = speech_db
+        total[int(s * 100) : int(e * 100)] = speech_db
+        vad[int(s * 100) : int(e * 100)] = True
     for s, e in loud:
-        total[int(s * 100):int(e * 100)] = speech_db + 4
-        voice[int(s * 100):int(e * 100)] = speech_db - 2
+        total[int(s * 100) : int(e * 100)] = speech_db + 4
+        voice[int(s * 100) : int(e * 100)] = speech_db - 2
     return AudioFeatures(voice_db=voice, total_db=total, vad=vad, duration=duration)
 
 
@@ -56,8 +77,17 @@ class FakeProject:
         self.analyses: dict[str, Analysis] = {}
         self.audio: dict[str, AudioFeatures] = {}
 
-    def add(self, sid: str, duration: float, words: list[Word], cuts: list[float] = (), rate="30000/1001",
-            loud: list[tuple[float, float]] = (), speech_spans=None, tc_frames=0) -> Source:
+    def add(
+        self,
+        sid: str,
+        duration: float,
+        words: list[Word],
+        cuts: list[float] = (),
+        rate="30000/1001",
+        loud: list[tuple[float, float]] = (),
+        speech_spans=None,
+        tc_frames=0,
+    ) -> Source:
         info = media_info(duration=duration, rate=rate, tc_frames=tc_frames, path=f"/x/{sid}.mov")
         src = Source(id=sid, path=info.path, info=info)
         self.project.sources.append(src)
@@ -65,14 +95,21 @@ class FakeProject:
         shots = [Shot(a, b, 100.0, 3.0) for a, b in zip(bounds, bounds[1:])]
         spans = speech_spans if speech_spans is not None else [(w.start, w.end) for w in words]
         t = Transcript(words=words, segments=[list(range(len(words)))] if words else [])
-        self.analyses[sid] = Analysis(duration=duration, transcript=t, speech=spans,
-                                      loud=[(s, e, -10.0) for s, e in loud], shots=shots, speech_level=-20.0)
+        self.analyses[sid] = Analysis(
+            duration=duration,
+            transcript=t,
+            speech=spans,
+            loud=[(s, e, -10.0) for s, e in loud],
+            shots=shots,
+            speech_level=-20.0,
+        )
         self.audio[sid] = features(duration, spans, loud)
         return src
 
     def builder(self, plan_dict: dict):
         from roughcut.build import Builder
         from roughcut.plan import Plan
+
         b = Builder(self.project, Plan.from_dict(plan_dict))
         b._analysis = self.analyses
         b._audio = self.audio
@@ -93,6 +130,7 @@ def footage(tmp_path_factory):
     if not _can_make_footage():
         pytest.skip("needs ffmpeg and macOS `say` or espeak-ng")
     out = tmp_path_factory.mktemp("footage")
-    subprocess.run([sys.executable, str(ROOT / "samples" / "make_test_footage.py"), str(out)], check=True,
-                   capture_output=True)
+    subprocess.run(
+        [sys.executable, str(ROOT / "samples" / "make_test_footage.py"), str(out)], check=True, capture_output=True
+    )
     return out

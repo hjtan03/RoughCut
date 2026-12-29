@@ -8,6 +8,7 @@
 Whisper is told to keep disfluencies ("um", "uh") via its initial prompt;
 otherwise it writes clean text and the filler words can't be found.
 """
+
 from __future__ import annotations
 
 import json
@@ -34,6 +35,7 @@ class Word:
 class Dropped:
     """A line (or word) the recogniser wrote that is not in the transcript, and why. Kept so that
     real speech the voice detector missed can be found by eye: see footage.md."""
+
     start: float
     end: float
     text: str
@@ -53,24 +55,41 @@ class Transcript:
     language: str | None = None
     backend: str = "none"
     model: str = ""
-    refit: int = 0     # version of refit_words() already applied to the word times (0 = not yet)
-    dropped: list[Dropped] | None = field(default_factory=list)   # None = made before this was recorded
+    refit: int = 0  # version of refit_words() already applied to the word times (0 = not yet)
+    dropped: list[Dropped] | None = field(default_factory=list)  # None = made before this was recorded
 
     def to_dict(self) -> dict:
-        return {"language": self.language, "backend": self.backend, "model": self.model, "refit": self.refit,
-                "words": [[round(w.start, 3), round(w.end, 3), w.text, round(w.prob, 3)] for w in self.words],
-                "segments": self.segments,
-                **({} if self.dropped is None else
-                   {"dropped": [[round(d.start, 3), round(d.end, 3), d.text, d.reason] for d in self.dropped]})}
+        return {
+            "language": self.language,
+            "backend": self.backend,
+            "model": self.model,
+            "refit": self.refit,
+            "words": [[round(w.start, 3), round(w.end, 3), w.text, round(w.prob, 3)] for w in self.words],
+            "segments": self.segments,
+            **(
+                {}
+                if self.dropped is None
+                else {"dropped": [[round(d.start, 3), round(d.end, 3), d.text, d.reason] for d in self.dropped]}
+            ),
+        }
 
     @classmethod
-    def from_dict(cls, d: dict) -> "Transcript":
-        words = [Word(text=w[2], start=float(w[0]), end=float(w[1]), prob=float(w[3]) if len(w) > 3 else 1.0)
-                 for w in d.get("words", [])]
-        return cls(words=words, segments=d.get("segments", []), language=d.get("language"),
-                   backend=d.get("backend", "none"), model=d.get("model", ""), refit=int(d.get("refit", 0) or 0),
-                   dropped=[Dropped(float(x[0]), float(x[1]), str(x[2]), str(x[3])) for x in d["dropped"]]
-                   if "dropped" in d else None)
+    def from_dict(cls, d: dict) -> Transcript:
+        words = [
+            Word(text=w[2], start=float(w[0]), end=float(w[1]), prob=float(w[3]) if len(w) > 3 else 1.0)
+            for w in d.get("words", [])
+        ]
+        return cls(
+            words=words,
+            segments=d.get("segments", []),
+            language=d.get("language"),
+            backend=d.get("backend", "none"),
+            model=d.get("model", ""),
+            refit=int(d.get("refit", 0) or 0),
+            dropped=[Dropped(float(x[0]), float(x[1]), str(x[2]), str(x[3])) for x in d["dropped"]]
+            if "dropped" in d
+            else None,
+        )
 
     @property
     def spans(self) -> list[tuple[float, float]]:
@@ -102,22 +121,27 @@ def check_backend(settings: Settings) -> str:
     if backend == "missing":
         raise TranscriberUnavailable(
             "No transcription backend installed. On Apple Silicon: `pip install 'roughcut[mlx]'`; "
-            "otherwise `pip install 'roughcut[whisper]'`. Or run with --no-transcribe.")
+            "otherwise `pip install 'roughcut[whisper]'`. Or run with --no-transcribe."
+        )
     if backend not in BACKENDS:
         raise TranscriberUnavailable(
             f'transcriber = "{backend}" in roughcut.toml is not a transcriber. Use one of: auto, '
-            + ", ".join(BACKENDS) + ".")
+            + ", ".join(BACKENDS)
+            + "."
+        )
     module = BACKENDS[backend]
     if module and not _importable(module):
         extra = "mlx" if backend == "mlx" else "whisper"
         raise TranscriberUnavailable(
             f'transcriber = "{backend}" in roughcut.toml, but {module} is not installed: '
-            f"`pip install 'roughcut[{extra}]'`, or set transcriber = \"auto\".")
+            f"`pip install 'roughcut[{extra}]'`, or set transcriber = \"auto\"."
+        )
     return backend
 
 
 def _importable(mod: str) -> bool:
     import importlib.util
+
     return importlib.util.find_spec(mod) is not None
 
 
@@ -144,9 +168,13 @@ def _prompt(settings: Settings) -> str | None:
 def _faster_whisper(wav: Path, settings: Settings) -> Transcript:
     model = _fw_model(settings.whisper_model, settings.whisper_device, settings.whisper_compute_type)
     segments, info = model.transcribe(
-        str(wav), language=settings.whisper_language, word_timestamps=True,
-        initial_prompt=_prompt(settings), condition_on_previous_text=False,
-        vad_filter=True, vad_parameters={"min_silence_duration_ms": 700, "speech_pad_ms": 200},
+        str(wav),
+        language=settings.whisper_language,
+        word_timestamps=True,
+        initial_prompt=_prompt(settings),
+        condition_on_previous_text=False,
+        vad_filter=True,
+        vad_parameters={"min_silence_duration_ms": 700, "speech_pad_ms": 200},
     )
     t = Transcript(language=info.language, backend="faster-whisper", model=settings.whisper_model)
     for seg in segments:
@@ -175,7 +203,7 @@ _FW_CACHE: dict = {}
 
 
 def _fw_model(name: str, device: str, compute: str):
-    from faster_whisper import WhisperModel  # type: ignore
+    from faster_whisper import WhisperModel
 
     key = (name, device, compute)
     if key not in _FW_CACHE:
@@ -184,14 +212,18 @@ def _fw_model(name: str, device: str, compute: str):
 
 
 def _mlx(wav: Path, settings: Settings) -> Transcript:
-    import mlx_whisper  # type: ignore
+    import mlx_whisper
 
     repo = settings.whisper_model
     if "/" not in repo:
         repo = f"mlx-community/whisper-{repo}"
     result = mlx_whisper.transcribe(
-        str(wav), path_or_hf_repo=repo, word_timestamps=True, language=settings.whisper_language,
-        initial_prompt=_prompt(settings), condition_on_previous_text=False,
+        str(wav),
+        path_or_hf_repo=repo,
+        word_timestamps=True,
+        language=settings.whisper_language,
+        initial_prompt=_prompt(settings),
+        condition_on_previous_text=False,
     )
     t = Transcript(language=result.get("language"), backend="mlx", model=repo)
     for seg in result.get("segments", []):
@@ -203,8 +235,9 @@ def _mlx(wav: Path, settings: Settings) -> Transcript:
             text = str(w.get("word", "")).strip()
             if text:
                 idx.append(len(t.words))
-                t.words.append(Word(text=text, start=float(w["start"]), end=float(w["end"]),
-                                    prob=float(w.get("probability", 1.0))))
+                t.words.append(
+                    Word(text=text, start=float(w["start"]), end=float(w["end"]), prob=float(w.get("probability", 1.0)))
+                )
         if idx:
             t.segments.append(idx)
     return t
@@ -264,16 +297,22 @@ def clean(t: Transcript, vad_speech: list[tuple[float, float]]) -> Transcript:
         if seg_texts[k] and seg_texts[k] == seg_texts[k - 1] == seg_texts[k - 2]:
             for i in t.segments[k]:
                 why[i] = why[i] or REPEATED
-    remap = {}
-    words = []
+    remap: dict[int, int] = {}
+    words: list[Word] = []
     for i, w in enumerate(t.words):
         if not why[i]:
             remap[i] = len(words)
             words.append(w)
     segments = [[remap[i] for i in seg if i in remap] for seg in t.segments]
     dropped = sorted((t.dropped or []) + _dropped_lines(t, why), key=lambda d: (d.start, d.end))
-    return Transcript(words=words, segments=[s for s in segments if s], language=t.language,
-                      backend=t.backend, model=t.model, dropped=dropped)
+    return Transcript(
+        words=words,
+        segments=[s for s in segments if s],
+        language=t.language,
+        backend=t.backend,
+        model=t.model,
+        dropped=dropped,
+    )
 
 
 def _dropped_lines(t: Transcript, why: list[str]) -> list[Dropped]:
@@ -298,8 +337,8 @@ def _dropped_lines(t: Transcript, why: list[str]) -> list[Dropped]:
 
 
 REFIT_VERSION = 1
-REFIT_MIN_SILENCE = 0.30    # a silence this long inside one word is a pause, not part of the word
-REFIT_MIN_SOUND = 0.06      # less than this cannot be a word
+REFIT_MIN_SILENCE = 0.30  # a silence this long inside one word is a pause, not part of the word
+REFIT_MIN_SOUND = 0.06  # less than this cannot be a word
 
 
 def refit_words(t: Transcript, feat) -> list[tuple[Word, float, float]]:
@@ -348,8 +387,15 @@ _PUNCT = re.compile(r"[^\w\s']")
 def _unspaced(ch: str) -> bool:
     """A character of a script written without spaces between words (Japanese, Chinese, Thai…)."""
     o = ord(ch)
-    return (0x3000 <= o <= 0x30FF or 0x3400 <= o <= 0x4DBF or 0x4E00 <= o <= 0x9FFF or 0xF900 <= o <= 0xFAFF
-            or 0xFF00 <= o <= 0xFFEF or 0x0E00 <= o <= 0x0E7F or 0x20000 <= o <= 0x2FA1F)
+    return (
+        0x3000 <= o <= 0x30FF
+        or 0x3400 <= o <= 0x4DBF
+        or 0x4E00 <= o <= 0x9FFF
+        or 0xF900 <= o <= 0xFAFF
+        or 0xFF00 <= o <= 0xFFEF
+        or 0x0E00 <= o <= 0x0E7F
+        or 0x20000 <= o <= 0x2FA1F
+    )
 
 
 def join_words(texts) -> str:

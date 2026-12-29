@@ -23,7 +23,16 @@ dependencies = [
 mlx = ["mlx-whisper>=0.4; platform_system == 'Darwin' and platform_machine == 'arm64'"]
 whisper = ["faster-whisper>=1.1,<2"]
 youtube = ["yt-dlp>=2024.1"]
-dev = ["pytest>=8,<9", "hypothesis>=6.100", "lxml>=5", "opentimelineio>=0.17", "otio-fcpx-xml-adapter>=1.0"]
+dev = [
+    "pytest>=8,<9",
+    "hypothesis>=6.100",
+    "lxml>=5",
+    "opentimelineio>=0.17",
+    "otio-fcpx-xml-adapter>=1.0",
+    # Exact versions, the same as in .pre-commit-config.yaml: a new release must not turn CI red.
+    "ruff==0.17.8",
+    "mypy==2.5.0",
+]
 
 [project.scripts]
 roughcut = "roughcut.cli:main"
@@ -33,3 +42,49 @@ packages = ["roughcut"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+# Errors, unused code, import order, likely bugs, outdated syntax, needless comprehensions, stale noqa.
+select = ["E", "F", "W", "I", "B", "UP", "C4", "PLE", "RUF100"]
+ignore = [
+    "E501",  # long strings: the formatter handles the rest
+    "B905",  # zip() of lists that are the same length by construction
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Helpers defined in a loop body and called only in that same iteration.
+"roughcut/draft.py" = ["B023"]
+"roughcut/evaluate.py" = ["B023"]
+"roughcut/shots.py" = ["B023"]
+
+[tool.mypy]
+python_version = "3.10"
+files = ["roughcut"]
+ignore_missing_imports = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+
+# The exact core: every function here is fully typed.
+[[tool.mypy.overrides]]
+module = [
+    "roughcut.timebase",
+    "roughcut.build",
+    "roughcut.fcpxml",
+    "roughcut.plan",
+    "roughcut.audio",
+    "roughcut.analyze",
+]
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+disallow_untyped_calls = true
+disallow_untyped_decorators = true
+disallow_any_generics = true
+disallow_subclassing_any = true
+warn_return_any = true
+strict_equality = true
+no_implicit_reexport = true
+check_untyped_defs = true

@@ -15,6 +15,7 @@ also what it reports for the preview (ffmpeg up-mixes mono to stereo at -3 dB pe
 loudness is unchanged). A mono clip on a stereo track in Resolve can read up to 3 LU higher,
 depending on the track's pan law; the gain between clips is right either way.
 """
+
 from __future__ import annotations
 
 import math
@@ -25,23 +26,26 @@ BLOCK_S = 0.4
 STEP_S = 0.1
 ABS_GATE = -70.0
 REL_GATE = -10.0
-MIN_SPEECH_S = 1.0          # below this there is too little talking to measure
+MIN_SPEECH_S = 1.0  # below this there is too little talking to measure
 
 
 def _k_weight_power(freqs: np.ndarray, sr: int) -> np.ndarray:
     """|H(f)|^2 of the BS.1770 pre-filter (high shelf) followed by the RLB high-pass, for sample rate `sr`."""
+
     def biquad(b, a):
         z = np.exp(-2j * np.pi * freqs / sr)
-        return (b[0] + b[1] * z + b[2] * z ** 2) / (a[0] + a[1] * z + a[2] * z ** 2)
+        return (b[0] + b[1] * z + b[2] * z**2) / (a[0] + a[1] * z + a[2] * z**2)
 
     # Stage 1: high shelf, +4 dB above ~1.5 kHz (head model).
     f0, gain_db, q = 1681.974450955533, 3.999843853973347, 0.7071752369554196
     k = np.tan(np.pi * f0 / sr)
     vh = 10 ** (gain_db / 20)
-    vb = vh ** 0.4996667741545416
+    vb = vh**0.4996667741545416
     a0 = 1 + k / q + k * k
-    shelf = biquad([(vh + vb * k / q + k * k) / a0, 2 * (k * k - vh) / a0, (vh - vb * k / q + k * k) / a0],
-                   [1.0, 2 * (k * k - 1) / a0, (1 - k / q + k * k) / a0])
+    shelf = biquad(
+        [(vh + vb * k / q + k * k) / a0, 2 * (k * k - vh) / a0, (vh - vb * k / q + k * k) / a0],
+        [1.0, 2 * (k * k - 1) / a0, (1 - k / q + k * k) / a0],
+    )
     # Stage 2: RLB high-pass at ~38 Hz.
     f0, q = 38.13547087602444, 0.5003270373238773
     k = np.tan(np.pi * f0 / sr)
@@ -58,8 +62,8 @@ def block_loudness(x: np.ndarray, sr: int) -> np.ndarray:
     if n <= 0:
         return out
     weight = _k_weight_power(np.fft.rfftfreq(size, 1 / sr), sr)
-    weight[1:] *= 2.0   # one-sided spectrum: every bin but DC (and Nyquist, negligible) counts twice
-    chunk = 2000        # blocks per FFT batch keeps memory flat on long files
+    weight[1:] *= 2.0  # one-sided spectrum: every bin but DC (and Nyquist, negligible) counts twice
+    chunk = 2000  # blocks per FFT batch keeps memory flat on long files
     for start in range(0, n, chunk):
         stop = min(n, start + chunk)
         idx = np.arange(start, stop)[:, None] * step + np.arange(size)[None, :]
@@ -108,8 +112,9 @@ def speech_lufs(x: np.ndarray, sr: int, speech: list[tuple[float, float]]) -> fl
     return None if value is None else round(value, 2)
 
 
-def speech_regions(words: list[tuple[float, float]], vad: list[tuple[float, float]],
-                   pad: float = 0.05) -> list[tuple[float, float]]:
+def speech_regions(
+    words: list[tuple[float, float]], vad: list[tuple[float, float]], pad: float = 0.05
+) -> list[tuple[float, float]]:
     """Where to measure: transcribed words when there are any (voice activity alone also fires on
     wind and on singing in background music), otherwise voice activity."""
     spans = sorted((max(0.0, s - pad), e + pad) for s, e in words) if words else sorted(vad)
@@ -128,8 +133,9 @@ def speech_regions(words: list[tuple[float, float]], vad: list[tuple[float, floa
 AUDIBLE_MISS_DB = 0.5
 
 
-def gain_for(lufs: float | None, target: float, max_gain: float, peak: float | None = None,
-             ceiling: float = -1.0) -> tuple[float, str]:
+def gain_for(
+    lufs: float | None, target: float, max_gain: float, peak: float | None = None, ceiling: float = -1.0
+) -> tuple[float, str]:
     """(gain in dB, limit hit) that moves `lufs` to `target`.
 
     Two limits: never more than +/- max_gain, and never so much that the clip's true peak (`peak`,

@@ -58,6 +58,7 @@ A build runs in this order:
 | `loudness` | LUFS of the talking, true peak, the gain for a clip |
 | `micsync` | lines a separate mic's file up with the clips |
 | `scenes` | groups clips by time and place |
+| `words` | word times, and the plan item for a phrase |
 | **Editor's side** | |
 | `pack` | `footage.md` and contact sheets |
 | `draft` | the first plan, without any AI |

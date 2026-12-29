@@ -89,6 +89,7 @@ and drops: [docs/resolve-compatibility.md](docs/resolve-compatibility.md).
 | `roughcut check <project>` | validate the plan, warnings, style check; writes nothing |
 | `roughcut build <project>` | FCPXML, captions, labels, chapters, preview, left-out reel, report → `out/vN/` |
 | `roughcut status <project>` | where a project stands: clips analysed or skipped, last build, what to review, the log file if the last run went wrong, what to run next |
+| `roughcut words <project> [clip] [from-to] [--find "text"]` | the time of every word, or the plan item for a phrase, for cuts inside a sentence |
 | `roughcut where <project> <time>` | which plan item / source clip / words are at a time in the edit |
 | `roughcut frames <project>` | contact sheets of every cut, for checking by eye |
 | `roughcut broll <project> [--count 10]` | rank every b-roll candidate by picture quality; sheet of the best and worst picks |

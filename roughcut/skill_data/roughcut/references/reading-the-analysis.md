@@ -77,12 +77,23 @@ The transcript:
 ## Cutting inside a sentence
 
 footage.md times are per line, not per word. For a cut inside a line (a two-second teaser moment,
-trimming around one word): estimate the time from the word's place in the line, run `roughcut check`,
-and read the warning: `in point 5.30s was inside "worth"; moved to 5.22s (before the word)` tells you
-where that word starts. Adjust and check again. On an **in** point, `moved to … (after the word)`
-means that word is now cut off the front of the item: start a little earlier if you wanted it. With
-`snap` on (the default) the range may also come out up to about 0.2 s wider than you wrote, out to
-the quiet frame on each side.
+trimming around one word) ask for the words:
+
+- `roughcut words <name> --find "the best tofu ever"` finds the phrase in every clip (add
+  a clip id to search one) and prints the plan item for exactly those words, ready to paste, and the
+  range a build makes of it. Capitals, punctuation and ums in between do not matter.
+- `roughcut words <name> C001 8-17` lists every word from 8 to 17 s of the clip. Use `in` of the
+  first word you want and `out` of the last one, as printed; do not add a margin, the build finds
+  the quiet frame around them.
+
+`·` in the gap column, or `! … runs straight into …`, means there is no silence there: the cut can be
+heard. Prefer a neighbouring word with a gap before it, or put a `review` note on the item. A phrase
+of 0.2 s or less is too short to be a shot. `(times are a guess: listen here)` = the recogniser gave the
+word an impossible length; do not cut right next to it.
+
+If `check` still warns `in point 5.30s was inside "worth"; moved to 5.22s (before the word)`, the time
+in the plan is not a word edge: look it up. On an **in** point, `moved to … (after the word)` means
+that word is now cut off the front of the item.
 
 ## report.md, after every build
 

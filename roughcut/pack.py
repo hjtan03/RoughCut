@@ -63,6 +63,7 @@ def pack(project: Project, every: float = 4.0, sheets: bool = True) -> Path:
     index = ["| clip | file | length | speech | shots | starts with |", "|---|---|---|---|---|---|"]
     body: list[str] = []
     unrecorded: list[str] = []
+    said: list[tuple[str, float, str]] = []
     for src in project.sources:
         if src.missing:
             body += [f"## {src.id} — {src.name} (MISSING: file moved or deleted)", ""]
@@ -88,6 +89,9 @@ def pack(project: Project, every: float = 4.0, sheets: bool = True) -> Path:
             mic=micsync.describe(micsync.load_link(project, src)),
             settings=project.workspace.settings,
         )
+        said += [
+            (src.id, u[0].start, join_words(w.text for w in u)) for u in utterances(a.words, a.transcript.segments)
+        ]
         first = join_words(w.text for w in a.words[:9])
         index.append(
             f"| {src.id} | {src.name} | {fmt_seconds(a.duration)} | {a.speech_ratio:.0%} | {len(a.shots)} | "
@@ -109,11 +113,67 @@ def pack(project: Project, every: float = 4.0, sheets: bool = True) -> Path:
         ),
         *scene_section(project, all_scenes),
         *mic_section(project),
+        *repeats_section(said),
         *body,
     ]
     path = out / "footage.md"
     cachefile.write_text(path, "\n".join(lines))
     return path
+
+
+REPEAT_WORDS = 5  # shorter lines ("okay let's go") come back all the time and mean nothing
+REPEAT_LIKE = 85  # how alike two lines are to count as one, 0-100
+REPEAT_SHOW = 40
+
+
+def repeated_lines(said: Sequence[tuple[str, float, str]]) -> list[tuple[str, list[tuple[str, float]]]]:
+    """Lines said (nearly) alike in more than one clip: (text, [(clip, start)]), most repeated first."""
+    from rapidfuzz import fuzz
+
+    from .transcribe import normalize
+
+    groups: list[tuple[str, list[tuple[str, float]], str]] = []  # words, places, text as first said
+    exact: dict[str, int] = {}
+    by_words: dict[tuple[str, ...], list[int]] = {}  # three words in a row -> groups that have them
+    for clip, start, text in said:
+        key = normalize(text)
+        words = key.split()
+        if len(words) < REPEAT_WORDS:
+            continue
+        runs = {tuple(words[i : i + 3]) for i in range(len(words) - 2)}
+        g = exact.get(key)
+        if g is None:
+            near = sorted({n for r in runs for n in by_words.get(r, ())})
+            g = next((n for n in near if fuzz.ratio(groups[n][0], key) >= REPEAT_LIKE), None)
+        if g is None:
+            g = len(groups)
+            groups.append((key, [], text))
+            for r in runs:
+                by_words.setdefault(r, []).append(g)
+        exact[key] = g
+        groups[g][1].append((clip, start))
+    found = [(text, places) for _key, places, text in groups if len({c for c, _t in places}) > 1]
+    return sorted(found, key=lambda f: -len(f[1]))
+
+
+def repeats_section(said: Sequence[tuple[str, float, str]]) -> list[str]:
+    found = repeated_lines(said)
+    if not found:
+        return []
+    out = [
+        "## Said in more than one clip",
+        "",
+        "The same line, or nearly, in different clips. Pick the best take; the draft only compares takes inside one clip.",
+        "",
+    ]
+    for text, places in found[:REPEAT_SHOW]:
+        short = text if len(text) <= 80 else text[:79] + "…"
+        where = ", ".join(f"{c} {t:.1f}" for c, t in places[:12])
+        more = f" and {len(places) - 12} more" if len(places) > 12 else ""
+        out.append(f"- “{short}”: {where}{more}")
+    if len(found) > REPEAT_SHOW:
+        out.append(f"- … and {len(found) - REPEAT_SHOW} more lines")
+    return [*out, ""]
 
 
 def mic_section(project: Project) -> list[str]:

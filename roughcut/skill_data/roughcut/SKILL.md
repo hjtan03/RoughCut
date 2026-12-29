@@ -35,7 +35,7 @@ anything else.
 
 1. **Taste first.** Run `roughcut taste show`. Read every reference `notes.md` it lists. If the user
    has no references yet and wants their taste learned, do the style workflow below before editing.
-   Nothing under `targets:` and `rules:` means there is no taste yet: edit by
+   `No taste yet` means there are no references and no rules: edit by
    [references/editing-craft.md](references/editing-craft.md), and expect no style check from `check`.
 2. **Project.** `roughcut new <name> <footage folders>` then `roughcut ingest <name>` (long; cached,
    safe to stop and re-run; it ends with how many clips were analysed and any it `skipped` with the
@@ -66,7 +66,7 @@ anything else.
    scene and starts each scene with a place label that is also a chapter), then write
    `projects/<name>/plan.json` yourself with a `why` on every item. The draft is everything usable,
    not a cut to length (half an hour for a six-minute vlog is normal), it only finds retakes inside
-   one clip, it puts each place label on the scene's first item (move it to the establishing shot),
+   one clip (`Said in more than one clip` in footage.md has the others), it puts each place label on the scene's first item (move it to the establishing shot),
    and it sets `"captions": "none"` (ask, or keep that default). Writing a long plan with a small
    script is fine. For a cut inside a sentence use `roughcut words <name> --find "the words"`: it prints
    the item to paste; see "Cutting inside a sentence" in

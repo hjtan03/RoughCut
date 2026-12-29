@@ -368,6 +368,7 @@ def pack(name: str, every: float, no_sheets: bool) -> None:
     p = do_pack(proj, every=every, sheets=not no_sheets)
     n = len(list((proj.analysis_dir / "sheets").glob("*.jpg")))
     click.echo(f"wrote {p.relative_to(proj.workspace.root)} and {n} contact sheets")
+    click.echo(f"Next: read it, then name the scenes: roughcut scenes {name}")
 
 
 @main.command()
@@ -798,6 +799,9 @@ def taste_show(as_json: bool) -> None:
                 ensure_ascii=False,
             )
         )
+        return
+    if not eff["targets"] and not t.active_rules(data) and not data.get("label_styles"):
+        click.echo("No taste yet: nothing learned from references, no rules. Edit by the craft defaults.")
         return
     click.echo("targets:")
     for k, v in sorted(eff["targets"].items()):

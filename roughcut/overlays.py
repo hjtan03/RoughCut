@@ -142,7 +142,7 @@ _NUMBERS: dict[str, tuple[float, float]] = {
     "y": (-1, 2),
 }
 _WORDS: dict[str, tuple[str, ...]] = {
-    "case": ("lower", "upper", "title"),
+    "case": ("lower", "upper", "title", "none"),
     "align": ("left", "center", "right"),
     "animation": ("none", "fade", "type", "pop"),
     "pos": tuple(sorted(POSITIONS)),

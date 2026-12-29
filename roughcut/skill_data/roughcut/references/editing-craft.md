@@ -84,3 +84,7 @@ boundaries for chapters and place labels. A scene named `Scene N` or `Scene N, 3
 no name yet: never ship that text in a label. Work out the place from the clips (signs, what is
 said) or ask the user, then `roughcut scenes <project> --name N "the place"` and use that name.
 The coordinates are for the user to recognise the spot; do not guess a place name from them.
+
+A scene is a stretch of time, not a place: a morning of filming without a break can hold a station, a
+market and a temple. Name it after the place you use from it. Chapters, `section`s and labels do not have to
+match scenes: give each place its own, wherever its shots are.

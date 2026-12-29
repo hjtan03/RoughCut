@@ -8,6 +8,7 @@ someone names it (`roughcut scenes <project> --name 3 "Shibuya crossing"`).
 Capture times come from each file's own clock. Two cameras whose clocks disagree (one left on home
 time) will interleave wrongly; within one camera only differences matter, so an offset is harmless.
 """
+
 from __future__ import annotations
 
 import json
@@ -28,9 +29,9 @@ class Scene:
     clips: list[Source] = field(default_factory=list)
     start: datetime | None = None
     end: datetime | None = None
-    position: list[float] | None = None      # mean [lat, lon] of the clips that have one
+    position: list[float] | None = None  # mean [lat, lon] of the clips that have one
     given_name: str = ""
-    why: str = ""                            # what started it: "first clip", "47 min later", "1.2 km away"
+    why: str = ""  # what started it: "first clip", "47 min later", "1.2 km away"
 
     @property
     def placeholder(self) -> str:
@@ -125,8 +126,10 @@ def cluster(sources: list[Source], gap_minutes: float = 20.0, distance_m: float 
         sc.clips.append(src)
         if pos:
             points.append(pos)
-            sc.position = [round(sum(p[0] for p in points) / len(points), 6),
-                           round(sum(p[1] for p in points) / len(points), 6)]
+            sc.position = [
+                round(sum(p[0] for p in points) / len(points), 6),
+                round(sum(p[1] for p in points) / len(points), 6),
+            ]
         if t is not None:
             end = t + timedelta(seconds=src.info.duration)
             sc.start = t if sc.start is None else min(sc.start, t)
@@ -136,6 +139,7 @@ def cluster(sources: list[Source], gap_minutes: float = 20.0, distance_m: float 
 
 
 # ------------------------------------------------------------------------------- names
+
 
 def _names_path(project: Project) -> Path:
     return project.root / NAMES_FILE
@@ -149,12 +153,16 @@ def load_names(project: Project) -> dict[str, str]:
     except (OSError, ValueError):
         return {}
     names = data.get("names") if isinstance(data, dict) else None
-    return {str(k): str(v) for k, v in names.items() if isinstance(v, str) and v.strip()} if isinstance(names, dict) else {}
+    return (
+        {str(k): str(v) for k, v in names.items() if isinstance(v, str) and v.strip()}
+        if isinstance(names, dict)
+        else {}
+    )
 
 
 def save_name(project: Project, scene: Scene, name: str) -> None:
     names = load_names(project)
-    for src in scene.clips:              # one name per scene, even if its first clip changed
+    for src in scene.clips:  # one name per scene, even if its first clip changed
         names.pop(src.id, None)
     if name.strip():
         names[scene.clips[0].id] = name.strip()
@@ -170,7 +178,7 @@ def scenes_for(project: Project) -> list[Scene]:
     s = project.workspace.settings
     changed = False
     for src in project.sources:
-        if src.info.gps is None:         # probed before positions were read
+        if src.info.gps is None:  # probed before positions were read
             src.info.gps = media.read_gps(Path(src.path)) if not src.missing else []
             changed = changed or not src.missing
     if changed:
@@ -197,11 +205,14 @@ def _span(sc: Scene) -> str:
 def lines(scenes: list[Scene]) -> list[str]:
     """The scene table for footage.md and `roughcut scenes`."""
     from .timebase import fmt_seconds
+
     if not scenes:
         return []
     out = ["| scene | name | when (camera clock) | clips | footage | starts because |", "|---|---|---|---|---|---|"]
     for sc in scenes:
         n = len(sc.clips)
-        out.append(f"| {sc.number} | {sc.name} | {_span(sc)} | {sc.clip_range} ({n} clip{'s' if n != 1 else ''}) | "
-                   f"{fmt_seconds(sc.seconds)} | {sc.why} |")
+        out.append(
+            f"| {sc.number} | {sc.name} | {_span(sc)} | {sc.clip_range} ({n} clip{'s' if n != 1 else ''}) | "
+            f"{fmt_seconds(sc.seconds)} | {sc.why} |"
+        )
     return out

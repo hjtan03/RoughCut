@@ -1,5 +1,6 @@
 """A filler joined to a neighbouring word with no silence between them is cut whole, whether the
 recogniser wrote it down ("um") or it was only heard."""
+
 from __future__ import annotations
 
 import pytest
@@ -15,8 +16,14 @@ PAUSE_KEEP = 0.12
 
 def test_um_running_on_from_the_word_before_is_not_left_in(fake):
     """The piece ran to 3.80 s, 0.4 s into the "um", while report.md listed the um as removed."""
-    words = [(1.0, 1.4, "so"), (1.45, 1.9, "today"), (2.85, 3.4, "taipei"), (3.4, 3.9, "um"),
-             (4.6, 5.0, "the"), (5.05, 5.5, "market")]
+    words = [
+        (1.0, 1.4, "so"),
+        (1.45, 1.9, "today"),
+        (2.85, 3.4, "taipei"),
+        (3.4, 3.9, "um"),
+        (4.6, 5.0, "the"),
+        (5.05, 5.5, "market"),
+    ]
     fake.add("C001", 12.0, words_from(words))
     tl = fake.builder({"items": [{"clip": "C001", "in": 2.5, "out": 6.0}]}).build()
     first = tl.pieces[0]
@@ -63,7 +70,9 @@ def test_heard_filler_joined_to_the_words_on_both_sides_is_cut(fake):
     _heard_fillers has returned the hum as a filler no word accounts for; nothing cuts it."""
     words = [(1.0, 1.45, "so"), (1.5, 2.0, "today"), (2.5, 2.95, "the"), (3.0, 3.5, "market")]
     fake.add("C001", 8.0, words_from(words), speech_spans=[(1.0, 1.45), (1.5, 2.95), (3.0, 3.5)])
-    fake.analyses["C001"].hums = [(2.0, 2.5, 120.0)]            # "today-uhhh-the", one unbroken voice
+    fake.analyses["C001"].hums = [(2.0, 2.5, 120.0)]  # "today-uhhh-the", one unbroken voice
     tl = fake.builder({"items": [{"clip": "C001", "in": 0.9, "out": 3.6}]}).build()
     gone = [(r.start, r.end) for r in tl.removed if r.reason.startswith("filler")]
-    assert gone and gone[0][0] <= 2.05 and gone[0][1] >= 2.45, f"removed: {[(r.start, r.end, r.reason) for r in tl.removed]}"
+    assert gone and gone[0][0] <= 2.05 and gone[0][1] >= 2.45, (
+        f"removed: {[(r.start, r.end, r.reason) for r in tl.removed]}"
+    )

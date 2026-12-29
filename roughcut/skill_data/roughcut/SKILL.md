@@ -21,7 +21,9 @@ hear (music, tone of voice, exact facial expressions between frames).
 All commands run inside the user's workspace (the folder with `roughcut.toml`). If there is none,
 ask where their vlogs live and run `roughcut init <folder>`. Run `roughcut doctor` once per session:
 `!!` lines must be fixed before editing; `--` lines are optional (missing label fonts mean labels are
-drawn in a fallback font: tell the user, because the look will differ).
+drawn in a fallback font: tell the user, because the look will differ). If the skill's own line says it
+is not the skill of this roughcut version, these instructions are out of date: tell the user, run
+`roughcut skill install`, and read them again.
 
 ## Workflow for a new vlog
 
@@ -50,7 +52,9 @@ drawn in a fallback font: tell the user, because the look will differ).
    Default anything unanswered and say which defaults you took. Skip asking only if the user said
    they are away; then state your assumptions at the top of the storyboard.
 5. **Storyboard.** A short list (one line per section: time range, clips, the moment, labels/music),
-   plus the theme. Wait for approval. Long prose storyboards don't get read.
+   plus the theme. Wait for approval. Long prose storyboards don't get read. Count what is usable first:
+   when it is shorter than the length asked for, say so and offer the honest length. Don't fill the gap
+   with repeats or with b-roll nobody asked for. If the user is away, deliver the shorter edit and say why.
 6. **Plan.** Start from `roughcut draft <name> --out projects/<name>/draft.json` if useful (it finds
    retakes, takes b-roll from the best-scoring window of each silent stretch, files items under their
    scene and starts each scene with a place label that is also a chapter), then write
@@ -87,6 +91,9 @@ drawn in a fallback font: tell the user, because the look will differ).
    point at `chapters.txt` (YouTube format; when the first chapter label is not at the start it
    opens with an automatic `0:00 intro`). When the user is away, put your assumptions at the top of
    `projects/<name>/storyboard.md` and repeat them in the delivery message.
+10. **Write it down.** Keep `projects/<name>/history.md`, a few dated lines per round: the version you sent,
+   what you assumed, what the user answered, what you changed. You will not remember this conversation;
+   the next session reads that file and `storyboard.md` first when it comes back to the project.
 
 ## Feedback rounds
 

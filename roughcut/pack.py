@@ -6,9 +6,11 @@
   every few seconds in long shots, each labelled with its time and the words
   being said at that moment.
 """
+
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
@@ -34,19 +36,25 @@ SHOW_PAUSE = 0.6
 def pack(project: Project, every: float = 4.0, sheets: bool = True) -> Path:
     out = project.analysis_dir
     (out / "sheets").mkdir(parents=True, exist_ok=True)
-    lines = [f"# Footage: {project.name}", "",
-             "Times are seconds from the start of each file (use them directly in plan.json).",
-             "`word?` = low ASR confidence (check before quoting). `‖ 1.8s` = pause. "
-             "`♪` = loud moment with no speech (laugh, cheer, music, traffic). `── cut ──` = camera cut inside the file. "
-             "`~ filler?` = steady voice with no word on it (an \"ummm\" the transcript left out); "
-             + ("tightening cuts it." if project.workspace.settings.audio_fillers else
-                "left in, because `audio_fillers` is off in roughcut.toml: trim around it by hand if it should go."),
-             "`✗ left out` = a line the recogniser wrote where no voice was heard, so it is not in the transcript: "
-             "usually its guess at a silence (\"you.\", \"Thank you.\"), but listen if it reads like something said.",
-             "`b-roll a–b: best c–d` = a stretch nobody talks over and the best-looking 1–3.5 s inside it, scored "
-             "0–100 (higher is better): sharp = in focus, steady = no shake, exposure = no blown or crushed areas, "
-             "smooth = even camera movement. Compare scores within a clip; across clips sharpness depends on the subject.",
-             ""]
+    lines = [
+        f"# Footage: {project.name}",
+        "",
+        "Times are seconds from the start of each file (use them directly in plan.json).",
+        "`word?` = low ASR confidence (check before quoting). `‖ 1.8s` = pause. "
+        "`♪` = loud moment with no speech (laugh, cheer, music, traffic). `── cut ──` = camera cut inside the file. "
+        '`~ filler?` = steady voice with no word on it (an "ummm" the transcript left out); '
+        + (
+            "tightening cuts it."
+            if project.workspace.settings.audio_fillers
+            else "left in, because `audio_fillers` is off in roughcut.toml: trim around it by hand if it should go."
+        ),
+        "`✗ left out` = a line the recogniser wrote where no voice was heard, so it is not in the transcript: "
+        'usually its guess at a silence ("you.", "Thank you."), but listen if it reads like something said.',
+        "`b-roll a–b: best c–d` = a stretch nobody talks over and the best-looking 1–3.5 s inside it, scored "
+        "0–100 (higher is better): sharp = in focus, steady = no shake, exposure = no blown or crushed areas, "
+        "smooth = even camera movement. Compare scores within a clip; across clips sharpness depends on the subject.",
+        "",
+    ]
     total = 0.0
     talk = 0.0
     all_scenes = scenes_for(project)
@@ -70,19 +78,38 @@ def pack(project: Project, every: float = 4.0, sheets: bool = True) -> Path:
         sheet_paths = make_sheets(project, src, a, every) if sheets else []
         if a.transcript.dropped is None and a.transcript.backend not in ("none", "sidecar"):
             unrecorded.append(src.id)
-        body += clip_section(src, a, [p.relative_to(project.root).as_posix() for p in sheet_paths],
-                             [c.line() for c in candidates(project, src, a)],
-                             scene=in_scene[src.id].name if src.id in in_scene and len(all_scenes) > 1 else "",
-                             mic=micsync.describe(micsync.load_link(project, src)),
-                             settings=project.workspace.settings)
+        body += clip_section(
+            src,
+            a,
+            [p.relative_to(project.root).as_posix() for p in sheet_paths],
+            [c.line() for c in candidates(project, src, a)],
+            scene=in_scene[src.id].name if src.id in in_scene and len(all_scenes) > 1 else "",
+            mic=micsync.describe(micsync.load_link(project, src)),
+            settings=project.workspace.settings,
+        )
         first = join_words(w.text for w in a.words[:9])
-        index.append(f"| {src.id} | {src.name} | {fmt_seconds(a.duration)} | {a.speech_ratio:.0%} | {len(a.shots)} | "
-                     f"{('“' + first + '…”') if first else '(no speech)'} |")
-    lines += [f"{len(project.sources)} clips · {fmt_seconds(total)} total · {fmt_seconds(talk)} of speech", "",
-              *index, "",
-              *([f"Transcribed by an older RoughCut, which did not note the lines it left out: {', '.join(unrecorded)}. "
-                 f"To see them, transcribe again with `roughcut ingest {project.name} --force`.", ""] if unrecorded else []),
-              *scene_section(project, all_scenes), *mic_section(project), *body]
+        index.append(
+            f"| {src.id} | {src.name} | {fmt_seconds(a.duration)} | {a.speech_ratio:.0%} | {len(a.shots)} | "
+            f"{('“' + first + '…”') if first else '(no speech)'} |"
+        )
+    lines += [
+        f"{len(project.sources)} clips · {fmt_seconds(total)} total · {fmt_seconds(talk)} of speech",
+        "",
+        *index,
+        "",
+        *(
+            [
+                f"Transcribed by an older RoughCut, which did not note the lines it left out: {', '.join(unrecorded)}. "
+                f"To see them, transcribe again with `roughcut ingest {project.name} --force`.",
+                "",
+            ]
+            if unrecorded
+            else []
+        ),
+        *scene_section(project, all_scenes),
+        *mic_section(project),
+        *body,
+    ]
     path = out / "footage.md"
     path.write_text("\n".join(lines))
     return path
@@ -92,10 +119,16 @@ def mic_section(project: Project) -> list[str]:
     rows = micsync.report(project)
     if not rows:
         return []
-    return ["## Separate audio", "",
-            "Audio files found in the footage folder, lined up with the clips they were recording during. "
-            "Transcripts come from whichever of the two is cleaner. The timeline still plays the camera's "
-            "audio: the mic is not placed in it yet.", "", *rows, ""]
+    return [
+        "## Separate audio",
+        "",
+        "Audio files found in the footage folder, lined up with the clips they were recording during. "
+        "Transcripts come from whichever of the two is cleaner. The timeline still plays the camera's "
+        "audio: the mic is not placed in it yet.",
+        "",
+        *rows,
+        "",
+    ]
 
 
 def scene_section(project: Project, all_scenes: list) -> list[str]:
@@ -103,18 +136,34 @@ def scene_section(project: Project, all_scenes: list) -> list[str]:
         return []
     located = sum(1 for sc in all_scenes for src in sc.clips if src.info.gps)
     clips = sum(len(sc.clips) for sc in all_scenes)
-    how = ("capture time and GPS position" if located == clips else
-           f"capture time (GPS position on {located} of {clips} clips)" if located else
-           "capture time only (no clip has a GPS position)")
-    return ["## Scenes", "",
-            f"Clips shot in one place at one time, from {how}. A scene called `Scene N` or `Scene N, lat lon` "
-            f"has no name yet: look at its clips, then `roughcut scenes {project.name} --name N \"the place\"`. "
-            "The draft uses scenes as sections, chapters and place labels.", "",
-            *scene_lines(all_scenes), ""]
+    how = (
+        "capture time and GPS position"
+        if located == clips
+        else f"capture time (GPS position on {located} of {clips} clips)"
+        if located
+        else "capture time only (no clip has a GPS position)"
+    )
+    return [
+        "## Scenes",
+        "",
+        f"Clips shot in one place at one time, from {how}. A scene called `Scene N` or `Scene N, lat lon` "
+        f'has no name yet: look at its clips, then `roughcut scenes {project.name} --name N "the place"`. '
+        "The draft uses scenes as sections, chapters and place labels.",
+        "",
+        *scene_lines(all_scenes),
+        "",
+    ]
 
 
-def clip_section(src: Source, a: Analysis, sheets: list[str], broll: list[str] = (),
-                 scene: str = "", mic: str = "", settings=None) -> list[str]:
+def clip_section(
+    src: Source,
+    a: Analysis,
+    sheets: list[str],
+    broll: Sequence[str] = (),
+    scene: str = "",
+    mic: str = "",
+    settings=None,
+) -> list[str]:
     info = src.info
     when = ""
     if info.creation_time:
@@ -133,8 +182,10 @@ def clip_section(src: Source, a: Analysis, sheets: list[str], broll: list[str] =
     if info.hdr:
         flags.append(f"HDR ({info.hdr})")
     dark = [s for s in a.shots if s.luma < 35]
-    head = (f"{when}{a.duration:.1f}s ({fmt_seconds(a.duration)}) · {fps:.3f} fps · {info.width}x{info.height}"
-            f" · speech {a.speech_ratio:.0%} · {len(a.shots)} shot{'s' if len(a.shots) != 1 else ''}")
+    head = (
+        f"{when}{a.duration:.1f}s ({fmt_seconds(a.duration)}) · {fps:.3f} fps · {info.width}x{info.height}"
+        f" · speech {a.speech_ratio:.0%} · {len(a.shots)} shot{'s' if len(a.shots) != 1 else ''}"
+    )
     if a.speech_lufs is not None:
         head += f" · talking {a.speech_lufs:.0f} LUFS"
     if flags:
@@ -161,6 +212,7 @@ def timeline_lines(a: Analysis, settings=None) -> list[str]:
     """Merge utterances, pauses, cuts and loud events into one chronological list."""
     from .config import Settings
     from .transcribe import normalize
+
     settings = settings or Settings()
     fillers = {normalize(f) for f in settings.fillers}
     events: list[tuple[float, int, str]] = []
@@ -174,7 +226,7 @@ def timeline_lines(a: Analysis, settings=None) -> list[str]:
         events.append((shot.start, 0, f"── cut {shot.start:.2f} · {desc} ──"))
     for s, e, db in a.loud:
         events.append((s, 1, f"   ♪ {s:.1f}–{e:.1f} loud, no speech ({db:.0f} dB)"))
-    for s, e in a.free_hums(fillers):           # the same test the build cuts by
+    for s, e in a.free_hums(fillers):  # the same test the build cuts by
         events.append((s, 1, f"   ~ {s:.1f}–{e:.1f} filler?" + ("" if settings.audio_fillers else " (left in)")))
     for d in a.transcript.dropped or []:
         events.append((d.start, 3, f"   ✗ [{d.start:.2f}–{d.end:.2f}] left out: “{d.text}” ({d.reason})"))
@@ -247,7 +299,7 @@ def make_sheets(project: Project, src: Source, a: Analysis, every: float) -> lis
     small = load_font(None, 13)
     paths = []
     for k in range(0, len(times), per_sheet):
-        chunk = list(zip(times[k:k + per_sheet], thumbs[k:k + per_sheet]))
+        chunk = list(zip(times[k : k + per_sheet], thumbs[k : k + per_sheet]))
         th = max(img.height for _, img in chunk)
         cell_h = th + 40
         cols = s.sheet_columns
@@ -267,7 +319,9 @@ def make_sheets(project: Project, src: Source, a: Analysis, every: float) -> lis
                 draw.text((x + 2, y + th + 4), f"“{said}”", fill=(210, 210, 210), font=small)
             shot = a.shot_at(t)
             if shot and abs(shot.start - t) < shot.duration / 2 and t - shot.start < every:
-                draw.text((x + 2, y + th + 21), f"shot {shot.start:.1f}–{shot.end:.1f}s", fill=(120, 170, 255), font=small)
+                draw.text(
+                    (x + 2, y + th + 21), f"shot {shot.start:.1f}–{shot.end:.1f}s", fill=(120, 170, 255), font=small
+                )
         path = project.analysis_dir / "sheets" / f"{src.id}_{k // per_sheet + 1:02d}.jpg"
         sheet.save(path, quality=82)
         paths.append(path)

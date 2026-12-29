@@ -5,6 +5,7 @@ rational frame rate (e.g. 30000/1001). Floats are only used for analysis
 (where a few milliseconds don't matter) and are converted to frames exactly
 once, here.
 """
+
 from __future__ import annotations
 
 import re
@@ -14,9 +15,19 @@ from fractions import Fraction
 # phone footage reports averages like 29.98 or 59.93; snapping those to the
 # nominal rate avoids odd frameDurations that NLEs reject or mis-conform.
 STANDARD_RATES: tuple[Fraction, ...] = (
-    Fraction(24000, 1001), Fraction(24), Fraction(25), Fraction(30000, 1001), Fraction(30),
-    Fraction(48), Fraction(50), Fraction(60000, 1001), Fraction(60),
-    Fraction(100), Fraction(120000, 1001), Fraction(120), Fraction(240),
+    Fraction(24000, 1001),
+    Fraction(24),
+    Fraction(25),
+    Fraction(30000, 1001),
+    Fraction(30),
+    Fraction(48),
+    Fraction(50),
+    Fraction(60000, 1001),
+    Fraction(60),
+    Fraction(100),
+    Fraction(120000, 1001),
+    Fraction(120),
+    Fraction(240),
 )
 
 
@@ -29,7 +40,9 @@ def parse_rate(text: str | None) -> Fraction | None:
             num, den = text.split("/", 1)
             if float(den) == 0:
                 return None
-            value = Fraction(int(num), int(den)) if num.isdigit() and den.isdigit() else Fraction(float(num) / float(den))
+            value = (
+                Fraction(int(num), int(den)) if num.isdigit() and den.isdigit() else Fraction(float(num) / float(den))
+            )
         else:
             value = Fraction(text)
     except (ValueError, ZeroDivisionError):

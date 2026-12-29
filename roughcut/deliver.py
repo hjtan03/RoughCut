@@ -1,5 +1,6 @@
 """Everything written next to the FCPXML: captions (.srt), YouTube chapters,
 a low-res preview of the edit, and a reel of everything that was left out."""
+
 from __future__ import annotations
 
 import hashlib
@@ -7,20 +8,22 @@ import json
 import logging
 import os
 import tempfile
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
-from typing import Callable
 
 from .analyze import SourceCache
 from .build import Black, Piece, Timeline
 from .media import concat_line, h264_args, run
+from .project import Source
 from .timebase import fmt_seconds
 
 log = logging.getLogger("roughcut")
 
 
 # ---------------------------------------------------------------- captions / chapters
+
 
 def _srt_time(t: float) -> str:
     ms = int(round(max(0.0, t) * 1000))
@@ -43,7 +46,7 @@ def write_srt(tl: Timeline, path: Path, case: str | None = None) -> Path | None:
 
 def write_chapters(tl: Timeline, path: Path) -> Path | None:
     """YouTube chapters from labels marked "chapter": true. YouTube needs 0:00 first and >= 10 s apart."""
-    chapters = sorted(((ov.tl_start / float(tl.rate), ov.text) for ov in tl.overlays if ov.chapter))
+    chapters = sorted((ov.tl_start / float(tl.rate), ov.text) for ov in tl.overlays if ov.chapter)
     if not chapters:
         return None
     if chapters[0][0] < 10:
@@ -92,7 +95,11 @@ def _piece_encoder(encoder: str) -> str:
 
 def _ffmpeg_job(cmd: list[str]) -> Callable[[Path], None]:
     """A job that runs `cmd` with the output file appended."""
-    return lambda out: run([*cmd, str(out)])
+
+    def job(out: Path) -> None:
+        run([*cmd, str(out)])
+
+    return job
 
 
 def render_segments(jobs: dict[Path, Callable[[Path], None]], workers: int) -> None:
@@ -142,7 +149,7 @@ def render_preview(project, tl: Timeline, out: Path, height: int = 540, encoder:
     seg_dir = project.workspace.cache_dir / "preview_segments"
     seg_dir.mkdir(parents=True, exist_ok=True)
     segs: list[Path] = []
-    jobs: dict[Path, Callable[[Path], None]] = {}     # pieces not in the cache yet
+    jobs: dict[Path, Callable[[Path], None]] = {}  # pieces not in the cache yet
     fade = 0.02  # 20 ms audio fades so preview cuts don't click
     for el in tl.elements:
         secs = el.tl_dur / float(tl.rate)
@@ -151,34 +158,68 @@ def render_preview(project, tl: Timeline, out: Path, height: int = 540, encoder:
             f = seg_dir / f"{key}.mov"
             if not f.is_file():
                 jobs[f] = _ffmpeg_job(
-                    ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"color=black:s={width}x{height}:r={rate}",
-                     "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-vf", f"trim=end_frame={el.tl_dur}",
-                     "-af", f"atrim=0:{secs:.6f}", *h264_args(_piece_encoder(encoder), 26), *PCM, "-dn"])
+                    [
+                        "ffmpeg",
+                        "-y",
+                        "-v",
+                        "error",
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        f"color=black:s={width}x{height}:r={rate}",
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        "anullsrc=r=48000:cl=stereo",
+                        "-vf",
+                        f"trim=end_frame={el.tl_dur}",
+                        "-af",
+                        f"atrim=0:{secs:.6f}",
+                        *h264_args(_piece_encoder(encoder), 26),
+                        *PCM,
+                        "-dn",
+                    ]
+                )
             segs.append(f)
             continue
         pc: Piece = el
         cache = SourceCache(project, pc.src)
         src = cache.proxy or Path(pc.src.path)
-        key = _segment_key("piece", _media_stamp(src), pc.src_in, el.tl_dur, pc.scale, pc.volume_db, rate, width, height,
-                           SEG_VERSION)
+        key = _segment_key(
+            "piece", _media_stamp(src), pc.src_in, el.tl_dur, pc.scale, pc.volume_db, rate, width, height, SEG_VERSION
+        )
         f = seg_dir / f"{key}.mov"
         if not f.is_file():
-            vf = (f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
-                  f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1")
+            vf = (
+                f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+                f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1"
+            )
             if pc.scale > 1.0001:
                 sw, sh = int(width * pc.scale) // 2 * 2, int(height * pc.scale) // 2 * 2
                 vf += f",scale={sw}:{sh},crop={width}:{height}"
             vf += f",fps={rate},setpts=PTS-STARTPTS,trim=end_frame={el.tl_dur}"
             vol = "" if pc.volume_db is None else f"volume={pc.volume_db}dB,"
             # Audio exactly as long as the video (apad + atrim), with 20 ms fades so cuts don't click.
-            af = (f"asetpts=PTS-STARTPTS,{vol}aresample=48000,afade=t=in:st=0:d={fade},"
-                  f"afade=t=out:st={max(0.0, secs - fade):.4f}:d={fade},apad,atrim=0:{secs:.6f}")
+            af = (
+                f"asetpts=PTS-STARTPTS,{vol}aresample=48000,afade=t=in:st=0:d={fade},"
+                f"afade=t=out:st={max(0.0, secs - fade):.4f}:d={fade},apad,atrim=0:{secs:.6f}"
+            )
             cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{pc.src_in:.4f}", "-i", str(src)]
             if pc.src.info.has_audio:
                 cmd += ["-map", "0:v:0", "-map", "0:a:0", "-af", af]
             else:
-                cmd += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-map", "0:v:0", "-map", "1:a:0",
-                        "-af", f"atrim=0:{secs:.6f}"]
+                cmd += [
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "anullsrc=r=48000:cl=stereo",
+                    "-map",
+                    "0:v:0",
+                    "-map",
+                    "1:a:0",
+                    "-af",
+                    f"atrim=0:{secs:.6f}",
+                ]
             cmd += ["-vf", vf, *h264_args(_piece_encoder(encoder), 26), *PCM, "-dn", "-map_metadata", "-1"]
             jobs[f] = _ffmpeg_job(cmd)
         segs.append(f)
@@ -204,7 +245,7 @@ def _composite(tl: Timeline, base: Path, out: Path, width: int, height: int, enc
     with tempfile.TemporaryDirectory(prefix="roughcut_comp_") as tmp:
         current = base
         for k in range(0, len(overlays), batch):
-            chunk = overlays[k:k + batch]
+            chunk = overlays[k : k + batch]
             cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(current)]
             filters, last = [], "[0:v]"
             for j, ov in enumerate(chunk, start=1):
@@ -213,8 +254,18 @@ def _composite(tl: Timeline, base: Path, out: Path, width: int, height: int, enc
                 filters.append(f"{last}[o{j}]overlay=0:0:eof_action=pass:format=auto[v{j}]")
                 last = f"[v{j}]"
             nxt = Path(tmp) / f"pass{k // batch}.mov"
-            cmd += ["-filter_complex", ";".join(filters), "-map", last, "-map", "0:a", *h264_args(encoder, 22),
-                    "-c:a", "copy", str(nxt)]
+            cmd += [
+                "-filter_complex",
+                ";".join(filters),
+                "-map",
+                last,
+                "-map",
+                "0:a",
+                *h264_args(encoder, 22),
+                "-c:a",
+                "copy",
+                str(nxt),
+            ]
             run(cmd)
             current = nxt
         cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(current)]
@@ -224,8 +275,10 @@ def _composite(tl: Timeline, base: Path, out: Path, width: int, height: int, enc
             for j, mu in enumerate(tl.music, start=1):
                 cmd += ["-ss", f"{mu.file_in:.3f}", "-i", str(mu.file)]
                 t0, d = mu.tl_start / rate, mu.tl_dur / rate
-                filters.append(f"[{j}:a]atrim=0:{d:.3f},volume={mu.gain_db}dB,aresample=48000,"
-                               f"adelay={int(round(t0 * 1000))}:all=1[m{j}]")
+                filters.append(
+                    f"[{j}:a]atrim=0:{d:.3f},volume={mu.gain_db}dB,aresample=48000,"
+                    f"adelay={int(round(t0 * 1000))}:all=1[m{j}]"
+                )
                 inputs.append(f"[m{j}]")
             filters.append("".join(inputs) + f"amix=inputs={len(inputs)}:duration=first:normalize=0[aout]")
             cmd += ["-filter_complex", ";".join(filters), "-map", "0:v", "-map", "[aout]"]
@@ -235,11 +288,13 @@ def _composite(tl: Timeline, base: Path, out: Path, width: int, height: int, enc
 
 # ---------------------------------------------------------------- cut reel
 
-def unusable_sources(project) -> list[tuple[object, str]]:
+
+def unusable_sources(project) -> list[tuple[Source, str]]:
     """Clips that can be in neither the edit nor the left-out reel, each with the reason: the file
     is gone, ingest could not read it, or it was replaced on disk and not analysed since (what is
     known about it describes the old file)."""
     from .analyze import analysis_error
+
     out = []
     for src in project.sources:
         if src.missing:
@@ -251,7 +306,7 @@ def unusable_sources(project) -> list[tuple[object, str]]:
     return out
 
 
-def unused_ranges(project, tl: Timeline, min_len: float = 1.0) -> list[tuple[object, float, float]]:
+def unused_ranges(project, tl: Timeline, min_len: float = 1.0) -> list[tuple[Source, float, float]]:
     """Source stretches that are not in the edit (excluding tiny pause trims). Clips that cannot be
     read are not offered: see `unusable_sources`."""
     out = []
@@ -282,7 +337,7 @@ def _text_png(text: str, path: Path, size: int, fg: tuple, bg: tuple, canvas: st
     font = load_font("Menlo", size) if _has_font("Menlo") else load_font("DejaVu Sans Mono", size)
     x0, y0, x1, y1 = font.getbbox(canvas or text)
     pad = max(4, size // 3)
-    img = Image.new("RGBA", (x1 - x0 + 2 * pad, y1 - y0 + 2 * pad), (0, 0, 0, 0))
+    img = Image.new("RGBA", (int(x1 - x0) + 2 * pad, int(y1 - y0) + 2 * pad), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     d.rounded_rectangle([0, 0, img.width - 1, img.height - 1], radius=pad, fill=bg)
     d.text((pad - x0, pad - y0), text, font=font, fill=fg)
@@ -291,6 +346,7 @@ def _text_png(text: str, path: Path, size: int, fg: tuple, bg: tuple, canvas: st
 
 def _has_font(name: str) -> bool:
     from .fonts import find_font
+
     return find_font(name) is not None
 
 
@@ -302,40 +358,80 @@ def _reel_segment(src, video: Path, a: float, b: float, width: int, height: int,
     n = max(1, int(round((b - a) * REEL_FPS)))
     with tempfile.TemporaryDirectory(prefix="roughcut_reel_lbl_") as tmp:
         td = Path(tmp)
-        _text_png(f"{src.id} · {a:.1f}s–{b:.1f}s  ({fmt_seconds(a)}–{fmt_seconds(b)})", td / "head.png",
-                  height // 18, (255, 220, 0, 255), (0, 0, 0, 180))
+        _text_png(
+            f"{src.id} · {a:.1f}s–{b:.1f}s  ({fmt_seconds(a)}–{fmt_seconds(b)})",
+            td / "head.png",
+            height // 18,
+            (255, 220, 0, 255),
+            (0, 0, 0, 180),
+        )
         steps = int((b - a) * COUNTER_FPS) + 2  # always outlasts the footage; the footage ends the segment
         texts = [f"{src.id} {a + k / COUNTER_FPS:.1f}s" for k in range(steps)]
         widest = max(texts, key=len)
         for k, text in enumerate(texts):
-            _text_png(text, td / f"c{k:05d}.png", height // 22, (255, 255, 255, 255), (0, 0, 0, 160),
-                      canvas=widest)
+            _text_png(text, td / f"c{k:05d}.png", height // 22, (255, 255, 255, 255), (0, 0, 0, 160), canvas=widest)
         # The base is cut to exactly n frames first; both overlays end with it (shortest=1), so the
         # looping header / counter images can never extend the segment past the footage.
         # The footage is cut to exactly n frames, and both overlays end with it (shortest=1): overlay
         # otherwise runs until its longest input ends.
         # The label inputs deliberately outlast the footage and the result is cut to exactly n frames at
         # the very end. (Ending an overlay on its shortest input drops the last frame or two.)
-        fc = (f"[0:v]scale={width}:{height}:force_original_aspect_ratio=decrease,"
-              f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={REEL_FPS},setpts=PTS-STARTPTS,"
-              f"trim=end_frame={n}[base];"
-              f"[base][1:v]overlay=12:12:eof_action=repeat[h];"
-              f"[h][2:v]overlay=12:H-h-12:eof_action=repeat,trim=end_frame={n}[v]")
-        cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{a:.3f}", "-t", f"{b - a + 0.5:.3f}", "-i", str(video),
-               "-loop", "1", "-framerate", str(REEL_FPS), "-i", str(td / "head.png"),
-               "-framerate", str(COUNTER_FPS), "-i", str(td / "c%05d.png")]
+        fc = (
+            f"[0:v]scale={width}:{height}:force_original_aspect_ratio=decrease,"
+            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={REEL_FPS},setpts=PTS-STARTPTS,"
+            f"trim=end_frame={n}[base];"
+            f"[base][1:v]overlay=12:12:eof_action=repeat[h];"
+            f"[h][2:v]overlay=12:H-h-12:eof_action=repeat,trim=end_frame={n}[v]"
+        )
+        cmd = [
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-ss",
+            f"{a:.3f}",
+            "-t",
+            f"{b - a + 0.5:.3f}",
+            "-i",
+            str(video),
+            "-loop",
+            "1",
+            "-framerate",
+            str(REEL_FPS),
+            "-i",
+            str(td / "head.png"),
+            "-framerate",
+            str(COUNTER_FPS),
+            "-i",
+            str(td / "c%05d.png"),
+        ]
         if src.info.has_audio:
             amap = "0:a:0"
         else:
             cmd += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
             amap = "3:a:0"
-        cmd += ["-filter_complex", fc, "-map", "[v]", "-map", amap, *h264_args(_piece_encoder(encoder), 30), *PCM,
-                "-af", f"apad,atrim=0:{n / REEL_FPS:.6f}", "-dn", "-map_metadata", "-1", str(f)]
+        cmd += [
+            "-filter_complex",
+            fc,
+            "-map",
+            "[v]",
+            "-map",
+            amap,
+            *h264_args(_piece_encoder(encoder), 30),
+            *PCM,
+            "-af",
+            f"apad,atrim=0:{n / REEL_FPS:.6f}",
+            "-dn",
+            "-map_metadata",
+            "-1",
+            str(f),
+        ]
         run(cmd)
 
 
-def render_cut_reel(project, tl: Timeline, out: Path, height: int = 360, encoder: str = "auto",
-                    max_total: float = 3600.0) -> Path | None:
+def render_cut_reel(
+    project, tl: Timeline, out: Path, height: int = 360, encoder: str = "auto", max_total: float = 3600.0
+) -> Path | None:
     """Everything left out, back to back. Each part shows `C003 · 12.4s–20.1s` at the top and the running
     source time at the bottom, so you can ask for any moment back by clip + time."""
     ranges = unused_ranges(project, tl)
@@ -365,6 +461,27 @@ def render_cut_reel(project, tl: Timeline, out: Path, height: int = 360, encoder
         lst = Path(tmp) / "list.txt"
         lst.write_text("\n".join(concat_line(p) for p in segs))
         out.parent.mkdir(parents=True, exist_ok=True)
-        run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(lst), "-c:v", "copy",
-             "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(out)])
+        run(
+            [
+                "ffmpeg",
+                "-y",
+                "-v",
+                "error",
+                "-f",
+                "concat",
+                "-safe",
+                "0",
+                "-i",
+                str(lst),
+                "-c:v",
+                "copy",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "96k",
+                "-movflags",
+                "+faststart",
+                str(out),
+            ]
+        )
     return out

@@ -1,4 +1,5 @@
 """`roughcut doctor` reports what will really be used, from the workspace's own settings."""
+
 from __future__ import annotations
 
 import os
@@ -20,6 +21,7 @@ needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs 
 def encoders(monkeypatch):
     def use(names):
         monkeypatch.setattr(media, "available_encoders", lambda: frozenset(names))
+
     use(BOTH)
     return use
 
@@ -59,7 +61,7 @@ def test_model_is_looked_for_on_disk_only(tmp_path, monkeypatch):
     assert doctor.model_cached("mlx", "large-v3-turbo") == ("mlx-community/whisper-large-v3-turbo", False)
     snap = tmp_path / "hub" / "models--mlx-community--whisper-large-v3-turbo" / "snapshots" / "abc"
     snap.mkdir(parents=True)
-    assert doctor.model_cached("mlx", "large-v3-turbo")[1] is False          # a folder with no weights: not there yet
+    assert doctor.model_cached("mlx", "large-v3-turbo")[1] is False  # a folder with no weights: not there yet
     (snap / "weights.safetensors").write_bytes(b"x")
     assert doctor.model_cached("mlx", "large-v3-turbo") == ("mlx-community/whisper-large-v3-turbo", True)
     assert doctor.model_cached("mlx", "someone/their-model") == ("someone/their-model", False)
@@ -107,10 +109,15 @@ def test_doctor_reads_the_workspace_settings(tmp_path, monkeypatch, encoders):
     assert "separate mic: audio files in the footage folder are lined up" in out
     assert f"roughcut: {roughcut.__version__}" in out
 
-    out = _doctor(tmp_path, 'video_encoder = "h264_videotoolbox"\naudio_fillers = false\nmic_sync = false\n'
-                            'normalize_loudness = false\ntranscriber = "none"\n')
+    out = _doctor(
+        tmp_path,
+        'video_encoder = "h264_videotoolbox"\naudio_fillers = false\nmic_sync = false\n'
+        'normalize_loudness = false\ntranscriber = "none"\n',
+    )
     assert "preview and left-out reel: h264_videotoolbox" in out
-    assert "sound-only fillers are not cut (audio_fillers = false)" in out and "no transcript, so no filler words" in out
+    assert (
+        "sound-only fillers are not cut (audio_fillers = false)" in out and "no transcript, so no filler words" in out
+    )
     assert "separate mic: off (mic_sync = false)" in out
     assert "dialogue loudness: off (normalize_loudness = false)" in out
     assert 'transcription: off (transcriber = "none")' in out

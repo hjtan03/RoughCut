@@ -1,4 +1,5 @@
 """B-roll picture scoring: sharpness, shake, exposure, smoothness, and the best window in a shot."""
+
 from __future__ import annotations
 
 import json
@@ -17,7 +18,7 @@ from roughcut.cli import main
 
 needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
 TWO_PI = "2*PI"
-SHAKE_X = f"480+4*sin({TWO_PI}*4.3*t)+3*sin({TWO_PI}*6.1*t+1)"       # handheld: a few pixels, several times a second
+SHAKE_X = f"480+4*sin({TWO_PI}*4.3*t)+3*sin({TWO_PI}*6.1*t+1)"  # handheld: a few pixels, several times a second
 SHAKE_Y = f"270+3*sin({TWO_PI}*5.2*t+2)"
 
 
@@ -40,9 +41,34 @@ def texture(tmp_path_factory) -> Path:
 def shoot(texture: Path, out: Path, seconds: float, x: str = "480", y: str = "270", then: str = "") -> Path:
     """Film the scene through a 640x360 window whose position is an expression of time."""
     vf = f"crop=640:360:x='{x}':y='{y}'" + (f",{then}" if then else "")
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-loop", "1", "-framerate", "30", "-i", str(texture), "-t", str(seconds),
-                    "-vf", vf, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "14", "-pix_fmt", "yuv420p", str(out)],
-                   check=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-loop",
+            "1",
+            "-framerate",
+            "30",
+            "-i",
+            str(texture),
+            "-t",
+            str(seconds),
+            "-vf",
+            vf,
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-crf",
+            "14",
+            "-pix_fmt",
+            "yuv420p",
+            str(out),
+        ],
+        check=True,
+    )
     return out
 
 
@@ -52,11 +78,12 @@ def whole(q: quality.Quality) -> quality.Score:
 
 # ------------------------------------------------------------------------------ the four measurements
 
+
 @needs_ffmpeg
 def test_blur_lowers_sharpness_and_nothing_else(texture, tmp_path):
     crisp = whole(quality.measure(shoot(texture, tmp_path / "a.mp4", 3)))
-    soft = whole(quality.measure(shoot(texture, tmp_path / "b.mp4", 3, then="gblur=sigma=0.7")))     # slightly out
-    mush = whole(quality.measure(shoot(texture, tmp_path / "c.mp4", 3, then="gblur=sigma=2.5")))    # badly out
+    soft = whole(quality.measure(shoot(texture, tmp_path / "b.mp4", 3, then="gblur=sigma=0.7")))  # slightly out
+    mush = whole(quality.measure(shoot(texture, tmp_path / "c.mp4", 3, then="gblur=sigma=2.5")))  # badly out
     assert crisp.sharp >= soft.sharp + 15 and soft.sharp >= mush.sharp + 15
     assert crisp.sharp >= 60 and mush.sharp <= 10
     for s in (crisp, soft, mush):
@@ -86,23 +113,32 @@ def test_a_pan_that_hunts_back_and_forth_is_less_smooth_than_an_even_one(texture
     even = whole(quality.measure(shoot(texture, tmp_path / "even.mp4", 5, x="200+120*t")))
     hunting = whole(quality.measure(shoot(texture, tmp_path / "hunt.mp4", 5, x=f"480+60*sin({TWO_PI}*0.4*t)")))
     assert even.smooth >= 85 and hunting.smooth <= even.smooth - 25
-    assert hunting.steady >= 60                    # it is not shake: the movement is slow and deliberate
+    assert hunting.steady >= 60  # it is not shake: the movement is slow and deliberate
 
 
 @needs_ffmpeg
 def test_blown_and_crushed_areas_lower_exposure(texture, tmp_path):
     fine = whole(quality.measure(shoot(texture, tmp_path / "fine.mp4", 2)))
-    sky = whole(quality.measure(shoot(texture, tmp_path / "sky.mp4", 2, then="drawbox=x=0:y=0:w=640:h=126:color=white:t=fill")))
-    night = whole(quality.measure(shoot(texture, tmp_path / "night.mp4", 2, then="drawbox=x=0:y=0:w=640:h=252:color=black:t=fill")))
+    sky = whole(
+        quality.measure(shoot(texture, tmp_path / "sky.mp4", 2, then="drawbox=x=0:y=0:w=640:h=126:color=white:t=fill"))
+    )
+    night = whole(
+        quality.measure(
+            shoot(texture, tmp_path / "night.mp4", 2, then="drawbox=x=0:y=0:w=640:h=252:color=black:t=fill")
+        )
+    )
     assert fine.exposure >= 97
-    assert 20 <= sky.exposure <= 40                # 35% of the frame is blown out
-    assert night.exposure == 0                     # 70% is black
+    assert 20 <= sky.exposure <= 40  # 35% of the frame is blown out
+    assert night.exposure == 0  # 70% is black
     assert fine.total > sky.total > night.total
 
 
 # ------------------------------------------------------------------------------ choosing a window
 
-def made_up(seconds: float, shaky: list[tuple[float, float]] = (), soft: list[tuple[float, float]] = ()) -> quality.Quality:
+
+def made_up(
+    seconds: float, shaky: list[tuple[float, float]] = (), soft: list[tuple[float, float]] = ()
+) -> quality.Quality:
     n = int(seconds * quality.FPS)
     t = np.arange(n) / quality.FPS
     dx = np.zeros(n, np.float32)
@@ -133,11 +169,12 @@ def test_the_best_window_avoids_the_soft_part():
 def test_a_shorter_window_is_taken_when_only_a_short_stretch_is_good():
     q = made_up(12, shaky=[(0, 5.0), (6.9, 12)])
     best = quality.best_window(q, 0, 12, longest=3.5, shortest=1.0)
-    assert best.end - best.start == pytest.approx(1.75)            # the longest that fits in the 1.9 good seconds
+    assert best.end - best.start == pytest.approx(1.75)  # the longest that fits in the 1.9 good seconds
     assert 4.9 <= best.start and best.end <= 7.0
     # ... but length wins when it costs nothing.
-    assert quality.best_window(made_up(12), 0, 12, longest=3.5).end - quality.best_window(made_up(12), 0, 12, longest=3.5).start \
-        == pytest.approx(3.5)
+    assert quality.best_window(made_up(12), 0, 12, longest=3.5).end - quality.best_window(
+        made_up(12), 0, 12, longest=3.5
+    ).start == pytest.approx(3.5)
 
 
 def test_with_nothing_to_choose_between_the_window_sits_past_the_start_of_the_shot():
@@ -147,17 +184,17 @@ def test_with_nothing_to_choose_between_the_window_sits_past_the_start_of_the_sh
 
 def test_window_edges_and_short_spans():
     q = made_up(6)
-    assert quality.best_window(q, 1.0, 2.2, longest=3.5).end == pytest.approx(2.2)     # the whole short span
+    assert quality.best_window(q, 1.0, 2.2, longest=3.5).end == pytest.approx(2.2)  # the whole short span
     assert quality.best_window(q, 3.0, 3.0, longest=3.5) is None
-    assert quality.score(q, 1.0, 1.1) is None                                          # under three samples
+    assert quality.score(q, 1.0, 1.1) is None  # under three samples
     assert quality.best_window(quality.empty(), 0, 5, longest=3.5) is None
-    assert quality.score(q, 4.0, 99.0).end == 99.0                                     # clamps to what was measured
+    assert quality.score(q, 4.0, 99.0).end == 99.0  # clamps to what was measured
 
 
 def test_motion_from_before_the_window_is_not_counted():
     """The first sample's motion is the jump from the previous frame, which may be another shot."""
     q = made_up(6)
-    q.dx[30] = 900.0                                        # a camera cut lands on sample 30 (t = 2.0 s)
+    q.dx[30] = 900.0  # a camera cut lands on sample 30 (t = 2.0 s)
     assert quality.score(q, 2.0, 5.0).steady >= 95
     assert quality.score(q, 1.0, 5.0).steady < 50
 
@@ -174,6 +211,7 @@ def test_measurements_survive_the_cache_and_bad_files_are_ignored(tmp_path):
 
 
 # ------------------------------------------------------------------------------ through the pipeline
+
 
 def rc(ws: Path, *args) -> str:
     cwd = os.getcwd()
@@ -203,7 +241,7 @@ def test_draft_footage_md_and_the_picks_sheet_use_the_best_window(texture, tmp_p
     rc(ws, "ingest", "p")
     proj = ws / "projects" / "p"
     caches = [p for p in (ws / ".cache").iterdir() if (p / "quality.npz").is_file()]
-    assert len(caches) == 3                                              # measured at ingest
+    assert len(caches) == 3  # measured at ingest
 
     rc(ws, "pack", "p", "--no-sheets")
     md = (proj / "analysis" / "footage.md").read_text()
@@ -216,7 +254,7 @@ def test_draft_footage_md_and_the_picks_sheet_use_the_best_window(texture, tmp_p
     rc(ws, "draft", "p")
     items = json.loads((proj / "plan.json").read_text())["items"]
     mixed = next(it for it in items if it["clip"] == "C001")
-    assert 4.3 <= mixed["in"] and mixed["out"] <= 8.7                    # not the shaky first seconds
+    assert 4.3 <= mixed["in"] and mixed["out"] <= 8.7  # not the shaky first seconds
     assert "steady" in mixed["why"] and "score" in mixed["why"]
 
     out = rc(ws, "broll", "p", "--count", "1")
@@ -228,6 +266,7 @@ def test_draft_footage_md_and_the_picks_sheet_use_the_best_window(texture, tmp_p
 
 def test_without_measurements_the_draft_picks_as_it_did_before(fake, monkeypatch):
     from roughcut import broll
+
     monkeypatch.setattr(broll, "load_quality", lambda project, src: quality.empty())
     src = fake.add("C001", 12.0, [])
     cands = broll.candidates(fake.project, src, fake.analyses["C001"])

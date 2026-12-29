@@ -12,18 +12,22 @@ what Resolve receives:
 Times are exact rationals. Every spine offset/duration sits on the timeline
 frame grid, and every clip start on its own source frame grid.
 """
+
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
 from fractions import Fraction
 from pathlib import Path
+from typing import Any
 
 from .build import Black, MarkerCue, Piece, Timeline
 from .media import MediaInfo
 from .timebase import fcp_time, frames_to_seconds
 
 STANDARD_FORMAT_NAMES = {
-    (1920, 1080): "1080p", (3840, 2160): "2160p", (1280, 720): "720p",
+    (1920, 1080): "1080p",
+    (3840, 2160): "2160p",
+    (1280, 720): "720p",
 }
 
 
@@ -31,15 +35,23 @@ def _format_name(w: int, h: int, rate: Fraction) -> str | None:
     base = STANDARD_FORMAT_NAMES.get((w, h))
     if not base:
         return None
-    code = {Fraction(24000, 1001): "2398", Fraction(24): "24", Fraction(25): "25", Fraction(30000, 1001): "2997",
-            Fraction(30): "30", Fraction(50): "50", Fraction(60000, 1001): "5994", Fraction(60): "60"}.get(rate)
+    code = {
+        Fraction(24000, 1001): "2398",
+        Fraction(24): "24",
+        Fraction(25): "25",
+        Fraction(30000, 1001): "2997",
+        Fraction(30): "30",
+        Fraction(50): "50",
+        Fraction(60000, 1001): "5994",
+        Fraction(60): "60",
+    }.get(rate)
     return f"FFVideoFormat{base}{code}" if code else None
 
 
 class _Resources:
     def __init__(self, root: ET.Element):
         self.el = ET.SubElement(root, "resources")
-        self.formats: dict[tuple, str] = {}
+        self.formats: dict[tuple[Any, ...], str] = {}
         self.assets: dict[str, str] = {}
         self._n = 0
 
@@ -69,13 +81,21 @@ class _Resources:
         aid = self._id()
         frames = int(round(info.duration * float(rate)))
         attrs = {
-            "id": aid, "name": name, "start": fcp_time(info.tc_seconds),
+            "id": aid,
+            "name": name,
+            "start": fcp_time(info.tc_seconds),
             "duration": fcp_time(frames_to_seconds(frames, rate)),
-            "hasVideo": "1", "format": fmt, "videoSources": "1",
+            "hasVideo": "1",
+            "format": fmt,
+            "videoSources": "1",
         }
         if info.has_audio:
-            attrs.update(hasAudio="1", audioSources="1", audioChannels=str(info.audio_channels or 2),
-                         audioRate=str(info.audio_rate or 48000))
+            attrs.update(
+                hasAudio="1",
+                audioSources="1",
+                audioChannels=str(info.audio_channels or 2),
+                audioRate=str(info.audio_rate or 48000),
+            )
         asset = ET.SubElement(self.el, "asset", attrs)
         ET.SubElement(asset, "media-rep", {"kind": "original-media", "src": Path(path).resolve().as_uri()})
         self.assets[path] = aid
@@ -87,10 +107,19 @@ class _Resources:
             return self.assets[key]
         fmt = self.format(w, h, rate)
         aid = self._id()
-        asset = ET.SubElement(self.el, "asset", {
-            "id": aid, "name": path.name, "start": "0s", "duration": fcp_time(frames_to_seconds(frames, rate)),
-            "hasVideo": "1", "format": fmt, "videoSources": "1",
-        })
+        asset = ET.SubElement(
+            self.el,
+            "asset",
+            {
+                "id": aid,
+                "name": path.name,
+                "start": "0s",
+                "duration": fcp_time(frames_to_seconds(frames, rate)),
+                "hasVideo": "1",
+                "format": fmt,
+                "videoSources": "1",
+            },
+        )
         ET.SubElement(asset, "media-rep", {"kind": "original-media", "src": path.resolve().as_uri()})
         self.assets[key] = aid
         return aid
@@ -100,12 +129,20 @@ class _Resources:
         if key in self.assets:
             return self.assets[key]
         aid = self._id()
-        asset = ET.SubElement(self.el, "asset", {
-            "id": aid, "name": path.name, "start": "0s",
-            "duration": fcp_time(Fraction(round(info.duration * 48000), 48000)),
-            "hasAudio": "1", "audioSources": "1", "audioChannels": str(info.audio_channels or 2),
-            "audioRate": str(info.audio_rate or 48000),
-        })
+        asset = ET.SubElement(
+            self.el,
+            "asset",
+            {
+                "id": aid,
+                "name": path.name,
+                "start": "0s",
+                "duration": fcp_time(Fraction(round(info.duration * 48000), 48000)),
+                "hasAudio": "1",
+                "audioSources": "1",
+                "audioChannels": str(info.audio_channels or 2),
+                "audioRate": str(info.audio_rate or 48000),
+            },
+        )
         ET.SubElement(asset, "media-rep", {"kind": "original-media", "src": path.resolve().as_uri()})
         self.assets[key] = aid
         return aid
@@ -128,10 +165,18 @@ def write(tl: Timeline, path: Path, event_name: str = "RoughCut") -> Path:
     library = ET.SubElement(root, "library")
     event = ET.SubElement(library, "event", {"name": event_name})
     project = ET.SubElement(event, "project", {"name": tl.title})
-    seq = ET.SubElement(project, "sequence", {
-        "format": seq_fmt, "duration": fcp_time(tl.total_frames * fd), "tcStart": "0s", "tcFormat": "NDF",
-        "audioLayout": "stereo", "audioRate": "48k",
-    })
+    seq = ET.SubElement(
+        project,
+        "sequence",
+        {
+            "format": seq_fmt,
+            "duration": fcp_time(tl.total_frames * fd),
+            "tcStart": "0s",
+            "tcFormat": "NDF",
+            "audioLayout": "stereo",
+            "audioRate": "48k",
+        },
+    )
     spine = ET.SubElement(seq, "spine")
 
     # Which spine element hosts each connected item / marker: the one under its first frame.
@@ -154,7 +199,7 @@ def write(tl: Timeline, path: Path, event_name: str = "RoughCut") -> Path:
             lane_end.append(ov.tl_start + ov.tl_dur)
             lanes[id(ov)] = len(lane_end)
 
-    connected: dict[int, list] = {}
+    connected: dict[int, list[tuple[str, Any]]] = {}
     for ov in tl.overlays:
         if ov.file is not None:
             connected.setdefault(host_index(ov.tl_start), []).append(("overlay", ov))
@@ -171,11 +216,19 @@ def write(tl: Timeline, path: Path, event_name: str = "RoughCut") -> Path:
             info = el.src.info
             aid = res.video_asset(el.src.path, el.src.filename, info)
             local0 = info.tc_seconds + frames_to_seconds(el.src_in_f, info.fps)
-            node = ET.SubElement(spine, "asset-clip", {
-                "ref": aid, "offset": fcp_time(offset), "name": _clip_name(el), "start": fcp_time(local0),
-                "duration": fcp_time(duration), "format": res.formats[(info.width or 1920, info.height or 1080, info.fps)],
-                "tcFormat": "DF" if info.timecode and ";" in info.timecode else "NDF",
-            })
+            node = ET.SubElement(
+                spine,
+                "asset-clip",
+                {
+                    "ref": aid,
+                    "offset": fcp_time(offset),
+                    "name": _clip_name(el),
+                    "start": fcp_time(local0),
+                    "duration": fcp_time(duration),
+                    "format": res.formats[(info.width or 1920, info.height or 1080, info.fps)],
+                    "tcFormat": "DF" if info.timecode and ";" in info.timecode else "NDF",
+                },
+            )
             if el.scale and abs(el.scale - 1.0) > 1e-4:
                 ET.SubElement(node, "adjust-transform", {"scale": f"{el.scale:.4f} {el.scale:.4f}"})
             if el.volume_db is not None and info.has_audio:
@@ -183,33 +236,55 @@ def write(tl: Timeline, path: Path, event_name: str = "RoughCut") -> Path:
         else:
             assert isinstance(el, Black)
             local0 = Fraction(0)
-            node = ET.SubElement(spine, "gap", {
-                "name": f"black · {el.why}" if el.why else "black", "offset": fcp_time(offset), "start": "0s",
-                "duration": fcp_time(duration),
-            })
+            node = ET.SubElement(
+                spine,
+                "gap",
+                {
+                    "name": f"black · {el.why}" if el.why else "black",
+                    "offset": fcp_time(offset),
+                    "start": "0s",
+                    "duration": fcp_time(duration),
+                },
+            )
 
         # Connected clips first (DTD order: anchor items before markers).
         for kind, cue in connected.get(k, []):
             local = local0 + (cue.tl_start - el.tl_start) * fd
             if kind == "overlay":
                 oid = res.overlay_asset(cue.file, rate, tl.width, tl.height, cue.tl_dur)
-                ET.SubElement(node, "asset-clip", {
-                    "ref": oid, "lane": str(lanes.get(id(cue), 1)), "offset": fcp_time(local),
-                    "name": f"label · {cue.text[:40]}",
-                    "start": "0s", "duration": fcp_time(cue.tl_dur * fd), "format": seq_fmt,
-                })
+                ET.SubElement(
+                    node,
+                    "asset-clip",
+                    {
+                        "ref": oid,
+                        "lane": str(lanes.get(id(cue), 1)),
+                        "offset": fcp_time(local),
+                        "name": f"label · {cue.text[:40]}",
+                        "start": "0s",
+                        "duration": fcp_time(cue.tl_dur * fd),
+                        "format": seq_fmt,
+                    },
+                )
             else:
                 mid = res.audio_asset(cue.file, cue.info)
                 file_in = Fraction(round(cue.file_in * float(rate)), 1) * fd
-                mnode = ET.SubElement(node, "asset-clip", {
-                    "ref": mid, "lane": "-1", "offset": fcp_time(local), "name": f"music · {cue.file.stem[:40]}",
-                    "start": fcp_time(file_in), "duration": fcp_time(cue.tl_dur * fd), "audioRole": "music",
-                })
+                mnode = ET.SubElement(
+                    node,
+                    "asset-clip",
+                    {
+                        "ref": mid,
+                        "lane": "-1",
+                        "offset": fcp_time(local),
+                        "name": f"music · {cue.file.stem[:40]}",
+                        "start": fcp_time(file_in),
+                        "duration": fcp_time(cue.tl_dur * fd),
+                        "audioRole": "music",
+                    },
+                )
                 ET.SubElement(mnode, "adjust-volume", {"amount": f"{cue.gain_db:.1f}dB"})
         for mk in markers.get(k, []):
             local = local0 + (mk.tl_frame - el.tl_start) * fd
-            ET.SubElement(node, "marker", {"start": fcp_time(local), "duration": fcp_time(fd),
-                                           "value": mk.note[:250]})
+            ET.SubElement(node, "marker", {"start": fcp_time(local), "duration": fcp_time(fd), "value": mk.note[:250]})
 
     ET.indent(root, space="  ")
     body = ET.tostring(root, encoding="unicode")
@@ -246,7 +321,8 @@ def verify(path: Path, tl: Timeline) -> None:
             if child.get("ref") and child.get("ref") not in ids:
                 problems.append(f"{child.get('name')}: dangling ref")
         pos = off + dur
-    total = _t(root.find("./library/event/project/sequence").get("duration"))
+    seq = root.find("./library/event/project/sequence")
+    total = _t(seq.get("duration") if seq is not None else None)
     if pos != total:
         problems.append(f"spine ends at {pos} but sequence duration is {total}")
     if problems:

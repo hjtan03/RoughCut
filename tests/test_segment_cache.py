@@ -1,5 +1,6 @@
 """Preview and left-out-reel segments are cached per workspace. The key must cover everything
 that ends up in the picture."""
+
 from __future__ import annotations
 
 import json
@@ -17,9 +18,33 @@ pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg
 
 
 def _make_clip(path: Path, picture: str = "testsrc2", seconds: float = 4.0) -> None:
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"{picture}=s=320x180:r=30:d={seconds}",
-                    "-f", "lavfi", "-i", f"sine=frequency=300:duration={seconds}", "-c:v", "libx264",
-                    "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(path)], check=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            f"{picture}=s=320x180:r=30:d={seconds}",
+            "-f",
+            "lavfi",
+            "-i",
+            f"sine=frequency=300:duration={seconds}",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+            str(path),
+        ],
+        check=True,
+    )
 
 
 @pytest.fixture
@@ -45,8 +70,11 @@ def ws(tmp_path):
 
 
 def _plan(root: Path, project: str, clip: str) -> None:
-    plan = {"schema": "roughcut.plan/1", "title": project, "items": [
-        {"clip": clip, "in": 0.0, "out": 1.0, "why": "x", "punch": "none", "snap": False}]}
+    plan = {
+        "schema": "roughcut.plan/1",
+        "title": project,
+        "items": [{"clip": clip, "in": 0.0, "out": 1.0, "why": "x", "punch": "none", "snap": False}],
+    }
     (root / "projects" / project / "plan.json").write_text(json.dumps(plan))
 
 
@@ -65,7 +93,7 @@ def test_reel_segment_is_not_shared_between_projects_that_number_the_clip_differ
     only_b.mkdir()
     _make_clip(both / "a.mp4")
     _make_clip(both / "b.mp4", "smptebars")
-    (only_b / "b.mp4").symlink_to(both / "b.mp4")       # the very same file, reached from another folder
+    (only_b / "b.mp4").symlink_to(both / "b.mp4")  # the very same file, reached from another folder
 
     rc("new", "one", str(both), "--order", "name")
     rc("ingest", "one")
@@ -76,7 +104,9 @@ def test_reel_segment_is_not_shared_between_projects_that_number_the_clip_differ
 
     rc("new", "two", str(only_b))
     rc("ingest", "two")
-    srcs = {s["id"]: Path(s["path"]).name for s in json.loads((root / "projects/two/project.json").read_text())["sources"]}
+    srcs = {
+        s["id"]: Path(s["path"]).name for s in json.loads((root / "projects/two/project.json").read_text())["sources"]
+    }
     assert srcs == {"C001": "b.mp4"}
     _plan(root, "two", "C001")
     rc("build", "two", "--no-preview")
@@ -103,11 +133,11 @@ def test_preview_segment_is_rendered_again_when_the_file_under_it_changes(ws, tm
     assert len(first) == 1
 
     rc("build", "trip", "--no-reel")
-    assert _segments(root, "preview_segments") == first          # unchanged file: cached
+    assert _segments(root, "preview_segments") == first  # unchanged file: cached
 
     st = (footage / "a.mp4").stat()
     _make_clip(footage / "a.mp4", "smptebars")
     os.utime(footage / "a.mp4", ns=(st.st_atime_ns, st.st_mtime_ns + 2_000_000_000))
-    rc("ingest", "trip", "--no-proxy")       # a replaced file has to be analysed again before a build
+    rc("ingest", "trip", "--no-proxy")  # a replaced file has to be analysed again before a build
     rc("build", "trip", "--no-reel")
     assert len(_segments(root, "preview_segments") - first) == 1

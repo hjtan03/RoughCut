@@ -1,4 +1,5 @@
 """What media.py remembers between calls, and what it must measure again."""
+
 from __future__ import annotations
 
 import shutil
@@ -13,8 +14,24 @@ needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs 
 
 
 def _tone(path: Path, volume_db: float) -> None:
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
-                    "-af", f"volume={volume_db}dB", "-ar", "48000", str(path)], check=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=1",
+            "-af",
+            f"volume={volume_db}dB",
+            "-ar",
+            "48000",
+            str(path),
+        ],
+        check=True,
+    )
 
 
 @needs_ffmpeg
@@ -52,4 +69,4 @@ def test_the_encoder_list_is_asked_of_ffmpeg_once(monkeypatch):
         assert first == frozenset({"libx264", "h264_videotoolbox"})
         assert len(calls) == 1
     finally:
-        media.available_encoders.cache_clear()       # the faked list must not leak into other tests
+        media.available_encoders.cache_clear()  # the faked list must not leak into other tests

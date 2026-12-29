@@ -10,6 +10,7 @@ Method: decode tiny 64x36 frames, then per frame compute
 A cut is a spike well above the local level in either signal. A spike that
 returns to the previous picture within 3 frames is a camera flash, not a cut.
 """
+
 from __future__ import annotations
 
 import subprocess
@@ -29,8 +30,8 @@ _BINS = 8  # per channel -> 512-bin histogram
 class Shot:
     start: float
     end: float
-    luma: float      # mean brightness 0..255
-    motion: float    # mean grey diff per frame (camera/subject movement)
+    luma: float  # mean brightness 0..255
+    motion: float  # mean grey diff per frame (camera/subject movement)
 
     @property
     def duration(self) -> float:
@@ -40,17 +41,17 @@ class Shot:
         return [round(self.start, 3), round(self.end, 3), round(self.luma, 1), round(self.motion, 2)]
 
     @classmethod
-    def from_list(cls, v: list) -> "Shot":
+    def from_list(cls, v: list) -> Shot:
         return cls(float(v[0]), float(v[1]), float(v[2]), float(v[3]))
 
 
 @dataclass
 class PictureStats:
     fps: float
-    luma: np.ndarray     # per frame
-    diff: np.ndarray     # grey diff to previous frame
-    hist: np.ndarray     # histogram distance to previous frame
-    skip: np.ndarray | None = None   # (n, 3): histogram distance to frames i-2, i-3, i-4
+    luma: np.ndarray  # per frame
+    diff: np.ndarray  # grey diff to previous frame
+    hist: np.ndarray  # histogram distance to previous frame
+    skip: np.ndarray | None = None  # (n, 3): histogram distance to frames i-2, i-3, i-4
     gskip: np.ndarray | None = None  # (n, 3): mean grey difference to frames i-2, i-3, i-4
 
 
@@ -66,13 +67,14 @@ def decode_stats(path: Path, rate: Fraction, max_fps: float = 60.0) -> PictureSt
     vf = f"fps={rate.numerator}/{rate.denominator},scale={W}:{H}:flags=area,format=rgb24"
     proc = subprocess.Popen(
         ["ffmpeg", "-v", "error", *hw_decode(), "-i", str(path), "-map", "0:v:0", "-vf", vf, "-f", "rawvideo", "-"],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
     )
     frame_bytes = W * H * 3
     chunk = 2048
     luma, diff, hist, skip, gskip = [], [], [], [], []
-    tail = np.zeros((0, _BINS ** 3), np.float32)  # last 4 histograms of the previous chunk
-    gtail = np.zeros((0, H, W), np.float32)       # last 4 grey frames of the previous chunk
+    tail = np.zeros((0, _BINS**3), np.float32)  # last 4 histograms of the previous chunk
+    gtail = np.zeros((0, H, W), np.float32)  # last 4 grey frames of the previous chunk
     assert proc.stdout is not None
     while True:
         buf = proc.stdout.read(frame_bytes * chunk)
@@ -85,8 +87,8 @@ def decode_stats(path: Path, rate: Fraction, max_fps: float = 60.0) -> PictureSt
         grey = f.astype(np.float32).mean(axis=3)
         q = (f // (256 // _BINS)).astype(np.int32)
         codes = (q[..., 0] * _BINS + q[..., 1]) * _BINS + q[..., 2]
-        h = np.stack([np.bincount(c.ravel(), minlength=_BINS ** 3) for c in codes]).astype(np.float32) / (W * H)
-        ext = np.concatenate([tail, h])          # histories reach back into the previous chunk
+        h = np.stack([np.bincount(c.ravel(), minlength=_BINS**3) for c in codes]).astype(np.float32) / (W * H)
+        ext = np.concatenate([tail, h])  # histories reach back into the previous chunk
         gext = np.concatenate([gtail, grey])
         off = len(tail)
 
@@ -113,11 +115,13 @@ def decode_stats(path: Path, rate: Fraction, max_fps: float = 60.0) -> PictureSt
     proc.wait()
     if proc.returncode != 0 and not luma:
         raise RuntimeError(f"ffmpeg could not decode {path.name}: {err.strip()[-300:]}")
-    cat = (lambda xs: np.concatenate(xs).astype(np.float32) if xs else np.zeros(0, np.float32))
+
+    def cat(xs: list[np.ndarray]) -> np.ndarray:
+        return np.concatenate(xs).astype(np.float32) if xs else np.zeros(0, np.float32)
+
     sk = np.concatenate(skip).astype(np.float32) if skip else np.zeros((0, 3), np.float32)
     gsk = np.concatenate(gskip).astype(np.float32) if gskip else np.zeros((0, 3), np.float32)
     return PictureStats(fps=fps, luma=cat(luma), diff=cat(diff), hist=cat(hist), skip=sk, gskip=gsk)
-
 
 
 def detect_cuts(stats: PictureStats, hist_threshold: float = 0.55, min_gap_s: float = 0.2) -> list[int]:
@@ -131,8 +135,8 @@ def detect_cuts(stats: PictureStats, hist_threshold: float = 0.55, min_gap_s: fl
     for i in range(1, n):
         lo, hi = max(1, i - win), min(n, i + win + 1)
         # Local level, excluding the candidate frame and its neighbours.
-        ctx_h = np.concatenate([h[lo:max(lo, i - 1)], h[i + 2:hi]])
-        ctx_d = np.concatenate([d[lo:max(lo, i - 1)], d[i + 2:hi]])
+        ctx_h = np.concatenate([h[lo : max(lo, i - 1)], h[i + 2 : hi]])
+        ctx_d = np.concatenate([d[lo : max(lo, i - 1)], d[i + 2 : hi]])
         local_h = float(np.median(ctx_h)) if len(ctx_h) >= 3 else 0.0
         local_d = float(np.median(ctx_d)) if len(ctx_d) >= 3 else 0.0
         hist_cut = h[i] >= hist_threshold and h[i] > 2.5 * local_h + 0.12
@@ -142,7 +146,7 @@ def detect_cuts(stats: PictureStats, hist_threshold: float = 0.55, min_gap_s: fl
         if not (hist_cut or grey_cut):
             continue
         # Must be the local maximum (a dissolve or fast pan spreads over frames; a cut is a single spike).
-        if h[i] < h[max(1, i - 2):min(n, i + 3)].max() and d[i] < d[max(1, i - 2):min(n, i + 3)].max():
+        if h[i] < h[max(1, i - 2) : min(n, i + 3)].max() and d[i] < d[max(1, i - 2) : min(n, i + 3)].max():
             continue
         if _is_flash(stats, i):
             continue
@@ -186,15 +190,23 @@ def shots_from(stats: PictureStats, cut_frames: list[int], duration: float) -> l
             continue
         start = a / stats.fps
         end = min(duration, b / stats.fps) if b == len(stats.luma) else b / stats.fps
-        inner = stats.diff[a + 1:b] if b - a > 1 else stats.diff[a:b]
-        shots.append(Shot(start=start, end=max(end, start), luma=float(stats.luma[a:b].mean()),
-                          motion=float(inner.mean()) if len(inner) else 0.0))
+        inner = stats.diff[a + 1 : b] if b - a > 1 else stats.diff[a:b]
+        shots.append(
+            Shot(
+                start=start,
+                end=max(end, start),
+                luma=float(stats.luma[a:b].mean()),
+                motion=float(inner.mean()) if len(inner) else 0.0,
+            )
+        )
     if shots:
         shots[-1].end = duration
     return shots
 
 
-def analyze_picture(path: Path, rate: Fraction, duration: float, hist_threshold: float) -> tuple[list[Shot], PictureStats]:
+def analyze_picture(
+    path: Path, rate: Fraction, duration: float, hist_threshold: float
+) -> tuple[list[Shot], PictureStats]:
     stats = decode_stats(path, rate)
     cuts = detect_cuts(stats, hist_threshold=hist_threshold)
     return shots_from(stats, cuts, duration), stats
@@ -202,15 +214,25 @@ def analyze_picture(path: Path, rate: Fraction, duration: float, hist_threshold:
 
 def save_stats(stats: PictureStats, path: Path) -> None:
     from .cachefile import write_npz
-    write_npz(path, fps=np.array([stats.fps]), luma=stats.luma.astype(np.float16),
-              diff=stats.diff.astype(np.float16), hist=stats.hist.astype(np.float16),
-              skip=(stats.skip if stats.skip is not None else np.zeros((0, 3))).astype(np.float16),
-              gskip=(stats.gskip if stats.gskip is not None else np.zeros((0, 3))).astype(np.float16))
+
+    write_npz(
+        path,
+        fps=np.array([stats.fps]),
+        luma=stats.luma.astype(np.float16),
+        diff=stats.diff.astype(np.float16),
+        hist=stats.hist.astype(np.float16),
+        skip=(stats.skip if stats.skip is not None else np.zeros((0, 3))).astype(np.float16),
+        gskip=(stats.gskip if stats.gskip is not None else np.zeros((0, 3))).astype(np.float16),
+    )
 
 
 def load_stats(path: Path) -> PictureStats:
     d = np.load(path)
-    return PictureStats(fps=float(d["fps"][0]), luma=d["luma"].astype(np.float32),
-                        diff=d["diff"].astype(np.float32), hist=d["hist"].astype(np.float32),
-                        skip=d["skip"].astype(np.float32) if "skip" in d else None,
-                        gskip=d["gskip"].astype(np.float32) if "gskip" in d else None)
+    return PictureStats(
+        fps=float(d["fps"][0]),
+        luma=d["luma"].astype(np.float32),
+        diff=d["diff"].astype(np.float32),
+        hist=d["hist"].astype(np.float32),
+        skip=d["skip"].astype(np.float32) if "skip" in d else None,
+        gskip=d["gskip"].astype(np.float32) if "gskip" in d else None,
+    )

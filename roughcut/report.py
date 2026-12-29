@@ -1,4 +1,5 @@
 """report.md: what was built, why, what needs a human look, and how it compares to your taste."""
+
 from __future__ import annotations
 
 from collections import defaultdict
@@ -27,17 +28,26 @@ def filler_check_lines(tl: Timeline) -> list[str]:
     """Possible fillers that were left in because a word sits on them. Each has a REVIEW marker."""
     rows = []
     for chk in tl.filler_checks:
-        frames = [p.tl_start + min(p.tl_dur - 1, round((chk.start - p.src_in) * float(tl.rate)))
-                  for p in tl.pieces if p.clip == chk.clip and p.src_in <= chk.start < p.src_out]
+        frames = [
+            p.tl_start + min(p.tl_dur - 1, round((chk.start - p.src_in) * float(tl.rate)))
+            for p in tl.pieces
+            if p.clip == chk.clip and p.src_in <= chk.start < p.src_out
+        ]
         for f in frames:
             rows.append((f, f"| {chk.clip} | {chk.start:.2f}–{chk.end:.2f}s | “{chk.word}” | {_tc(tl, f)} |"))
     if not rows:
         return []
-    return ["### Possible fillers left in", "",
-            "A steady \"uhh\"-like sound inside a word that is much longer than its letters. It could be a filler "
-            "run into the word or just a slow word, so it was not cut. Each has a REVIEW marker in the timeline.", "",
-            "| clip | source time | inside | marker at |", "|---|---|---|---|",
-            *[row for _f, row in sorted(rows)], ""]
+    return [
+        "### Possible fillers left in",
+        "",
+        'A steady "uhh"-like sound inside a word that is much longer than its letters. It could be a filler '
+        "run into the word or just a slow word, so it was not cut. Each has a REVIEW marker in the timeline.",
+        "",
+        "| clip | source time | inside | marker at |",
+        "|---|---|---|---|",
+        *[row for _f, row in sorted(rows)],
+        "",
+    ]
 
 
 def left_out_lines(tl: Timeline) -> list[str]:
@@ -46,21 +56,34 @@ def left_out_lines(tl: Timeline) -> list[str]:
         return []
     rows = []
     for d in tl.left_out_lines:
-        frames = [p.tl_start + max(0, min(p.tl_dur - 1, round((d.start - p.src_in) * float(tl.rate))))
-                  for p in tl.pieces if p.clip == d.clip and p.src_in < d.end and d.start < p.src_out]
+        frames = [
+            p.tl_start + max(0, min(p.tl_dur - 1, round((d.start - p.src_in) * float(tl.rate))))
+            for p in tl.pieces
+            if p.clip == d.clip and p.src_in < d.end and d.start < p.src_out
+        ]
         frames = frames or cut_frames(tl, d.clip, d.start, d.end)
-        if not frames:      # inside a longer cut: the piece that picks up after it
+        if not frames:  # inside a longer cut: the piece that picks up after it
             frames = [p.tl_start for p in tl.pieces if p.clip == d.clip and p.src_in >= d.end][:1]
         at = ", ".join(_tc(tl, f) for f in sorted(frames)) or "(not in the edit)"
         said = d.text.replace("|", "\\|")
-        rows.append((min(frames, default=1 << 60),
-                     f"| {d.clip} | {d.start:.2f}–{d.end:.2f}s | “{said}” | {d.reason} | {d.fate} | {at} |"))
-    return ["## Lines left out of the transcript", "",
-            "The recogniser wrote these inside ranges this edit uses, but they were dropped (see why). The edit "
-            "treated them as silence: no caption, and tightening may have cut them. If one was really said, "
-            "listen at the time given and ask for it back by clip + time.", "",
-            "| clip | source time | text | why dropped | in the edit | look at |", "|---|---|---|---|---|---|",
-            *[row for _f, row in sorted(rows)], ""]
+        rows.append(
+            (
+                min(frames, default=1 << 60),
+                f"| {d.clip} | {d.start:.2f}–{d.end:.2f}s | “{said}” | {d.reason} | {d.fate} | {at} |",
+            )
+        )
+    return [
+        "## Lines left out of the transcript",
+        "",
+        "The recogniser wrote these inside ranges this edit uses, but they were dropped (see why). The edit "
+        "treated them as silence: no caption, and tightening may have cut them. If one was really said, "
+        "listen at the time given and ask for it back by clip + time.",
+        "",
+        "| clip | source time | text | why dropped | in the edit | look at |",
+        "|---|---|---|---|---|---|",
+        *[row for _f, row in sorted(rows)],
+        "",
+    ]
 
 
 def filler_lines(tl: Timeline) -> list[str]:
@@ -69,13 +92,20 @@ def filler_lines(tl: Timeline) -> list[str]:
     fillers = [r for r in tl.removed if r.reason.startswith("filler")]
     if not fillers:
         return []
-    L = ["### Fillers removed", "",
-         "Source time is in the clip; the cut is where to look in the preview or in Resolve.", "",
-         "| clip | source time | removed | what | cut at |", "|---|---|---|---|---|"]
+    L = [
+        "### Fillers removed",
+        "",
+        "Source time is in the clip; the cut is where to look in the preview or in Resolve.",
+        "",
+        "| clip | source time | removed | what | cut at |",
+        "|---|---|---|---|---|",
+    ]
     for r in sorted(fillers, key=lambda r: (cut_frames(tl, r.clip, r.start, r.end) or [1 << 60])[0]):
         at = ", ".join(_tc(tl, f) for f in cut_frames(tl, r.clip, r.start, r.end)) or "(not in the edit)"
-        L.append(f"| {r.clip} | {r.start:.2f}–{r.end:.2f}s | {r.end - r.start:.2f}s | "
-                 f"{r.reason.removeprefix('filler').strip() or 'filler'} | {at} |")
+        L.append(
+            f"| {r.clip} | {r.start:.2f}–{r.end:.2f}s | {r.end - r.start:.2f}s | "
+            f"{r.reason.removeprefix('filler').strip() or 'filler'} | {at} |"
+        )
     L.append("")
     return L
 
@@ -85,35 +115,57 @@ def loudness_lines(tl: Timeline) -> list[str]:
     if not tl.gains:
         return []
     L: list[str] = []
-    L += ["## Dialogue loudness", "",
-          "One gain per clip so talking lands near the target (measured on speech only, BS.1770 gated). "
-          "It is the clip volume in Resolve; change it there like any other. A gain is held back by two "
-          "limits: the largest change allowed, and the clip's own true peak, which must stay at or under the "
-          "ceiling. ⚑ marks clips that hit one, so their talking is off the target.", "",
-          "| clip | talking | true peak | gain | lands at | limit hit |", "|---|---|---|---|---|---|"]
+    L += [
+        "## Dialogue loudness",
+        "",
+        "One gain per clip so talking lands near the target (measured on speech only, BS.1770 gated). "
+        "It is the clip volume in Resolve; change it there like any other. A gain is held back by two "
+        "limits: the largest change allowed, and the clip's own true peak, which must stay at or under the "
+        "ceiling. ⚑ marks clips that hit one, so their talking is off the target.",
+        "",
+        "| clip | talking | true peak | gain | lands at | limit hit |",
+        "|---|---|---|---|---|---|",
+    ]
     limits = {"gain": "⚑ gain limit", "peak": "⚑ true-peak ceiling"}
     for g in sorted(tl.gains.values(), key=lambda g: g.clip):
         peak = "" if g.peak is None else f"{g.peak:.1f} dBTP"
         if g.lufs is None:
             L.append(f"| {g.clip} | no speech | {peak} | unchanged | | |")
         else:
-            L.append(f"| {g.clip} | {g.lufs:.1f} LUFS | {peak} | {g.gain_db:+.1f} dB | "
-                     f"{g.lufs + g.gain_db:.1f} LUFS | {limits.get(g.limit, '')} |")
+            L.append(
+                f"| {g.clip} | {g.lufs:.1f} LUFS | {peak} | {g.gain_db:+.1f} dB | "
+                f"{g.lufs + g.gain_db:.1f} LUFS | {limits.get(g.limit, '')} |"
+            )
     L.append("")
     return L
 
 
-def write_report(project, tl: Timeline, path: Path, outputs: dict[str, Path | None], metrics: dict,
-                 targets: dict, origin: dict, unused: list, fonts_missing: list[str]) -> Path:
+def write_report(
+    project,
+    tl: Timeline,
+    path: Path,
+    outputs: dict[str, Path | None],
+    metrics: dict,
+    targets: dict,
+    origin: dict,
+    unused: list,
+    fonts_missing: list[str],
+) -> Path:
     L: list[str] = [f"# {tl.title}", ""]
     pieces = tl.pieces
-    L += [f"**{fmt_seconds(tl.duration)}** long · {len(pieces)} shots from "
-          f"{len({p.clip for p in pieces})} clips · {float(tl.rate):.3f} fps · {tl.width}x{tl.height}", ""]
+    L += [
+        f"**{fmt_seconds(tl.duration)}** long · {len(pieces)} shots from "
+        f"{len({p.clip for p in pieces})} clips · {float(tl.rate):.3f} fps · {tl.width}x{tl.height}",
+        "",
+    ]
 
     L += ["## Files", ""]
     names = {
-        "fcpxml": "Resolve timeline", "srt": "captions (subtitle track)", "chapters": "YouTube chapters",
-        "preview": "preview of the edit", "reel": "everything left out, labelled with clip + time",
+        "fcpxml": "Resolve timeline",
+        "srt": "captions (subtitle track)",
+        "chapters": "YouTube chapters",
+        "preview": "preview of the edit",
+        "reel": "everything left out, labelled with clip + time",
         "stats": "machine-readable stats",
     }
     for k, p in outputs.items():
@@ -121,40 +173,58 @@ def write_report(project, tl: Timeline, path: Path, outputs: dict[str, Path | No
             L.append(f"- `{p.name}` — {names.get(k, k)}")
     L.append("")
 
-    L += ["## Import into DaVinci Resolve", "",
-          f"1. **File → Import → Timeline…** and pick `{outputs['fcpxml'].name if outputs.get('fcpxml') else 'timeline.fcpxml'}`.",
-          "   Keep *Automatically import source clips into media pool* ticked. If Resolve asks, set the timeline",
-          f"   frame rate to {float(tl.rate):.3f} fps.",
-          "2. Clips link to your original files (full quality, nothing re-encoded). Labels sit on V2 as normal",
-          "   clips you can move, trim or delete; music (if any) is on its own audio track.",
-          "3. Yellow-flag notes from the plan are clip markers (open the Markers index to jump between them).",
-          ]
-    if outputs.get("srt"):
-        L += [f"4. Captions: **File → Import → Subtitle…**, pick `{outputs['srt'].name}`, drag it onto the timeline at",
-              "   the very start. Restyle on the subtitle track (free version included)."]
-    L += ["", "Tip: select all audio edit points and press **Shift+T** to add short audio crossfades if any cut pops.", ""]
+    fcp, srt = outputs.get("fcpxml"), outputs.get("srt")
+    L += [
+        "## Import into DaVinci Resolve",
+        "",
+        f"1. **File → Import → Timeline…** and pick `{fcp.name if fcp else 'timeline.fcpxml'}`.",
+        "   Keep *Automatically import source clips into media pool* ticked. If Resolve asks, set the timeline",
+        f"   frame rate to {float(tl.rate):.3f} fps.",
+        "2. Clips link to your original files (full quality, nothing re-encoded). Labels sit on V2 as normal",
+        "   clips you can move, trim or delete; music (if any) is on its own audio track.",
+        "3. Yellow-flag notes from the plan are clip markers (open the Markers index to jump between them).",
+    ]
+    if srt:
+        L += [
+            f"4. Captions: **File → Import → Subtitle…**, pick `{srt.name}`, drag it onto the timeline at",
+            "   the very start. Restyle on the subtitle track (free version included).",
+        ]
+    L += [
+        "",
+        "Tip: select all audio edit points and press **Shift+T** to add short audio crossfades if any cut pops.",
+        "",
+    ]
 
     issues = list(tl.warnings)
     if fonts_missing:
         issues.append("fonts not installed, labels used a fallback: " + ", ".join(sorted(set(fonts_missing))))
     portrait = sorted({p.clip for p in pieces if p.src.info.width < p.src.info.height})
     if portrait and tl.width > tl.height:
-        issues.append(f"portrait clips in a landscape timeline ({', '.join(portrait)}): Resolve will pillarbox them; "
-                      "scale or blur-fill them in Resolve if you prefer")
+        issues.append(
+            f"portrait clips in a landscape timeline ({', '.join(portrait)}): Resolve will pillarbox them; "
+            "scale or blur-fill them in Resolve if you prefer"
+        )
     vfr = sorted({p.clip for p in pieces if p.src.info.variable_rate})
     if vfr:
-        issues.append(f"variable-frame-rate clips ({', '.join(vfr)}): conformed to "
-                      f"{', '.join(sorted({p.src.info.rate for p in pieces if p.src.info.variable_rate}))} fps; "
-                      "check sync on long takes")
+        issues.append(
+            f"variable-frame-rate clips ({', '.join(vfr)}): conformed to "
+            f"{', '.join(sorted({p.src.info.rate for p in pieces if p.src.info.variable_rate}))} fps; "
+            "check sync on long takes"
+        )
     if issues:
         L += ["## Check these", ""] + [f"- {w}" for w in issues] + [""]
 
     rows = compare(metrics, targets)
     if rows:
         from .metrics import METRICS, audio_notes, label_for
+
         keys = {label_for(k): k for k in METRICS}
-        L += ["## Style check (your edit vs your taste)", "",
-              "| metric | this edit | target | | from |", "|---|---|---|---|---|"]
+        L += [
+            "## Style check (your edit vs your taste)",
+            "",
+            "| metric | this edit | target | | from |",
+            "|---|---|---|---|---|",
+        ]
         for label, ours, target, verdict in rows:
             flag = "✓" if verdict == "ok" else f"**{verdict}**"
             L.append(f"| {label} | {ours} | {target} | {flag} | {origin.get(keys.get(label, ''), '')} |")
@@ -175,14 +245,23 @@ def write_report(project, tl: Timeline, path: Path, outputs: dict[str, Path | No
         if el.review:
             flags.append("⚑ " + el.review)
         why = "" if el.jump else el.why
-        L.append(f"| {el.item} | {at} | {ln} | {el.clip} | {el.src_in:.2f}–{el.src_out:.2f} | {why} | {' · '.join(flags)} |")
+        L.append(
+            f"| {el.item} | {at} | {ln} | {el.clip} | {el.src_in:.2f}–{el.src_out:.2f} | {why} | {' · '.join(flags)} |"
+        )
     L.append("")
 
     L += loudness_lines(tl)
 
     if tl.overlays:
-        L += ["## Labels", ""] + [f"- {_tc(tl, ov.tl_start)} ({ov.tl_dur / float(tl.rate):.1f}s) “{ov.text}” · "
-                                  f"{ov.style if isinstance(ov.style, str) else 'custom style'}" for ov in tl.overlays] + [""]
+        L += (
+            ["## Labels", ""]
+            + [
+                f"- {_tc(tl, ov.tl_start)} ({ov.tl_dur / float(tl.rate):.1f}s) “{ov.text}” · "
+                f"{ov.style if isinstance(ov.style, str) else 'custom style'}"
+                for ov in tl.overlays
+            ]
+            + [""]
+        )
     if tl.markers:
         L += ["## Markers", ""] + [f"- {_tc(tl, m.tl_frame)} {m.note}" for m in tl.markers] + [""]
 
@@ -191,26 +270,40 @@ def write_report(project, tl: Timeline, path: Path, outputs: dict[str, Path | No
         for r in tl.removed:
             kind = "pauses" if "pause" in r.reason else ("fillers" if "filler" in r.reason else r.reason)
             by_reason[kind] += r.end - r.start
-        L += ["## Tightened", "", "Removed inside the kept ranges: " +
-              ", ".join(f"{k} {v:.1f}s" for k, v in sorted(by_reason.items(), key=lambda kv: -kv[1])), ""]
+        L += [
+            "## Tightened",
+            "",
+            "Removed inside the kept ranges: "
+            + ", ".join(f"{k} {v:.1f}s" for k, v in sorted(by_reason.items(), key=lambda kv: -kv[1])),
+            "",
+        ]
         L += filler_lines(tl)
     L += filler_check_lines(tl)
     L += left_out_lines(tl)
 
     if unused:
         total = sum(b - a for _, a, b in unused)
-        L += [f"## Not used ({fmt_seconds(total)})", "",
-              "Everything here is in the left-out reel. Ask for any of it back by clip + time.", ""]
+        L += [
+            f"## Not used ({fmt_seconds(total)})",
+            "",
+            "Everything here is in the left-out reel. Ask for any of it back by clip + time.",
+            "",
+        ]
         for src, a, b in unused[:80]:
             L.append(f"- {src.id} {a:.1f}–{b:.1f}s ({b - a:.1f}s)")
         if len(unused) > 80:
             L.append(f"- … and {len(unused) - 80} more")
         L.append("")
     from .deliver import unusable_sources
+
     unusable = unusable_sources(project)
     if unusable:
-        L += ["## Not in the edit or the reel", "",
-              "These clips could not be used at all, so they are not in the left-out reel either.", ""]
+        L += [
+            "## Not in the edit or the reel",
+            "",
+            "These clips could not be used at all, so they are not in the left-out reel either.",
+            "",
+        ]
         L += [f"- {src.id} ({src.name}): {why}" for src, why in unusable]
         L.append("")
     path.write_text("\n".join(L))

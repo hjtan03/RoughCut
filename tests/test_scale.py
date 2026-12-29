@@ -1,5 +1,6 @@
 """A big project: ingest picks up where it stopped, new clips do not redo old ones, and the cache
 can be sized."""
+
 from __future__ import annotations
 
 import os
@@ -19,9 +20,33 @@ pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg
 
 
 def clip(path: Path, seconds: float = 2.0, pattern: str = "testsrc2") -> None:
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"{pattern}=s=320x180:r=30:d={seconds}",
-                    "-f", "lavfi", "-i", f"sine=f=300:d={seconds}", "-c:v", "libx264", "-preset", "ultrafast",
-                    "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(path)], check=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            f"{pattern}=s=320x180:r=30:d={seconds}",
+            "-f",
+            "lavfi",
+            "-i",
+            f"sine=f=300:d={seconds}",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+            str(path),
+        ],
+        check=True,
+    )
 
 
 def rc(ws: Path, *args, catch: bool = False):
@@ -103,7 +128,7 @@ def test_ingest_stopped_with_ctrl_c_carries_on_where_it_was(ws, work, monkeypatc
 
     proj = Project.load(Workspace.find(ws), "p")
     done = [s.id for s in proj.sources if (proj.cache_dir(s) / "analysis.json").is_file()]
-    assert done == ["C001"]                                    # only the first clip was finished
+    assert done == ["C001"]  # only the first clip was finished
     made_before = {k: list(v) for k, v in work.items()}
     assert "a.mp4" in made_before["proxy"]
     for v in work.values():
@@ -118,7 +143,7 @@ def test_ingest_stopped_with_ctrl_c_carries_on_where_it_was(ws, work, monkeypatc
     assert len(made_before["cuts"]) + len(work["cuts"]) == 3
     assert sorted(made_before["audio"] + work["audio"]) == ["a.mp4", "b.mp4", "c.mp4"]
     assert all((proj.cache_dir(s) / "analysis.json").is_file() for s in proj.sources)
-    assert not list((ws / ".cache").rglob("*.part*"))          # no half-written files left behind
+    assert not list((ws / ".cache").rglob("*.part*"))  # no half-written files left behind
 
 
 def test_cuts_found_before_the_stop_are_reused(ws, work):
@@ -126,7 +151,7 @@ def test_cuts_found_before_the_stop_are_reused(ws, work):
     proj = Project.load(Workspace.find(ws), "p")
     cache = proj.cache_dir(proj.sources[1])
     before = analyze.load_analysis(proj, proj.sources[1]).shots
-    (cache / "analysis.json").unlink()                         # as if the run stopped before this clip was finished
+    (cache / "analysis.json").unlink()  # as if the run stopped before this clip was finished
     for v in work.values():
         v.clear()
     out = rc(ws, "ingest", "p")
@@ -152,7 +177,7 @@ def test_new_clips_are_added_without_redoing_the_old_ones(ws, work, tmp_path):
     assert "found 2 new clip(s): C004, C005" in out.output and "2 analysed, 3 already done" in out.output
     assert sorted(work["proxy"]) == ["d_new.mp4", "e_new.mp4"] and len(work["cuts"]) == 2
     proj = Project.load(Workspace.find(ws), "p")
-    assert [s.id for s in proj.sources] == ["C001", "C002", "C003", "C004", "C005"]     # old ids unchanged
+    assert [s.id for s in proj.sources] == ["C001", "C002", "C003", "C004", "C005"]  # old ids unchanged
     assert [Path(s.path).name for s in proj.sources][:3] == ["a.mp4", "b.mp4", "c.mp4"]
 
 
@@ -179,7 +204,10 @@ def test_clean_cache_sizes_the_cache_and_deletes_nothing(ws, tmp_path):
     assert out.exit_code == 0
     text = out.output
     assert text.startswith("cache: ") and "by project:" in text and "  proxies" in text and "preview pieces" in text
-    assert "`roughcut clean` frees " in text and "`roughcut clean --all` also frees 5.0 kB: analysis of 1 file no project uses." in text
+    assert (
+        "`roughcut clean` frees " in text
+        and "`roughcut clean --all` also frees 5.0 kB: analysis of 1 file no project uses." in text
+    )
     assert "counted more than once" in text
     assert sorted((str(p), p.stat().st_size) for p in (ws / ".cache").rglob("*") if p.is_file()) == before
 
@@ -197,18 +225,30 @@ def test_cache_report_on_an_empty_workspace(tmp_path):
     assert out.exit_code == 0 and out.output.startswith("cache: empty")
 
 
-@pytest.mark.parametrize("n,text", [(0, "0 B"), (999, "999 B"), (5000, "5.0 kB"), (2_500_000, "2.5 MB"),
-                                    (12_400_000_000, "12.4 GB"), (250_000_000_000, "250 GB")])
+@pytest.mark.parametrize(
+    "n,text",
+    [
+        (0, "0 B"),
+        (999, "999 B"),
+        (5000, "5.0 kB"),
+        (2_500_000, "2.5 MB"),
+        (12_400_000_000, "12.4 GB"),
+        (250_000_000_000, "250 GB"),
+    ],
+)
 def test_sizes_read_naturally(n, text):
     assert cacheinfo.size(n) == text
 
 
 # ------------------------------------------------------------------ rendering pieces in parallel
 
+
 def test_pieces_are_rendered_several_at_a_time(tmp_path):
     import threading
+
     from roughcut import deliver
-    together = threading.Barrier(3, timeout=10)        # passes only if three jobs are running at once
+
+    together = threading.Barrier(3, timeout=10)  # passes only if three jobs are running at once
 
     def make(out: Path) -> None:
         together.wait()
@@ -232,7 +272,7 @@ def test_a_piece_that_fails_or_is_interrupted_leaves_nothing_behind(tmp_path):
 
     with pytest.raises(RuntimeError, match="disk full"):
         deliver.render_segments({tmp_path / "good.mov": fine, tmp_path / "bad.mov": half_then_fail}, workers=1)
-    assert [p.name for p in tmp_path.iterdir()] == ["good.mov"]          # no bad.mov, no temporary file
+    assert [p.name for p in tmp_path.iterdir()] == ["good.mov"]  # no bad.mov, no temporary file
 
     def interrupted(out: Path) -> None:
         out.write_bytes(b"half")
@@ -241,21 +281,24 @@ def test_a_piece_that_fails_or_is_interrupted_leaves_nothing_behind(tmp_path):
     with pytest.raises(KeyboardInterrupt):
         deliver.render_segments({tmp_path / "x.mov": interrupted}, workers=2)
     assert [p.name for p in tmp_path.iterdir()] == ["good.mov"]
-    deliver.render_segments({}, workers=4)                               # nothing to do is fine
+    deliver.render_segments({}, workers=4)  # nothing to do is fine
 
 
 def test_worker_counts_and_piece_encoder(fake):
     from roughcut import deliver
+
     assert 2 <= deliver._workers(fake.project) <= 8
     fake.project.workspace.settings.render_workers = 3
     assert deliver._workers(fake.project) == 3
     assert deliver._piece_encoder("auto") == "libx264"
-    assert deliver._piece_encoder("h264_videotoolbox") == "h264_videotoolbox"       # an explicit choice is kept
+    assert deliver._piece_encoder("h264_videotoolbox") == "h264_videotoolbox"  # an explicit choice is kept
 
 
 def test_a_second_build_renders_no_piece_again_and_a_changed_plan_only_the_changed_ones(ws, monkeypatch):
     import json
+
     from roughcut import deliver
+
     assert rc(ws, "ingest", "p").exit_code == 0
     proj = ws / "projects" / "p"
     plan = {"title": "p", "items": [{"clip": c, "in": 0.2, "out": 1.6} for c in ("C001", "C002", "C003")]}

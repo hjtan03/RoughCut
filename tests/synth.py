@@ -5,6 +5,7 @@
 - `drone(...)`: a low steady tone with few harmonics, like a train or air conditioning.
 - `noise(...)`: a burst of noise, like a laugh or a clap.
 """
+
 from __future__ import annotations
 
 import wave
@@ -38,7 +39,7 @@ def _harmonics(f0: np.ndarray, formant: np.ndarray, amp: float) -> np.ndarray:
         fk = k * f0
         gain = np.exp(-0.5 * ((fk - formant) / 400.0) ** 2) + 0.08 / k
         x += np.where(fk < SR / 2 - 200, gain, 0.0) * np.sin(k * phase)
-    return _fade(amp * x / max(1e-9, np.sqrt(np.mean(x ** 2))))
+    return _fade(amp * x / max(1e-9, np.sqrt(np.mean(x**2))))
 
 
 def voice(seconds: float, amp: float = 0.1, f0: float = 130.0, seed: int = 0) -> np.ndarray:
@@ -59,15 +60,15 @@ def hum(seconds: float, amp: float = 0.1, f0: float = 120.0, formant: float = 60
 def drone(seconds: float, amp: float = 0.05, f0: float = 150.0) -> np.ndarray:
     """A train or air conditioner: a low steady tone and its first few harmonics, no formant."""
     t = _t(seconds)
-    x = sum(np.sin(2 * np.pi * f0 * k * t) / k ** 2 for k in (1, 2, 3))
-    return amp * x / np.sqrt(np.mean(x ** 2))
+    x = sum(np.sin(2 * np.pi * f0 * k * t) / k**2 for k in (1, 2, 3))
+    return amp * x / np.sqrt(np.mean(x**2))
 
 
 def noise(seconds: float, amp: float = 0.15, seed: int = 1) -> np.ndarray:
     """A laugh-like burst: broadband, pulsing, no steady pitch."""
     t = _t(seconds)
     x = np.random.default_rng(seed).standard_normal(len(t)) * (0.6 + 0.4 * np.sin(2 * np.pi * 6 * t))
-    return _fade(amp * x / np.sqrt(np.mean(x ** 2)))
+    return _fade(amp * x / np.sqrt(np.mean(x**2)))
 
 
 def mix(duration: float, parts: list[tuple[float, np.ndarray]], floor: float = 0.0005, seed: int = 9) -> np.ndarray:

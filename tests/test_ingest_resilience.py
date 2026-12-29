@@ -1,5 +1,6 @@
 """One unreadable clip must not take down the project: ingest skips it with a one-line reason,
 the other clips are analysed, and pack / draft / build keep working."""
+
 from __future__ import annotations
 
 import json
@@ -18,9 +19,33 @@ pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg
 
 
 def _clip(path: Path, seconds: float = 2.0) -> None:
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=s=320x180:r=30:d={seconds}",
-                    "-f", "lavfi", "-i", f"sine=f=300:d={seconds}", "-c:v", "libx264", "-preset", "ultrafast",
-                    "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(path)], check=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            f"testsrc2=s=320x180:r=30:d={seconds}",
+            "-f",
+            "lavfi",
+            "-i",
+            f"sine=f=300:d={seconds}",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+            str(path),
+        ],
+        check=True,
+    )
 
 
 def _rc(ws: Path, *args, ok: bool = True) -> str:
@@ -55,7 +80,7 @@ def test_bad_clip_is_skipped_and_the_rest_is_usable(tmp_path):
     proj = ws / "projects" / "p"
     ids = {Path(s["path"]).name: s["id"] for s in json.loads((proj / "project.json").read_text())["sources"]}
     good = (footage / "b.mp4").read_bytes()
-    (footage / "b.mp4").write_bytes(good[:len(good) // 3])          # truncated after `new` probed it
+    (footage / "b.mp4").write_bytes(good[: len(good) // 3])  # truncated after `new` probed it
 
     out = _rc(ws, "ingest", "p")
     bad = ids["b.mp4"]
@@ -66,7 +91,7 @@ def test_bad_clip_is_skipped_and_the_rest_is_usable(tmp_path):
     footage_md = _rc(ws, "pack", "p") and (proj / "analysis" / "footage.md").read_text()
     assert f"## {bad} — b.mp4 (NOT ANALYSED:" in footage_md
     for name in ("a.mp4", "c.mp4"):
-        assert f"## {ids[name]} — {name}\n" in footage_md           # the clips after the bad one were analysed
+        assert f"## {ids[name]} — {name}\n" in footage_md  # the clips after the bad one were analysed
 
     _rc(ws, "draft", "p")
     plan = json.loads((proj / "plan.json").read_text())

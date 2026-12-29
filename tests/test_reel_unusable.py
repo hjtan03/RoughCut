@@ -1,4 +1,5 @@
 """A clip that cannot be read is left out of the left-out reel too, and the build says so."""
+
 from __future__ import annotations
 
 import json
@@ -16,9 +17,31 @@ pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ff
 
 
 def _clip(path: Path, seconds: float = 4.0, picture: str = "testsrc2") -> None:
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"{picture}=size=320x180:rate=30:duration={seconds}",
-                    "-f", "lavfi", "-i", f"sine=frequency=330:duration={seconds}", "-c:v", "libx264", "-pix_fmt", "yuv420p",
-                    "-c:a", "aac", "-shortest", str(path)], check=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            f"{picture}=size=320x180:rate=30:duration={seconds}",
+            "-f",
+            "lavfi",
+            "-i",
+            f"sine=frequency=330:duration={seconds}",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+            str(path),
+        ],
+        check=True,
+    )
 
 
 def _rc(ws: Path, *args, ok: bool = True) -> str:
@@ -54,8 +77,12 @@ def _plan(ws: Path, clip: str) -> None:
 
 
 def _seconds(path: Path) -> float:
-    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
-                         capture_output=True, text=True, check=True).stdout
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
     return float(out)
 
 
@@ -64,7 +91,7 @@ def test_a_clip_ingest_skipped_does_not_break_the_build(tmp_path):
     put the whole unreadable file into the left-out reel and died on an ffmpeg dump."""
     ws, footage, ids = _project(tmp_path)
     whole = (footage / "b.mp4").read_bytes()
-    (footage / "b.mp4").write_bytes(whole[:len(whole) // 3])
+    (footage / "b.mp4").write_bytes(whole[: len(whole) // 3])
     assert f"skipped {ids['b.mp4']}" in _rc(ws, "ingest", "p", "--no-proxy")
     _plan(ws, ids["a.mp4"])
 
@@ -100,7 +127,7 @@ def test_a_clip_replaced_and_not_analysed_since_is_left_out_with_a_warning(tmp_p
     assert changed not in report.split("## Not used")[1].split("## ")[0]
     assert _seconds(out / "p_left_out.mp4") == pytest.approx(6.0, abs=0.3)
 
-    _rc(ws, "ingest", "p", "--no-proxy")                   # analysed again: the new 9 s are offered
+    _rc(ws, "ingest", "p", "--no-proxy")  # analysed again: the new 9 s are offered
     _rc(ws, "build", "p", "--no-preview")
     report = (ws / "projects" / "p" / "out" / "v2" / "report.md").read_text()
     assert "## Not in the edit or the reel" not in report and f"- {changed} 0.0–9.0s" in report

@@ -12,7 +12,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from . import cachefile, deliver, fcpxml, media, overlays, report, taste
+from . import cachefile, deliver, fcpxml, media, overlays, report, resolve, taste
 from .analyze import timed
 from .build import Builder, BuildError, Timeline
 from .config import Workspace
@@ -235,6 +235,7 @@ def check(proj: Project, plan_path: Path | None = None) -> tuple[Timeline, dict,
             f"{'…' if len(old) > 6 else ''}): run `roughcut ingest {proj.name}` once so their length and "
             "frame rate are read again"
         )
+    tl.warnings += resolve.warnings(tl)
     eff = taste.effective(ws)
     return tl, timeline_metrics(tl), eff
 

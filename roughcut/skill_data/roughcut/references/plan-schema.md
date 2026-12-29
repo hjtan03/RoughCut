@@ -39,7 +39,7 @@ in Resolve and the report). Optional:
 | `tighten` | on if the range has speech (a range without speech is never trimmed) | remove pauses ≥ `min_pause` and "um/uh" inside the range (also ones the transcript missed, shown as `~ filler?` in footage.md); dead air before the first / after the last word. Laughs and loud reactions are kept. Set `false` to keep a range exactly (a moment that needs its silence). |
 | `punch` | `"auto"` | `"auto"`: jump cuts inside talking alternate 100% / punch scale (taste `punch.scale`, default 1.12). A number (1.0–2.0) scales the whole item. `"none"`: never. |
 | `volume_db` | unchanged | a dB change, or `"mute"` (copyrighted music in the room, wind). Clips with talking are already levelled to the dialogue target automatically; a dB change here is added on top of that. |
-| `review` | | becomes a REVIEW marker: anything you're unsure about. |
+| `review` | | becomes a REVIEW note in report.md, with its timecode: anything you're unsure about. |
 | `section` | | free label. `"teaser"` / `"intro"` / `"preview"` sections may repeat footage used later. |
 | `allow_repeat` | false | allow reusing footage outside a teaser. |
 | `snap` | true | snap in/out to the quietest nearby frame, never inside a word. `false` = exact times. |
@@ -98,7 +98,8 @@ and there is no per-word correction: fix them in the .srt or in Resolve, and lea
 
 ## markers / music
 
-Markers: `{"at": anchor, "note": "..."}` (notes for the user, shown in Resolve's marker index).
+Markers: `{"at": anchor, "note": "..."}` (notes for the user, listed with their timecode under "Markers" in report.md; Resolve does
+not show markers from an FCPXML).
 Music: `file` (path, or part of a file name inside `music_dirs`), `from`/`to` anchors (`to` is where
 it stops; default: end of the edit), `gain_db` (default -18), `file_in` (start offset in the song).
 Music goes on its own audio track; ducking and the final mix happen in Resolve.

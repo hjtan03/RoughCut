@@ -67,6 +67,7 @@ A build runs in this order:
 | `overlays`, `fonts` | labels |
 | `deliver` | captions, chapters, preview, left-out reel |
 | `report` | `report.md` |
+| `resolve` | warnings for what Resolve is reported to drop or misread |
 | `selftest`, `evaluate` | the Resolve import check; scoring tightening against your ear |
 | **Around it** | |
 | `cli`, `pipeline` | commands, and the steps they share |

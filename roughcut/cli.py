@@ -441,7 +441,7 @@ def build(name: str, plan_path: Path | None, preview, reel, version) -> None:
 
 @main.command("eval")
 @click.argument("name")
-@click.argument("labels", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.argument("labels", type=click.Path(exists=True, path_type=Path))
 @click.option("--accept", is_flag=True, help="Store this result as the baseline later runs are compared with.")
 def eval_cmd(name: str, labels: Path, accept: bool) -> None:
     """Score tightening against markers you placed by ear (um / dead / cut / keep) in an FCPXML

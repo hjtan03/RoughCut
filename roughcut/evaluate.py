@@ -422,7 +422,9 @@ def score(project: Project, labels: Labels, tl: Timeline) -> Result:
 
 
 def store_dir(project: Project, labels_path: Path) -> Path:
-    return project.root / "eval" / re.sub(r"[^A-Za-z0-9._-]+", "-", Path(labels_path).stem)
+    p = Path(labels_path)
+    name = p.parent.stem if p.name == "Info.fcpxml" else p.stem  # an exported folder: they all hold an Info
+    return project.root / "eval" / re.sub(r"[^A-Za-z0-9._-]+", "-", name)
 
 
 def _commit() -> str:
@@ -496,6 +498,11 @@ def compare(base: dict, now: dict) -> tuple[list[str], list[str]]:
 
 def run(project: Project, labels_path: Path, accept: bool = False) -> dict:
     """Score, write the report, compare with the baseline. Returns what the command prints."""
+    if labels_path.is_dir():  # Resolve and Final Cut export a folder, name.fcpxmld/Info.fcpxml
+        inside = labels_path / "Info.fcpxml"
+        if not inside.is_file():
+            raise LabelsError(f"{labels_path.name} is a folder without an Info.fcpxml in it: pick the exported file.")
+        labels_path = inside
     labels = read_labels(labels_path, project)
     if not labels.labels:
         why = ""
@@ -505,6 +512,11 @@ def run(project: Project, labels_path: Path, accept: bool = False) -> dict:
             why = (
                 f" It has {len(labels.ignored)} markers, none named um, dead, cut or keep "
                 f"(first: {labels.ignored[0]!r})."
+            )
+        else:
+            why = (
+                " There are no markers in it at all: Resolve is reported to leave them out of its FCPXML export. "
+                "Final Cut Pro writes them; or tell Claude the clip and time of each one."
             )
         raise LabelsError(f"{Path(labels_path).name} has no labels.{why}")
     clips = sorted({lab.clip for lab in labels.labels})

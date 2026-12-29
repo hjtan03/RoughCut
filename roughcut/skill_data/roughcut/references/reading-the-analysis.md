@@ -69,7 +69,7 @@ The transcript:
 | a lone `you.` / `Thank you.` / `Bye.` in a stretch the sheet shows as silent, often a fraction of a second long | the recogniser guessing at noise, not speech. Leave it out, and do not caption it. The draft treats it as talking: remove those items. |
 | `‖ 1.8s` | a pause. Inside a kept range, pauses of 0.45 s or more are removed by the build. |
 | `♪ 25.0–25.6 loud, no speech (-19 dB)` | laugh, cheer, music, traffic. Kept by the build. Often worth keeping on purpose. |
-| `~ 25.2–25.5 filler?` | a steady voice with no word on it: an "ummm" the transcript left out. The build cuts it inside a tightened range. If the sheet or the context says it is something else (humming, a held note, someone singing), protect it with `"tighten": false` on that item. |
+| `~ 25.2–25.5 filler?` | a steady voice with no word on it: an "ummm" the transcript left out. The build cuts it inside a tightened range. If the sheet or the context says it is something else (humming, a held note, someone singing), protect it with `"tighten": false` on that item. With `audio_fillers` off the line ends `(left in)`: the build will not cut it, trim around it by hand if it should go. |
 | `── shot 1: 0.0–30.0s, still, brightness 127 ──` / `── cut 12.40 · shot 2: … ──` | the first shot of the file / a camera cut inside it. Motion is `still`, `moving` or `fast motion`; brightness is the mean of the picture, 0 (black) to 255. |
 | `(no speech)` | the clip has no words: b-roll |
 

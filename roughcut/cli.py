@@ -187,6 +187,10 @@ def ingest(name: str, force: bool, no_transcribe: bool, no_proxy: bool) -> None:
     failed = do_ingest(proj, force=force, transcribe=not no_transcribe, proxy=not no_proxy, stats=stats)
     for sid, reason in failed.items():
         click.echo(f"skipped {sid} ({proj.source(sid).name}): {reason}")
+    done = stats.get("analysed", 0) + stats.get("cached", 0)
+    if failed and not done:
+        raise click.ClickException(f"None of the {len(failed)} clip(s) could be analysed (reasons above). "
+                                   "Nothing is ready to pack.")
     if failed:
         click.echo(f"{len(failed)} clip(s) could not be analysed and are left out; the rest are ready.")
     took = time.perf_counter() - t0
@@ -429,6 +433,7 @@ def selftest(footage: tuple[Path, ...], from_project: str | None) -> None:
 def clean(everything: bool, show: bool) -> None:
     """Free disk space: preview/reel render caches (and with --all, unused analysis)."""
     import shutil
+    from . import micsync
     from .project import Project
     ws = _ws()
     if show:
@@ -450,7 +455,8 @@ def clean(everything: bool, show: bool) -> None:
         used = set()
         for d in ws.projects_dir.iterdir() if ws.projects_dir.is_dir() else []:
             if (d / "project.json").is_file():
-                used |= {s.key for s in Project.load(ws, d.name).sources}
+                proj = Project.load(ws, d.name)
+                used |= {s.key for s in proj.sources} | micsync.cache_names(proj)
         for d in ws.cache_dir.iterdir():
             if d.is_dir() and d.name not in ("preview_segments", "reel_segments") and d.name not in used:
                 rm(d)
@@ -468,7 +474,12 @@ def process(folder: Path, name: str | None, no_transcribe: bool) -> None:
     ws = _ws()
     pname = name or folder.resolve().name.replace(" ", "-").lower()
     proj = new_project(ws, pname, [folder])
-    do_ingest(proj, transcribe=not no_transcribe)
+    stats: dict = {}
+    failed = do_ingest(proj, transcribe=not no_transcribe, stats=stats)
+    for sid, reason in failed.items():
+        click.echo(f"skipped {sid} ({proj.source(sid).name}): {reason}")
+    if failed and not stats:
+        raise click.ClickException(f"None of the {len(failed)} clip(s) could be analysed (reasons above).")
     proj.plan_file.write_text(json.dumps(do_draft(proj), indent=1, ensure_ascii=False))
     outputs = do_build(proj)
     click.echo(f"done: {outputs['fcpxml']}")

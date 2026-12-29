@@ -56,3 +56,11 @@ def test_parse_time_timecode_needs_rate():
     assert tb.parse_time("00:00:01:15", Fraction(30)) == pytest.approx(1.5)
     with pytest.raises(ValueError):
         tb.parse_time("00:00:01:15")
+
+
+@pytest.mark.parametrize("seconds,expected", [(59.96, "1:00.0"), (119.99, "2:00.0"), (3599.97, "1:00:00.0"),
+                                              (59.94, "0:59.9"), (0.04, "0:00.0"), (32.4, "0:32.4")])
+def test_a_time_just_under_a_minute_never_reads_as_sixty_seconds(seconds, expected):
+    """The seconds were rounded after the minutes were split off: 59.96 printed as "0:60.0"."""
+    from roughcut.timebase import fmt_seconds
+    assert fmt_seconds(seconds) == expected

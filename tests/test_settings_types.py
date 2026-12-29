@@ -79,3 +79,40 @@ def test_default_toml_and_cli_message(tmp_path):
     assert res.exit_code != 0 and "Traceback" not in res.output
     assert 'min_pause must be a number (no quotes), got "0.4"' in res.output
     assert len(res.output.strip().splitlines()) == 1
+
+
+@pytest.mark.parametrize("data, says", [
+    ({"timeline_height": 0}, "timeline_height must be between 16 and 16384, got 0"),        # was: ZeroDivisionError in build
+    ({"sheet_thumb_width": 0}, "sheet_thumb_width must be between 32 and 1920, got 0"),     # was: traceback in pack
+    ({"sheet_columns": 0}, "sheet_columns must be between 1 and 20, got 0"),                # was: range() arg 3 must not be zero
+    ({"ingest_workers": -1}, "ingest_workers must be between 0 and 64, got -1"),            # was: max_workers must be greater than 0
+    ({"render_workers": -1}, "render_workers must be between 0 and 64, got -1"),
+    ({"loudness_max_gain": -6}, "loudness_max_gain must be between 0 and 60, got -6"),      # was: accepted
+    ({"video_encoder": "x265"}, 'video_encoder must be one of auto, libx264, h264_videotoolbox, got "x265"'),
+    ({"min_pause": 0}, "min_pause must be 0.05 or more, got 0"),
+    ({"punch_scale": 0.5}, "punch_scale must be between 1 and 2, got 0.5"),
+    ({"filler_min_confidence": 1.5}, "filler_min_confidence must be between 0 and 1, got 1.5"),
+])
+def test_values_that_cannot_work_are_named(data, says):
+    with pytest.raises(ValueError) as e:
+        Settings.from_dict(data)
+    assert says in str(e.value) and str(e.value).startswith("roughcut.toml: ")
+
+
+def test_every_default_and_every_limit_name_is_valid():
+    from dataclasses import fields
+    from roughcut.config import CHOICES, LIMITS
+    names = {f.name for f in fields(Settings)}
+    assert set(LIMITS) <= names and set(CHOICES) <= names
+    Settings.from_dict({f.name: getattr(Settings(), f.name) for f in fields(Settings)
+                        if getattr(Settings(), f.name) is not None})
+    Settings.from_dict({"ingest_workers": 0, "render_workers": 0, "loudness_max_gain": 0, "pause_keep": 0})
+
+
+def test_a_toml_syntax_error_names_the_file(tmp_path):
+    """A setting written twice gave "Error: Cannot overwrite a value (at end of document)": no file."""
+    from roughcut.config import Workspace
+    (tmp_path / "roughcut.toml").write_text('min_pause = 0.4\nmin_pause = 0.5\n')
+    with pytest.raises(ValueError) as e:
+        Workspace.load(tmp_path)
+    assert str(e.value).startswith("roughcut.toml cannot be read: ") and "Traceback" not in str(e.value)

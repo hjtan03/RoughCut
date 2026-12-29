@@ -1,5 +1,48 @@
 # Changelog
 
+## 2.2.1 (2026-12-29)
+
+**Update if you use `style rm`.** In 2.2.0 and earlier, `roughcut style rm /some/folder` deleted that folder,
+and `style rm ../..` the whole workspace. Numbers are pull requests.
+
+The same plan gives the same cuts as 2.2.0, with one exception: an in point on a word shorter than 0.03 s (#64).
+
+### Safety (#60)
+
+- `style rm` only removes a style reference. `new`, `build --version` and `style` take plain names: no leading
+  dot, no `/`, `\`, `:` or `~`.
+- `clean --all` and `skill install` only delete what RoughCut made. `selftest`, `process` and `build --version`
+  no longer overwrite existing work; `process --force` replaces a plan.json on purpose.
+- Links and ids in a workspace somebody else prepared cannot lead a write out of it.
+- A badly damaged clip, a named pipe or a key typed during ingest no longer hangs it or cuts a clip short.
+- Damaged or wrong project files, sidecars and label styles are one line that names the place.
+- yt-dlp from 2026.6.9 (CVE-2026-50023). Pillow 13 is allowed.
+
+### New
+
+- `roughcut status <project>`: what is analysed, what waits for review, how the last run ended and what to run
+  next. A log file per run in `projects/<name>/logs/` (the last 20 are kept). `-q` hides progress; `-v` shows
+  everything, including the traceback of an error. Errors are one line that says what to do (#62).
+- `roughcut words <project>`: word times for a cut inside a sentence (#64).
+- `check` and report.md warn about what DaVinci Resolve is reported to drop or misread. `eval` takes the folder
+  Resolve and Final Cut export (#65).
+
+### Faster
+
+- Ingest of 4K clips needs half the memory (1.7 GB instead of 3.5 GB). A rebuild of a 150-clip edit takes about
+  15 s instead of 39 s (#63).
+
+### Reports and captions (#66)
+
+- report.md keeps the reason of an item that follows another from the same clip.
+- footage.md lists lines that were said in more than one clip.
+- "20 ,000" in transcripts and captions is "20,000". `"case": "none"` draws a label as typed.
+
+### Code
+
+- Unused functions, copies of helpers and the unused setting `fcpxml_version` are gone; a `roughcut.toml` that
+  still has it loads as before (#61).
+
 ## 2.2.0 (2026-12-28)
 
 Fixes found by reviewing 2.1.0 and by giving a fresh agent nothing but the skill and a 150-clip project

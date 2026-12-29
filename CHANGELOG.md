@@ -1,5 +1,51 @@
 # Changelog
 
+## 2.2.0 (2026-12-28)
+
+Fixes found by reviewing 2.1.0 and by giving a fresh agent nothing but the skill and a 150-clip project
+to edit. Numbers are pull requests.
+
+After updating, run `roughcut ingest <project>` once on projects you already have (#35).
+
+### What an edit looks like now
+
+- An in or out point 0.01 to 0.03 s inside a word's edge no longer cuts into the word (#53).
+- A transcript line with no voice at all under it is dropped, however confident ("you." in a silent
+  shot). Every line left out of a transcript, for whatever reason, is listed in footage.md with its time,
+  text and reason, and in report.md when it sits inside the edit (#49).
+- A spoken caption line never runs across two plan items (#47).
+- A run of exactly the minimum length counts wherever it starts (#51).
+- A clip is flagged for loudness only when it lands more than 0.5 dB off the target (#48).
+
+### Ingest and the cache
+
+- Clip lengths and frame rates stored by an older version are read again (#35).
+- A transcript is current only when it was made with these settings (#37); picture quality is measured
+  again when the proxy changes size (#41).
+- A misspelt `transcriber` or a full disk stops ingest with one message and exit code 1, instead of one
+  warning per clip and "Done" (#39).
+- An ingest with nothing to do no longer measures every clip again (#42).
+- A separate mic is lined up only when something will be transcribed, and `clean --all` keeps its
+  files (#43).
+
+### Commands and reports
+
+- `frames --at` takes the times `where` takes and keeps the cut sheets; new: `frames --labels`. `where`
+  past the end exits 1 (#46).
+- Taste rules that set a setting now also apply to `eval`, the draft and the b-roll list (#36).
+- Setting values are checked, not only their types, and a TOML syntax error names the file (#45).
+- footage.md marks a wordless hum as cut only when the build cuts it (#44).
+- `doctor` reports the encoders really used, whether the speech model is on disk, and the filler and mic
+  settings (#32). The encoder list is asked for once (#33).
+- A clip that ingest skipped no longer breaks `build` through the left-out reel (#34).
+- 59.96 s is printed as 1:00.0, not 0:60.0 (#52).
+
+### Documentation and tests
+
+- The skill covers the gaps the fresh agent hit: cuts inside a sentence, what the QA sheets show, every
+  section of report.md (#40).
+- 130 tests pin the frame, snap and tighten rules (#50).
+
 ## 2.1.0 (2026-12-25)
 
 Everything merged since 2.0.0. Numbers are pull requests.

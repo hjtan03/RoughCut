@@ -118,7 +118,7 @@ def test_transcript_survives_a_run_that_failed_after_transcribing(ws, monkeypatc
     def broken(*a, **k):
         raise RuntimeError("picture stage blew up")
     monkeypatch.setattr(analyze.shots_mod, "analyze_picture", broken)
-    out = rc("ingest", "trip")
+    out = rc("ingest", "trip", ok=False)                           # the only clip failed: nothing is ready
     assert "skipped C001" in out and "picture stage blew up" in out
     assert calls == [1]
     assert not (_cache(root) / "analysis.json").exists()          # the clip was never finished
@@ -142,7 +142,7 @@ def test_transcript_made_with_other_settings_is_not_kept(ws, monkeypatch):
     def broken(*a, **k):
         raise RuntimeError("stop here")
     monkeypatch.setattr(analyze.shots_mod, "analyze_picture", broken)
-    rc("ingest", "trip")
+    rc("ingest", "trip", ok=False)
     monkeypatch.undo()
     t = _cache(root) / "transcript.json"
     d = json.loads(t.read_text())
@@ -154,6 +154,56 @@ def test_transcript_made_with_other_settings_is_not_kept(ws, monkeypatch):
     monkeypatch.setattr(analyze.tr, "transcribe", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
     rc("ingest", "trip")
     assert calls == [1]
+
+
+@needs_ffmpeg
+def test_transcript_from_a_stopped_run_with_other_settings_is_redone_when_the_setting_goes_back(ws, monkeypatch):
+    """Language set wrong, ingest stopped after the clip was transcribed, language put back: the
+    clip's analysis.json still named the old setting, which matched again, so the transcript made in
+    the wrong language was taken as current and never redone."""
+    root, rc = ws
+    rc("ingest", "trip")                                           # finished once with the default language
+    toml = root / "roughcut.toml"
+    right = toml.read_text()
+    toml.write_text(right + '\nwhisper_language = "ja"\n')
+
+    def stopped(*a, **k):
+        raise RuntimeError("stopped after transcribing")
+    monkeypatch.setattr(analyze, "finalize", stopped)
+    cwd = os.getcwd()
+    os.chdir(root)
+    try:                                                           # whether a run that finished no clip
+        res = CliRunner().invoke(main, ["ingest", "trip"])         # exits 0 or 1 is not this test's business
+    finally:
+        os.chdir(cwd)
+    assert "skipped C001" in res.output
+    monkeypatch.undo()
+    t = _cache(root) / "transcript.json"
+    assert json.loads(t.read_text())["params"]["lang"] == "ja"     # what the stopped run left behind
+
+    toml.write_text(right)
+    calls = []
+    real = analyze.tr.transcribe
+    monkeypatch.setattr(analyze.tr, "transcribe", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
+    rc("ingest", "trip")
+    assert calls == [1]
+    assert json.loads(t.read_text())["params"]["lang"] != "ja"
+    rc("ingest", "trip")                                           # and now it is settled
+    assert calls == [1]
+
+
+@needs_ffmpeg
+def test_a_transcript_from_before_params_were_stored_is_still_kept(ws, monkeypatch):
+    root, rc = ws
+    rc("ingest", "trip")
+    t = _cache(root) / "transcript.json"
+    d = json.loads(t.read_text())
+    del d["params"]                                                # as an older RoughCut wrote it
+    t.write_text(json.dumps(d))
+    calls = []
+    monkeypatch.setattr(analyze.tr, "transcribe", lambda *a, **k: calls.append(1))
+    rc("ingest", "trip")
+    assert calls == []
 
 
 @needs_ffmpeg

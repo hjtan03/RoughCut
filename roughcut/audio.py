@@ -174,7 +174,9 @@ def intervals(mask: np.ndarray, min_len_s: float = 0.0, merge_gap_s: float = 0.0
             merged[-1] = (merged[-1][0], e)
         else:
             merged.append((s, e))
-    return [(round(s, 2), round(e, 2)) for s, e in merged if e - s >= min_len_s]
+    # 1e-9: the times are products of 0.01, so a run exactly `min_len_s` long can come out a hair
+    # under it depending on where it starts.
+    return [(round(s, 2), round(e, 2)) for s, e in merged if e - s >= min_len_s - 1e-9]
 
 
 def loud_events(feat: AudioFeatures, word_spans: list[tuple[float, float]]) -> list[tuple[float, float, float]]:

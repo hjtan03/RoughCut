@@ -45,6 +45,43 @@ DEFAULT_FILLERS = ("um", "umm", "uh", "uhh", "uhm", "erm", "er", "hmm", "mm", "m
 DISFLUENCY_PROMPT = "Umm, so, uh, I was like, hmm... okay, um, let's go. Uh, yeah."
 
 
+# Values a number may take: (lowest, highest), None = no limit on that side. Only what would crash,
+# divide by zero or mean nothing is shut out; these are not recommendations.
+LIMITS: dict[str, tuple[float | None, float | None]] = {
+    "timeline_width": (16, 16384), "timeline_height": (16, 16384),
+    "min_pause": (0.05, None), "pause_keep": (0, None), "lead_in": (0, None), "tail_out": (0, None),
+    "snap_window": (0, None), "min_piece": (0, None), "min_shot": (0, None), "sliver": (0, None),
+    "filler_min_confidence": (0, 1),
+    "loudness_target": (-70, 0), "loudness_max_gain": (0, 60), "loudness_peak_ceiling": (-20, 0),
+    "punch_scale": (1, 2),
+    "retake_similarity": (0, 1), "retake_window_s": (0, None), "retake_lookahead": (1, None),
+    "scene_gap_minutes": (0.1, None), "scene_distance_m": (1, None),
+    "render_workers": (0, 64), "ingest_workers": (0, 64),
+    "broll_max": (0.1, None), "broll_min": (0.1, None), "dark_luma": (0, 255),
+    "cut_threshold": (0.01, 2),
+    "sheet_columns": (1, 20), "sheet_rows": (1, 20), "sheet_thumb_width": (32, 1920),
+    "proxy_height": (90, 2160),
+    "captions_max_words": (1, 50), "captions_max_seconds": (0.2, None),
+}
+# Text settings with a fixed set of values. (`transcriber` is checked when it is used, with advice
+# on what to install.)
+CHOICES: dict[str, tuple[str, ...]] = {
+    "video_encoder": ("auto", "libx264", "h264_videotoolbox"),
+}
+
+
+def _in_range(name: str, value: Any) -> None:
+    if name in CHOICES and value not in CHOICES[name]:
+        raise ValueError(f"{name} must be one of {', '.join(CHOICES[name])}, got \"{value}\"")
+    if name not in LIMITS:
+        return
+    lo, hi = LIMITS[name]
+    if (lo is not None and value < lo) or (hi is not None and value > hi):
+        want = f"between {lo:g} and {hi:g}" if lo is not None and hi is not None else \
+            (f"{lo:g} or more" if lo is not None else f"{hi:g} or less")
+        raise ValueError(f"{name} must be {want}, got {value:g}")
+
+
 def _coerce(name: str, kind: str, value: Any) -> Any:
     """Check one setting against the type of its field, so a wrong type is one clear line when the
     workspace loads and not a traceback deep inside a build. TOML has real types: `30` is a number
@@ -164,6 +201,7 @@ class Settings:
         for name, value in data.items():
             try:
                 clean[name] = _coerce(name, kinds[name], value)
+                _in_range(name, clean[name])
             except ValueError as e:
                 problems.append(str(e))
         if problems:
@@ -258,8 +296,14 @@ class Workspace:
         cfg = root / CONFIG_NAME
         data: dict[str, Any] = {}
         if cfg.is_file():
-            with open(cfg, "rb") as f:
-                data = tomllib.load(f)
+            try:
+                with open(cfg, "rb") as f:
+                    data = tomllib.load(f)
+            except tomllib.TOMLDecodeError as e:
+                # The parser's message alone ("Cannot overwrite a value (at line 12, column 1)") does
+                # not say which file.
+                raise ValueError(f"{CONFIG_NAME} cannot be read: {e}. Check that line; a setting written "
+                                 "twice and text without quotes are the usual causes.") from None
         return cls(root=root.resolve(), settings=Settings.from_dict(data))
 
     @classmethod

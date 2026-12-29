@@ -40,6 +40,29 @@ def filler_check_lines(tl: Timeline) -> list[str]:
             *[row for _f, row in sorted(rows)], ""]
 
 
+def left_out_lines(tl: Timeline) -> list[str]:
+    """Transcript lines dropped as silence that the edit touched, so real speech can be caught here."""
+    if not tl.left_out_lines:
+        return []
+    rows = []
+    for d in tl.left_out_lines:
+        frames = [p.tl_start + max(0, min(p.tl_dur - 1, round((d.start - p.src_in) * float(tl.rate))))
+                  for p in tl.pieces if p.clip == d.clip and p.src_in < d.end and d.start < p.src_out]
+        frames = frames or cut_frames(tl, d.clip, d.start, d.end)
+        if not frames:      # inside a longer cut: the piece that picks up after it
+            frames = [p.tl_start for p in tl.pieces if p.clip == d.clip and p.src_in >= d.end][:1]
+        at = ", ".join(_tc(tl, f) for f in sorted(frames)) or "(not in the edit)"
+        said = d.text.replace("|", "\\|")
+        rows.append((min(frames, default=1 << 60),
+                     f"| {d.clip} | {d.start:.2f}–{d.end:.2f}s | “{said}” | {d.reason} | {d.fate} | {at} |"))
+    return ["## Lines left out of the transcript", "",
+            "The recogniser wrote these inside ranges this edit uses, but they were dropped (see why). The edit "
+            "treated them as silence: no caption, and tightening may have cut them. If one was really said, "
+            "listen at the time given and ask for it back by clip + time.", "",
+            "| clip | source time | text | why dropped | in the edit | look at |", "|---|---|---|---|---|---|",
+            *[row for _f, row in sorted(rows)], ""]
+
+
 def filler_lines(tl: Timeline) -> list[str]:
     """Every filler that was cut, with where it was in the clip and where the cut is in the edit,
     so each one can be checked in the preview or brought back by clip + time."""
@@ -172,6 +195,7 @@ def write_report(project, tl: Timeline, path: Path, outputs: dict[str, Path | No
               ", ".join(f"{k} {v:.1f}s" for k, v in sorted(by_reason.items(), key=lambda kv: -kv[1])), ""]
         L += filler_lines(tl)
     L += filler_check_lines(tl)
+    L += left_out_lines(tl)
 
     if unused:
         total = sum(b - a for _, a, b in unused)
@@ -181,6 +205,13 @@ def write_report(project, tl: Timeline, path: Path, outputs: dict[str, Path | No
             L.append(f"- {src.id} {a:.1f}–{b:.1f}s ({b - a:.1f}s)")
         if len(unused) > 80:
             L.append(f"- … and {len(unused) - 80} more")
+        L.append("")
+    from .deliver import unusable_sources
+    unusable = unusable_sources(project)
+    if unusable:
+        L += ["## Not in the edit or the reel", "",
+              "These clips could not be used at all, so they are not in the left-out reel either.", ""]
+        L += [f"- {src.id} ({src.name}): {why}" for src, why in unusable]
         L.append("")
     path.write_text("\n".join(L))
     return path

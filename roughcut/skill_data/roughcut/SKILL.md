@@ -68,7 +68,8 @@ anything else.
    not a cut to length (half an hour for a six-minute vlog is normal), it only finds retakes inside
    one clip, it puts each place label on the scene's first item (move it to the establishing shot),
    and it sets `"captions": "none"` (ask, or keep that default). Writing a long plan with a small
-   script is fine. For a cut inside a sentence see "Cutting inside a sentence" in
+   script is fine. For a cut inside a sentence use `roughcut words <name> --find "the words"`: it prints
+   the item to paste; see "Cutting inside a sentence" in
    [references/reading-the-analysis.md](references/reading-the-analysis.md). A draft label that still reads
    `Scene 3` or `Scene 3, 35.66N 139.70E` must be renamed or removed before a build goes to the user. Follow [references/editing-craft.md](references/editing-craft.md) and the taste.
 7. **Check loop.** `roughcut check <name>` until there are no errors; read every warning and either

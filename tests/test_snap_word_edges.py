@@ -33,3 +33,13 @@ def test_out_point_just_before_a_word_end_never_cuts_into_the_word(fake, tout):
     # For 3.38 and 3.39 the piece ended at about 3.2 s, inside "charlie".
     assert p.src_out >= 3.4 - 1 / 29.97, f"out {tout} moved to {p.src_out:.3f}s, inside “charlie” (2.82–3.40)"
     assert [w.text for w in p.words][-1] == "charlie"
+
+
+@pytest.mark.parametrize("length", [0.02, 0.03, 0.04])
+def test_a_word_shorter_than_the_edge_tolerance_is_kept_whole(fake, length):
+    """The recogniser sometimes gives a word 20 ms. Asked for by its own times, it was cut off: the
+    in point was taken for the word's end, and the out point for its start."""
+    fake.add("C001", 10.0, words_from([(1.0, 1.4, "that"), (2.0, 2.0 + length, "guy"), (2.6, 3.0, "was")]))
+    for tin, tout in ((2.0, 3.0), (1.0, 2.0 + length)):
+        pieces = fake.builder({"items": [{"clip": "C001", "in": tin, "out": tout, "tighten": False}]}).build().pieces
+        assert pieces[0].src_in <= tin + 0.02 and pieces[-1].src_out >= tout - 0.02

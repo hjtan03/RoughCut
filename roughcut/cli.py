@@ -62,7 +62,7 @@ def _start_log(proj) -> None:
 
 
 # Commands that only look something up: they get a log file only when they fail.
-_LOOKUPS = {"status", "where", "scenes", "mics", "check"}
+_LOOKUPS = {"status", "where", "words", "scenes", "mics", "check"}
 
 
 class _Group(click.Group):
@@ -326,6 +326,33 @@ def status(name: str) -> None:
     from .status import lines
 
     for line in lines(_proj(name)):
+        click.echo(line)
+
+
+@main.command()
+@click.argument("name")
+@click.argument("clip", required=False)
+@click.argument("span", required=False, metavar="[FROM-TO]")
+@click.option("--find", "text", help='Find where something is said, e.g. --find "best tofu ever".')
+def words(name: str, clip: str | None, span: str | None, text: str | None) -> None:
+    """Word-by-word times, for a cut inside a sentence.
+
+    With CLIP: every word with the `in` and `out` to put in plan.json; FROM-TO (8-17, 1:02-1:10)
+    limits it to a part of the clip. With --find: the plan item for exactly those words, in CLIP or
+    in every clip, and what a build makes of it."""
+    from . import words as words_mod
+
+    if not clip and not text:
+        raise click.UsageError("Say which clip (C001), or what to look for with --find.")
+    if span and text:
+        raise click.UsageError("Use either a FROM-TO range or --find, not both.")
+    proj = _proj(name, need_clips=True)
+    sources = [proj.source(clip)] if clip else proj.sources
+    if text:
+        lines = words_mod.find_lines(proj, sources, text)
+    else:
+        lines = words_mod.table(proj, sources[0], words_mod.parse_range(span) if span else None)
+    for line in lines:
         click.echo(line)
 
 

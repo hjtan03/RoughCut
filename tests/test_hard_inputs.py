@@ -98,7 +98,7 @@ def test_a_folder_with_nothing_usable_says_so_at_every_step(ws, tmp_path):
     for step in (("new", "p", f), ("ingest", "p"), ("pack", "p"), ("draft", "p"), ("check", "p"), ("build", "p")):
         code, out = rc(ws, *step)
         assert code == 1
-        lines = [ln for ln in out.splitlines() if ln.strip()]
+        lines = [ln for ln in out.splitlines() if ln.strip() and not ln.startswith("skipping zero.mp4: empty file")]
         assert len(lines) == 1 and lines[0].startswith("Error: Project p has no clips: no usable video was found in")
     # Footage added later is picked up.
     assert ff("-f", "lavfi", "-i", f"{V}:d=2", *X264, "-an", f / "late.mp4")

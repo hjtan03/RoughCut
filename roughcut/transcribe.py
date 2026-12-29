@@ -15,6 +15,8 @@ import json
 import logging
 import platform
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -202,12 +204,37 @@ def _note_non_speech(t: Transcript, words: list[tuple[str, float, float]]) -> No
 _FW_CACHE: dict = {}
 
 
+@contextmanager
+def _quiet_load(backend: str, model: str) -> Iterator[None]:
+    """No download bars while a model that is already on this machine is opened: Hugging Face draws
+    them even when there is nothing to fetch. A real first download (1.6 GB) still shows its progress."""
+    from .doctor import model_cached
+
+    if not model_cached(backend, model)[1]:
+        log.info("downloading the Whisper model %s (once)", model)
+        yield
+        return
+    try:
+        from huggingface_hub.utils import are_progress_bars_disabled, disable_progress_bars, enable_progress_bars
+    except ImportError:
+        yield
+        return
+    was_off = are_progress_bars_disabled()
+    disable_progress_bars()
+    try:
+        yield
+    finally:
+        if not was_off:
+            enable_progress_bars()
+
+
 def _fw_model(name: str, device: str, compute: str):
     from faster_whisper import WhisperModel
 
     key = (name, device, compute)
     if key not in _FW_CACHE:
-        _FW_CACHE[key] = WhisperModel(name, device=device, compute_type=compute)
+        with _quiet_load("faster-whisper", name):
+            _FW_CACHE[key] = WhisperModel(name, device=device, compute_type=compute)
     return _FW_CACHE[key]
 
 
@@ -217,14 +244,15 @@ def _mlx(wav: Path, settings: Settings) -> Transcript:
     repo = settings.whisper_model
     if "/" not in repo:
         repo = f"mlx-community/whisper-{repo}"
-    result = mlx_whisper.transcribe(
-        str(wav),
-        path_or_hf_repo=repo,
-        word_timestamps=True,
-        language=settings.whisper_language,
-        initial_prompt=_prompt(settings),
-        condition_on_previous_text=False,
-    )
+    with _quiet_load("mlx", repo):
+        result = mlx_whisper.transcribe(
+            str(wav),
+            path_or_hf_repo=repo,
+            word_timestamps=True,
+            language=settings.whisper_language,
+            initial_prompt=_prompt(settings),
+            condition_on_previous_text=False,
+        )
     t = Transcript(language=result.get("language"), backend="mlx", model=repo)
     for seg in result.get("segments", []):
         if seg.get("no_speech_prob", 0) > 0.7 and seg.get("avg_logprob", 0) < -0.8:

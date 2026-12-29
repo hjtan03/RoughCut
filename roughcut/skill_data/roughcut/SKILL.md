@@ -25,6 +25,12 @@ drawn in a fallback font: tell the user, because the look will differ). If the s
 is not the skill of this roughcut version, these instructions are out of date: tell the user, run
 `roughcut skill install`, and read them again.
 
+Coming back to a project, or unsure what is done: `roughcut status <name>` says which clips are
+analysed or skipped, whether the last build matches plan.json, what is waiting for a person to look
+at, and the command to run next. An error is one line that says what to do; when it ends with
+`Details: …/logs/….log`, or `status` names a log under "what went wrong", read that file before trying
+anything else.
+
 ## Workflow for a new vlog
 
 1. **Taste first.** Run `roughcut taste show`. Read every reference `notes.md` it lists. If the user

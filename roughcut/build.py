@@ -596,10 +596,10 @@ class Builder:
                 # walk may stop inside the filler itself, whether it was heard or transcribed. A
                 # filler joined to its neighbour with no silence would otherwise be left half in
                 # (or, when the two walks cross inside it, not cut at all).
-                first, last = fillers_in_gap[0][0], fillers_in_gap[-1][1]
-                joined0, joined1 = g0 > max(w0.end, first), g1 < min(w1.start, last)
-                g0 = min(g0, max(w0.end, first))
-                g1 = max(g1, min(w1.start, last))
+                f0, f1 = fillers_in_gap[0][0], fillers_in_gap[-1][1]
+                joined0, joined1 = g0 > max(w0.end, f0), g1 < min(w1.start, f1)
+                g0 = min(g0, max(w0.end, f0))
+                g1 = max(g1, min(w1.start, f1))
             if g1 <= g0:
                 continue
             gap = g1 - g0

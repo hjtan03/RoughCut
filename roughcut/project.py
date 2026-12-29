@@ -123,9 +123,7 @@ class Project:
             "order": self.order,
             "sources": [{"id": s.id, "path": s.path, "info": s.info.to_dict()} for s in self.sources],
         }
-        tmp = self.file.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=1))
-        tmp.replace(self.file)
+        cachefile.write_text(self.file, json.dumps(data, indent=1))
 
     @classmethod
     def load(cls, ws: Workspace, name: str) -> Project:

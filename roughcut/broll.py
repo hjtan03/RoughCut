@@ -24,7 +24,6 @@ class Candidate:
     shot: Shot
     start: float  # the free stretch
     end: float
-    in_talking_shot: bool
     best: quality.Score | None  # None: no picture measurements (file could not be decoded)
 
     @property
@@ -74,7 +73,7 @@ def candidates(project: Project, src: Source, a: Analysis, q: quality.Quality | 
                 best = quality.best_window(
                     q, f0, f1, longest=s.broll_max, shortest=max(1.0, min(s.broll_min, s.broll_max))
                 )
-            out.append(Candidate(src.id, shot, f0, f1, bool(talk), best))
+            out.append(Candidate(src.id, shot, f0, f1, best))
     return out
 
 

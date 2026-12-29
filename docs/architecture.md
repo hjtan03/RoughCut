@@ -138,7 +138,6 @@ decides what gets cut must read settings through that function.
 |---|---|---|---|---|
 | `timeline_fps` | `"auto"` | build | timeline frame rate; auto = the one most of the edit was shot at | build |
 | `timeline_width`, `timeline_height` | 1920, 1080 | build | timeline size | build |
-| `fcpxml_version` | `"1.9"` | – | not used: 1.9 is always written | – |
 | `transcriber` | `"auto"` | transcribe | `mlx`, `faster-whisper`, `sidecar`, `none`, or auto | ingest |
 | `whisper_model`, `whisper_language` | `large-v3-turbo`, detect | transcribe | which model; a language code such as `"en"` | ingest |
 | `whisper_device`, `whisper_compute_type` | `"auto"`, `"int8"` | transcribe | faster-whisper only: where and how it computes | next new transcript |

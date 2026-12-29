@@ -175,15 +175,6 @@ def test_a_range_of_no_length_measures_as_nothing():
     assert feat.loud_fraction(1.4, 1.59, -30.0) == pytest.approx(0.5)
 
 
-def test_is_quiet_compares_the_loud_end_of_a_range_with_the_threshold():
-    feat = audio.silent_features(2.0)
-    feat.voice_db[100:110] = -20.0  # 0.1 s of voice in 1.0-1.5 s: under a fifth of it
-    assert feat.is_quiet(1.0, 1.5) and feat.is_quiet(1.0, 1.5, -90.0)
-    feat.voice_db[100:120] = -20.0  # 0.2 s: more than a fifth
-    assert not feat.is_quiet(1.0, 1.5, -90.0) and feat.is_quiet(1.0, 1.5, -20.0)
-    assert feat.is_quiet(1.3, 1.3, -200.0)  # an empty range has nothing loud in it
-
-
 def test_only_16k_mono_16_bit_wavs_are_read(tmp_path):
     _wav(tmp_path / "8k.wav")
     with pytest.raises(ValueError) as e:

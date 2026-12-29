@@ -370,10 +370,6 @@ def _reel_segment(src, video: Path, a: float, b: float, width: int, height: int,
         widest = max(texts, key=len)
         for k, text in enumerate(texts):
             _text_png(text, td / f"c{k:05d}.png", height // 22, (255, 255, 255, 255), (0, 0, 0, 160), canvas=widest)
-        # The base is cut to exactly n frames first; both overlays end with it (shortest=1), so the
-        # looping header / counter images can never extend the segment past the footage.
-        # The footage is cut to exactly n frames, and both overlays end with it (shortest=1): overlay
-        # otherwise runs until its longest input ends.
         # The label inputs deliberately outlast the footage and the result is cut to exactly n frames at
         # the very end. (Ending an overlay on its shortest input drops the last frame or two.)
         fc = (

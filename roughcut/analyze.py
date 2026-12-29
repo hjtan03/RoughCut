@@ -306,10 +306,7 @@ def _proxy_height(cache: SourceCache) -> int | None:
 
 
 def _note_proxy_height(cache: SourceCache, height: int) -> None:
-    note = cache.p("proxy.json")
-    tmp = note.with_suffix(".part")
-    tmp.write_text(json.dumps({"height": height}))
-    tmp.replace(note)
+    cachefile.write_json(cache.p("proxy.json"), {"height": height})
 
 
 def _read_transcript(tjson: Path) -> tuple[tr.Transcript, dict[str, Any] | None] | None:
@@ -433,22 +430,6 @@ def up_to_date(project: Project, src: Source, old: dict[str, Any]) -> bool:
         return False
     parts = [cache.p(n) for n in ("audio16k.wav", "audio.npz", "transcript.json", "shots.json", "picture.npz")]
     return all(p.stat().st_mtime_ns <= done for p in parts if p.is_file())
-
-
-def ingest_source(
-    project: Project, src: Source, *, force: bool = False, transcribe: bool = True, proxy: bool = True
-) -> Analysis:
-    """All stages for one source, in order (see pipeline.ingest for the parallel version)."""
-    old = _old_meta(SourceCache(project, src), force)
-    params = dict(old.get("params", {}))
-    feat = stage_audio(project, src, force)
-    transcript, tp = stage_transcript(project, src, feat, params, force, transcribe)
-    shots, pp = stage_picture(project, src, old, force, proxy)
-    if tp is not None:
-        params["transcript"] = tp
-    if pp is not None:
-        params["picture"] = pp
-    return finalize(project, src, feat, transcript, shots, params)
 
 
 def load_analysis(project: Project, src: Source) -> Analysis:

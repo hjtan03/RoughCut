@@ -84,10 +84,6 @@ def fcp_time(seconds: Fraction) -> str:
     return f"{seconds.numerator}/{seconds.denominator}s"
 
 
-def frame_duration(rate: Fraction) -> Fraction:
-    return 1 / rate
-
-
 _TC_RE = re.compile(r"^(\d{1,2})[:;.](\d{2})[:;.](\d{2})([:;.,])(\d{2,3})$")
 
 

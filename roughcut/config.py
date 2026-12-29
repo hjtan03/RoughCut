@@ -155,13 +155,17 @@ def _coerce(name: str, kind: str, value: Any) -> Any:
     return value
 
 
+# Settings that no longer exist. A roughcut.toml that still has one loads as before; the value did
+# nothing (`fcpxml_version` was never read: the timeline is always FCPXML 1.9).
+RETIRED = {"fcpxml_version"}
+
+
 @dataclass
 class Settings:
     # --- timeline ---
     timeline_fps: str = "auto"  # "auto" = most common source rate, or e.g. "30", "29.97", "24"
     timeline_width: int = 1920
     timeline_height: int = 1080
-    fcpxml_version: str = "1.9"
 
     # --- transcription ---
     transcriber: str = "auto"  # auto | mlx | faster-whisper | sidecar | none
@@ -226,6 +230,7 @@ class Settings:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Settings:
+        data = {k: v for k, v in data.items() if k not in RETIRED}
         valid = {f.name for f in fields(cls)}
         unknown = sorted(set(data) - valid)
         if unknown:

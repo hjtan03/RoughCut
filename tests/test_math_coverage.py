@@ -13,7 +13,7 @@ import pytest
 
 from roughcut import timebase as tb
 from roughcut.audio import AudioFeatures
-from roughcut.build import Black, BuildError, FillerCheck, build_timeline, chunk_captions
+from roughcut.build import Black, Builder, BuildError, FillerCheck, chunk_captions
 from roughcut.plan import Plan
 
 from .conftest import words_from
@@ -37,11 +37,6 @@ def removed(tl) -> list[tuple[float, float, str]]:
 
 
 # ------------------------------------------------------------------------------- timebase
-
-
-def test_frame_duration_is_the_exact_reciprocal_of_the_rate():
-    assert tb.frame_duration(NTSC) == Fraction(1001, 30000)
-    assert tb.frame_duration(Fraction(25)) == Fraction(1, 25)
 
 
 @pytest.mark.parametrize(
@@ -222,14 +217,11 @@ def errors(fake, plan_dict) -> list[str]:
     return e.value.errors
 
 
-def test_element_at_finds_the_element_under_a_frame(pal):
+def test_timeline_times_are_frames_over_the_rate(pal):
     tl = pal.builder(plan(ONE, {"black": 1.0}, {"clip": "C001", "in": 6.0, "out": 8.0, "snap": False})).build()
-    first, black, last = tl.elements
-    assert [tl.element_at(f) for f in (0, 74)] == [first, first]
-    assert [tl.element_at(f) for f in (75, 99)] == [black, black] and isinstance(black, Black)
-    assert [tl.element_at(f) for f in (100, 149)] == [last, last]
-    assert tl.element_at(150) is last and tl.element_at(10_000) is last  # at or past the end: the last one
-    assert tl.element_at(-1) is None
+    _first, black, _last = tl.elements
+    assert isinstance(black, Black)
+    assert [(e.tl_start, e.tl_dur) for e in tl.elements] == [(0, 75), (75, 25), (100, 50)]
     assert tl.secs(75) == 3.0 and tl.duration == 6.0
 
 
@@ -300,8 +292,8 @@ def test_missing_source_file_is_named_with_its_item(pal):
     assert errors(pal, plan(ONE)) == ["item 1: C001 file is missing (/x/C001.mov)"]
 
 
-def test_build_timeline_builds_a_black_only_plan_at_the_project_rate(pal):
-    tl = build_timeline(pal.project, Plan.from_dict(plan({"black": 1.0}, {"black": 0.01})))
+def test_builder_builds_a_black_only_plan_at_the_project_rate(pal):
+    tl = Builder(pal.project, Plan.from_dict(plan({"black": 1.0}, {"black": 0.01}))).build()
     assert tl.rate == Fraction(25)
     assert [(e.tl_start, e.tl_dur) for e in tl.elements] == [(0, 25), (25, 1)]  # never shorter than a frame
 

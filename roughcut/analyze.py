@@ -203,7 +203,10 @@ def stage_transcript(project: Project, src: Source, feat: audio_mod.AudioFeature
     if cached:
         transcript, made_with = cached
         recorded = old_params.get("transcript") == want
-        if recorded or made_with == want:
+        # What the transcript says it was made with decides. analysis.json only speaks for transcripts
+        # written before they carried that: it can be a run behind (see below), and then it would
+        # vouch for a transcript made with other settings by a run that stopped half way.
+        if made_with == want if made_with is not None else recorded:
             if transcript.refit < tr.REFIT_VERSION:
                 # Transcribed before word times were re-fitted to the audio: do that now, no re-transcription.
                 _refit(src, transcript, feat)
@@ -415,14 +418,23 @@ def load_quality(project: Project, src: Source, force: bool = False) -> "quality
     cache = SourceCache(project, src)
     f = cache.p("quality.npz")
     q = None if force else (quality_mod.load(f) if f.is_file() else None)
-    if q is not None:
-        return q
     video = cache.proxy or Path(src.path)
+    # Sharpness depends on the size of the picture it is measured on, so scores from a 540p proxy and
+    # from a 360p one (or from the original) cannot be ranked against each other. Remember which
+    # picture was measured and measure again when that is no longer the one in use.
+    height = _proxy_height(cache) if cache.proxy else None
+    basis = "original" if not cache.proxy else (f"proxy {height}" if height else "")
+    if q is not None and not q.basis and basis:
+        q.basis = basis                 # measured before this was recorded: taken to be today's picture
+        quality_mod.save(q, f)
+    if q is not None and (q.basis == basis or not basis):
+        return q
     if not src.info.has_video or not video.is_file():
         return quality_mod.empty()
     try:
         log.info("  %s: scoring picture quality", src.id)
         q = quality_mod.measure(video)
+        q.basis = basis
     except (RuntimeError, OSError) as e:
         log.warning("  %s: picture quality not measured (%s)", src.id, str(e).strip().splitlines()[-1][:120])
         return quality_mod.empty()

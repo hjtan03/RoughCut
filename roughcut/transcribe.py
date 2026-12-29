@@ -71,6 +71,30 @@ def pick_backend(settings: Settings) -> str:
     return "missing"
 
 
+BACKENDS = {"mlx": "mlx_whisper", "faster-whisper": "faster_whisper", "sidecar": None, "none": None}
+
+
+def check_backend(settings: Settings) -> str:
+    """The backend that will transcribe, or TranscriberUnavailable with what to do about it. Asked
+    once before any clip is touched: a wrong name or a missing package is not one clip's problem."""
+    backend = pick_backend(settings)
+    if backend == "missing":
+        raise TranscriberUnavailable(
+            "No transcription backend installed. On Apple Silicon: `pip install 'roughcut[mlx]'`; "
+            "otherwise `pip install 'roughcut[whisper]'`. Or run with --no-transcribe.")
+    if backend not in BACKENDS:
+        raise TranscriberUnavailable(
+            f'transcriber = "{backend}" in roughcut.toml is not a transcriber. Use one of: auto, '
+            + ", ".join(BACKENDS) + ".")
+    module = BACKENDS[backend]
+    if module and not _importable(module):
+        extra = "mlx" if backend == "mlx" else "whisper"
+        raise TranscriberUnavailable(
+            f'transcriber = "{backend}" in roughcut.toml, but {module} is not installed: '
+            f"`pip install 'roughcut[{extra}]'`, or set transcriber = \"auto\".")
+    return backend
+
+
 def _importable(mod: str) -> bool:
     import importlib.util
     return importlib.util.find_spec(mod) is not None

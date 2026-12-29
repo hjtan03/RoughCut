@@ -10,6 +10,7 @@ analysis cache. Footage can live anywhere; projects point at it.
       projects/     <project>/project.json, plan.json, analysis/, out/
       .cache/       per-source analysis keyed by file identity
 """
+
 from __future__ import annotations
 
 import sys
@@ -29,8 +30,17 @@ CONFIG_NAME = "roughcut.toml"
 VIDEO_EXTENSIONS = (".mp4", ".mov", ".m4v", ".mxf", ".mts", ".m2ts", ".avi", ".mkv", ".insv", ".360")
 # Folders that hold derived media, never original footage.
 SKIP_DIR_NAMES = {
-    "cacheclip", "proxymedia", "optimizedmedia", ".gallery", "render cache", "renders",
-    "__macosx", ".cache", "roughcut-out", "out", "analysis",
+    "cacheclip",
+    "proxymedia",
+    "optimizedmedia",
+    ".gallery",
+    "render cache",
+    "renders",
+    "__macosx",
+    ".cache",
+    "roughcut-out",
+    "out",
+    "analysis",
 }
 # GoPro/DJI low-res sidecars and thumbnails are not footage.
 SKIP_EXTENSIONS = {".lrv", ".thm", ".lrf"}
@@ -48,20 +58,38 @@ DISFLUENCY_PROMPT = "Umm, so, uh, I was like, hmm... okay, um, let's go. Uh, yea
 # Values a number may take: (lowest, highest), None = no limit on that side. Only what would crash,
 # divide by zero or mean nothing is shut out; these are not recommendations.
 LIMITS: dict[str, tuple[float | None, float | None]] = {
-    "timeline_width": (16, 16384), "timeline_height": (16, 16384),
-    "min_pause": (0.05, None), "pause_keep": (0, None), "lead_in": (0, None), "tail_out": (0, None),
-    "snap_window": (0, None), "min_piece": (0, None), "min_shot": (0, None), "sliver": (0, None),
+    "timeline_width": (16, 16384),
+    "timeline_height": (16, 16384),
+    "min_pause": (0.05, None),
+    "pause_keep": (0, None),
+    "lead_in": (0, None),
+    "tail_out": (0, None),
+    "snap_window": (0, None),
+    "min_piece": (0, None),
+    "min_shot": (0, None),
+    "sliver": (0, None),
     "filler_min_confidence": (0, 1),
-    "loudness_target": (-70, 0), "loudness_max_gain": (0, 60), "loudness_peak_ceiling": (-20, 0),
+    "loudness_target": (-70, 0),
+    "loudness_max_gain": (0, 60),
+    "loudness_peak_ceiling": (-20, 0),
     "punch_scale": (1, 2),
-    "retake_similarity": (0, 1), "retake_window_s": (0, None), "retake_lookahead": (1, None),
-    "scene_gap_minutes": (0.1, None), "scene_distance_m": (1, None),
-    "render_workers": (0, 64), "ingest_workers": (0, 64),
-    "broll_max": (0.1, None), "broll_min": (0.1, None), "dark_luma": (0, 255),
+    "retake_similarity": (0, 1),
+    "retake_window_s": (0, None),
+    "retake_lookahead": (1, None),
+    "scene_gap_minutes": (0.1, None),
+    "scene_distance_m": (1, None),
+    "render_workers": (0, 64),
+    "ingest_workers": (0, 64),
+    "broll_max": (0.1, None),
+    "broll_min": (0.1, None),
+    "dark_luma": (0, 255),
     "cut_threshold": (0.01, 2),
-    "sheet_columns": (1, 20), "sheet_rows": (1, 20), "sheet_thumb_width": (32, 1920),
+    "sheet_columns": (1, 20),
+    "sheet_rows": (1, 20),
+    "sheet_thumb_width": (32, 1920),
     "proxy_height": (90, 2160),
-    "captions_max_words": (1, 50), "captions_max_seconds": (0.2, None),
+    "captions_max_words": (1, 50),
+    "captions_max_seconds": (0.2, None),
 }
 # Text settings with a fixed set of values. (`transcriber` is checked when it is used, with advice
 # on what to install.)
@@ -72,13 +100,16 @@ CHOICES: dict[str, tuple[str, ...]] = {
 
 def _in_range(name: str, value: Any) -> None:
     if name in CHOICES and value not in CHOICES[name]:
-        raise ValueError(f"{name} must be one of {', '.join(CHOICES[name])}, got \"{value}\"")
+        raise ValueError(f'{name} must be one of {", ".join(CHOICES[name])}, got "{value}"')
     if name not in LIMITS:
         return
     lo, hi = LIMITS[name]
     if (lo is not None and value < lo) or (hi is not None and value > hi):
-        want = f"between {lo:g} and {hi:g}" if lo is not None and hi is not None else \
-            (f"{lo:g} or more" if lo is not None else f"{hi:g} or less")
+        want = (
+            f"between {lo:g} and {hi:g}"
+            if lo is not None and hi is not None
+            else (f"{lo:g} or more" if lo is not None else f"{hi:g} or less")
+        )
         raise ValueError(f"{name} must be {want}, got {value:g}")
 
 
@@ -86,6 +117,7 @@ def _coerce(name: str, kind: str, value: Any) -> Any:
     """Check one setting against the type of its field, so a wrong type is one clear line when the
     workspace loads and not a traceback deep inside a build. TOML has real types: `30` is a number
     and `"30"` is text."""
+
     def bad(want: str) -> ValueError:
         shown = f'"{value}"' if isinstance(value, str) else str(value).lower() if isinstance(value, bool) else value
         return ValueError(f"{name} must be {want}, got {shown}")
@@ -123,13 +155,13 @@ def _coerce(name: str, kind: str, value: Any) -> Any:
 @dataclass
 class Settings:
     # --- timeline ---
-    timeline_fps: str = "auto"          # "auto" = most common source rate, or e.g. "30", "29.97", "24"
+    timeline_fps: str = "auto"  # "auto" = most common source rate, or e.g. "30", "29.97", "24"
     timeline_width: int = 1920
     timeline_height: int = 1080
     fcpxml_version: str = "1.9"
 
     # --- transcription ---
-    transcriber: str = "auto"           # auto | mlx | faster-whisper | sidecar | none
+    transcriber: str = "auto"  # auto | mlx | faster-whisper | sidecar | none
     whisper_model: str = "large-v3-turbo"
     whisper_language: str | None = None  # None = auto-detect
     whisper_device: str = "auto"
@@ -137,23 +169,23 @@ class Settings:
     keep_disfluencies: bool = True
 
     # --- pause tightening / cut snapping ---
-    min_pause: float = 0.45             # pauses inside talking at least this long get removed
-    pause_keep: float = 0.12            # breath kept on each side of a removed pause
-    lead_in: float = 0.10               # kept before the first word of a talking item
-    tail_out: float = 0.18              # kept after its last word
-    snap_window: float = 0.30           # search window for the quietest cut frame
-    min_piece: float = 0.30             # tightened pieces shorter than this merge into neighbours
-    min_shot: float = 0.75              # shorter shots get a warning (flash risk)
-    sliver: float = 0.20                # source left before/after a camera cut that is trimmed off
+    min_pause: float = 0.45  # pauses inside talking at least this long get removed
+    pause_keep: float = 0.12  # breath kept on each side of a removed pause
+    lead_in: float = 0.10  # kept before the first word of a talking item
+    tail_out: float = 0.18  # kept after its last word
+    snap_window: float = 0.30  # search window for the quietest cut frame
+    min_piece: float = 0.30  # tightened pieces shorter than this merge into neighbours
+    min_shot: float = 0.75  # shorter shots get a warning (flash risk)
+    sliver: float = 0.20  # source left before/after a camera cut that is trimmed off
     fillers: list[str] = field(default_factory=lambda: list(DEFAULT_FILLERS))
     filler_min_confidence: float = 0.50
-    audio_fillers: bool = True          # also cut "ummm"s the recogniser left out (steady voice, no word on it)
+    audio_fillers: bool = True  # also cut "ummm"s the recogniser left out (steady voice, no word on it)
 
     # --- dialogue loudness ---
-    normalize_loudness: bool = True     # one gain per clip so talking lands near the target
-    loudness_target: float = -16.0      # LUFS integrated, measured on speech only
-    loudness_max_gain: float = 12.0     # never boost or cut a clip by more than this (dB)
-    loudness_peak_ceiling: float = -1.0 # and never boost a clip's true peak above this (dBTP)
+    normalize_loudness: bool = True  # one gain per clip so talking lands near the target
+    loudness_target: float = -16.0  # LUFS integrated, measured on speech only
+    loudness_max_gain: float = 12.0  # never boost or cut a clip by more than this (dB)
+    loudness_peak_ceiling: float = -1.0  # and never boost a clip's true peak above this (dBTP)
 
     # --- punch-ins ---
     punch_scale: float = 1.12
@@ -162,21 +194,21 @@ class Settings:
     retake_similarity: float = 0.82
     retake_window_s: float = 90.0
     retake_lookahead: int = 6
-    scene_gap_minutes: float = 20.0     # camera off this long = a new scene
-    scene_distance_m: float = 400.0     # moved this far (clips with GPS) = a new scene
-    render_workers: int = 0             # preview / reel pieces rendered at once; 0 = half the cores (2 to 8)
-    ingest_workers: int = 0             # clips whose picture is processed at once; 0 = 4 (2 on small machines)
+    scene_gap_minutes: float = 20.0  # camera off this long = a new scene
+    scene_distance_m: float = 400.0  # moved this far (clips with GPS) = a new scene
+    render_workers: int = 0  # preview / reel pieces rendered at once; 0 = half the cores (2 to 8)
+    ingest_workers: int = 0  # clips whose picture is processed at once; 0 = 4 (2 on small machines)
     broll_max: float = 3.5
     broll_min: float = 0.9
     dark_luma: float = 22.0
 
     # --- analysis ---
-    cut_threshold: float = 0.55         # histogram distance for camera cuts (0..2)
+    cut_threshold: float = 0.55  # histogram distance for camera cuts (0..2)
     sheet_columns: int = 6
     sheet_rows: int = 5
     sheet_thumb_width: int = 320
     proxy_height: int = 540
-    video_encoder: str = "auto"         # auto | libx264 | h264_videotoolbox
+    video_encoder: str = "auto"  # auto | libx264 | h264_videotoolbox
 
     # --- output ---
     preview: bool = True
@@ -186,7 +218,7 @@ class Settings:
 
     # --- paths ---
     music_dirs: list[str] = field(default_factory=list)
-    mic_sync: bool = True               # line audio files in the footage folder up with their clips
+    mic_sync: bool = True  # line audio files in the footage folder up with their clips
     font_dirs: list[str] = field(default_factory=list)
 
     @classmethod
@@ -302,8 +334,10 @@ class Workspace:
             except tomllib.TOMLDecodeError as e:
                 # The parser's message alone ("Cannot overwrite a value (at line 12, column 1)") does
                 # not say which file.
-                raise ValueError(f"{CONFIG_NAME} cannot be read: {e}. Check that line; a setting written "
-                                 "twice and text without quotes are the usual causes.") from None
+                raise ValueError(
+                    f"{CONFIG_NAME} cannot be read: {e}. Check that line; a setting written "
+                    "twice and text without quotes are the usual causes."
+                ) from None
         return cls(root=root.resolve(), settings=Settings.from_dict(data))
 
     @classmethod

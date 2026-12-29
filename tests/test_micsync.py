@@ -1,4 +1,5 @@
 """Audio from a separate mic, lined up with the camera's by cross-correlation."""
+
 from __future__ import annotations
 
 import json
@@ -16,7 +17,7 @@ from roughcut import analyze, micsync
 from roughcut.cli import main
 
 SR = 16000
-FRAME = 1 / 60                                   # the tightest frame the tool handles
+FRAME = 1 / 60  # the tightest frame the tool handles
 needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
 
 
@@ -34,10 +35,14 @@ def voice(seconds: float, seed: int) -> np.ndarray:
         syl = int(r.uniform(0.08, 0.28) * SR)
         gap = int((r.uniform(0.02, 0.12) if r.random() > 0.15 else r.uniform(0.4, 1.5)) * SR)
         burst = np.hanning(syl) * r.uniform(0.3, 1.0)
-        env[pos:pos + syl] = burst[:max(0, min(syl, n - pos))]
+        env[pos : pos + syl] = burst[: max(0, min(syl, n - pos))]
         pos += syl + gap
     freqs = np.fft.rfftfreq(n, 1 / SR)
-    shape = 1 / (1 + ((freqs - 700) / 500) ** 2) + 0.6 / (1 + ((freqs - 1800) / 600) ** 2) + 0.2 / (1 + ((freqs - 3000) / 800) ** 2)
+    shape = (
+        1 / (1 + ((freqs - 700) / 500) ** 2)
+        + 0.6 / (1 + ((freqs - 1800) / 600) ** 2)
+        + 0.2 / (1 + ((freqs - 3000) / 800) ** 2)
+    )
     x = np.fft.irfft(np.fft.rfft(source * env) * shape, n)
     return (x / np.abs(x).max() * 0.6).astype(np.float32)
 
@@ -61,42 +66,46 @@ def heard_by_camera(x: np.ndarray, seed: int, snr_db: float = 5.0) -> np.ndarray
 def clip_from(mic: np.ndarray, offset: float, seconds: float, seed: int = 7, snr_db: float = 5.0) -> np.ndarray:
     """Camera audio of a clip that starts `offset` seconds into the mic recording (before it, if negative)."""
     i, n = int(round(offset * SR)), int(seconds * SR)
-    clean = mic[max(i, 0):max(i, 0) + n - max(-i, 0)]
-    if i < 0:                                    # the camera was already rolling when the mic started
+    clean = mic[max(i, 0) : max(i, 0) + n - max(-i, 0)]
+    if i < 0:  # the camera was already rolling when the mic started
         clean = np.concatenate([voice(-i / SR + 0.1, 99)[:-i], clean])
-    if len(clean) < n:                           # ... or kept rolling after it stopped
-        clean = np.concatenate([clean, voice((n - len(clean)) / SR + 0.1, 98)[:n - len(clean)]])
+    if len(clean) < n:  # ... or kept rolling after it stopped
+        clean = np.concatenate([clean, voice((n - len(clean)) / SR + 0.1, 98)[: n - len(clean)]])
     return heard_by_camera(clean, seed, snr_db)
 
 
 @pytest.fixture(scope="module")
 def mic() -> np.ndarray:
-    return voice(300.0, 1)                       # five minutes
+    return voice(300.0, 1)  # five minutes
 
 
 # ------------------------------------------------------------------------------- the offset
 
-@pytest.mark.parametrize("offset,seconds,snr_db", [
-    (73.4567, 40, 5.0),
-    (201.01234, 60, 0.0),                        # minutes in, speech no louder than the street
-    (0.0, 30, 5.0),
-    (12.3, 150, -5.0),                           # street louder than the speech
-    (-4.321, 30, 5.0),                           # the mic was switched on 4.3 s into the clip
-    (288.5, 30, 5.0),                            # the mic stopped 11.5 s into the clip
-    (150.0041, 4, 5.0),                          # a four second clip
-    (100.0, 20, -10.0),                          # speech 10 dB under the street
-])
+
+@pytest.mark.parametrize(
+    "offset,seconds,snr_db",
+    [
+        (73.4567, 40, 5.0),
+        (201.01234, 60, 0.0),  # minutes in, speech no louder than the street
+        (0.0, 30, 5.0),
+        (12.3, 150, -5.0),  # street louder than the speech
+        (-4.321, 30, 5.0),  # the mic was switched on 4.3 s into the clip
+        (288.5, 30, 5.0),  # the mic stopped 11.5 s into the clip
+        (150.0041, 4, 5.0),  # a four second clip
+        (100.0, 20, -10.0),  # speech 10 dB under the street
+    ],
+)
 def test_offset_is_found_to_well_within_a_frame(mic, offset, seconds, snr_db):
     got = micsync.sync(clip_from(mic, offset, seconds, snr_db=snr_db), mic)
     assert got.ok, got
     assert abs(got.offset - offset) < FRAME, got
-    assert got.fine and abs(got.offset - offset) < 0.001          # in practice: under a millisecond
+    assert got.fine and abs(got.offset - offset) < 0.001  # in practice: under a millisecond
     assert got.confidence in ("high", "medium")
 
 
 def test_too_little_to_go_on_is_no_match_rather_than_a_guess(mic):
-    assert not micsync.sync(clip_from(mic, 150.0, 1.5), mic).ok            # a second and a half
-    assert not micsync.sync(clip_from(mic, -19.0, 20), mic).ok             # the mic caught the last second only
+    assert not micsync.sync(clip_from(mic, 150.0, 1.5), mic).ok  # a second and a half
+    assert not micsync.sync(clip_from(mic, -19.0, 20), mic).ok  # the mic caught the last second only
 
 
 def test_overlap_is_reported(mic):
@@ -109,18 +118,18 @@ def test_unrelated_audio_is_not_matched(mic):
     for seed in (55, 56, 57):
         got = micsync.sync(heard_by_camera(voice(40, seed), 8), mic)
         assert not got.ok and got.confidence == "no match", got
-    assert not micsync.sync(np.zeros(SR * 20, np.float32), mic).ok                       # a silent clip
-    assert not micsync.sync(clip_from(mic, 10, 20), np.zeros(SR * 60, np.float32)).ok    # a silent mic
+    assert not micsync.sync(np.zeros(SR * 20, np.float32), mic).ok  # a silent clip
+    assert not micsync.sync(clip_from(mic, 10, 20), np.zeros(SR * 60, np.float32)).ok  # a silent mic
     hiss = np.random.default_rng(3).normal(0, 0.1, SR * 30).astype(np.float32)
     assert not micsync.sync(hiss, mic).ok
-    assert not micsync.sync(np.zeros(100, np.float32), mic).ok                           # next to nothing
+    assert not micsync.sync(np.zeros(100, np.float32), mic).ok  # next to nothing
 
 
 def test_a_repeating_sound_is_not_trusted(mic):
     """A steady beat lines up equally well every beat: no single answer, so no match."""
     t = np.arange(SR * 60) / SR
     beat = (np.sin(2 * np.pi * 220 * t) * (np.mod(t, 0.5) < 0.05)).astype(np.float32)
-    got = micsync.sync(beat[SR * 10:SR * 30].copy(), beat)
+    got = micsync.sync(beat[SR * 10 : SR * 30].copy(), beat)
     assert not got.ok and got.lead < micsync.MIN_LEAD, got
 
 
@@ -132,21 +141,22 @@ def test_clock_drift_is_measured(mic):
     assert got.ok and got.drift_ppm == pytest.approx(200, abs=40), got
     steady = micsync.sync(clip_from(mic, 20.0, 150), mic)
     assert steady.drift_ppm == pytest.approx(0, abs=10)
-    assert micsync.sync(clip_from(mic, 20.0, 40), mic).drift_ppm is None       # too short to tell
+    assert micsync.sync(clip_from(mic, 20.0, 40), mic).drift_ppm is None  # too short to tell
 
 
 def test_mic_on_the_clips_clock():
     xm = np.arange(1, 11, dtype=np.float32) / 100
     cut = micsync.aligned(xm, 4 / SR, 4)
     assert cut.tolist() == pytest.approx([0.05, 0.06, 0.07, 0.08])
-    late = micsync.aligned(xm, -3 / SR, 6)                    # mic started 3 samples into the clip
+    late = micsync.aligned(xm, -3 / SR, 6)  # mic started 3 samples into the clip
     assert late.tolist() == pytest.approx([0, 0, 0, 0.01, 0.02, 0.03])
-    short = micsync.aligned(xm, 8 / SR, 5)                    # mic stopped before the clip did
+    short = micsync.aligned(xm, 8 / SR, 5)  # mic stopped before the clip did
     assert short.tolist() == pytest.approx([0.09, 0.10, 0, 0, 0])
     assert micsync.aligned(xm, 50 / SR, 4).tolist() == [0, 0, 0, 0]
 
 
 # ------------------------------------------------------------------------------- real files
+
 
 def write_wav(path: Path, x: np.ndarray, rate: int = SR) -> Path:
     with wave.open(str(path), "wb") as wf:
@@ -160,9 +170,34 @@ def write_wav(path: Path, x: np.ndarray, rate: int = SR) -> Path:
 def film(path: Path, sound: np.ndarray, tmp: Path) -> Path:
     wav = write_wav(tmp / (path.stem + "_cam.wav"), sound)
     seconds = len(sound) / SR
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=s=320x180:r=30:d={seconds}",
-                    "-i", str(wav), "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
-                    "-c:a", "aac", "-b:a", "128k", "-shortest", str(path)], check=True, capture_output=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            f"testsrc2=s=320x180:r=30:d={seconds}",
+            "-i",
+            str(wav),
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+            "-shortest",
+            str(path),
+        ],
+        check=True,
+        capture_output=True,
+    )
     return path
 
 
@@ -195,13 +230,15 @@ def link_of(ws: Path, clip: int = 0) -> dict:
     project = json.loads((ws / "projects" / "p" / "project.json").read_text())
     from roughcut.media import MediaInfo
     from roughcut.project import source_key
+
     key = source_key(MediaInfo.from_dict(project["sources"][clip]["info"]))
     return json.loads((ws / ".cache" / key / "mic.json").read_text())["link"]
 
 
 def sidecar(video: Path) -> None:
-    video.with_name(video.name + ".words.json").write_text(json.dumps(
-        {"words": [[1.0, 1.4, "hello"], [1.5, 1.9, "there"]]}))
+    video.with_name(video.name + ".words.json").write_text(
+        json.dumps({"words": [[1.0, 1.4, "hello"], [1.5, 1.9, "there"]]})
+    )
 
 
 @needs_ffmpeg
@@ -209,11 +246,11 @@ def test_a_mic_file_in_the_footage_folder_is_synced_and_transcribed_from(tmp_pat
     footage, ws = workspace(tmp_path, music=[str(tmp_path / "footage" / "songs")])
     (footage / "songs").mkdir()
     film(footage / "a.mp4", clip_from(mic, 17.3004, 20), tmp_path)
-    film(footage / "b.mp4", clip_from(mic, 41.25, 12, seed=9), tmp_path)             # the mic kept recording
-    film(footage / "c.mp4", heard_by_camera(voice(10, 70), 3), tmp_path)             # shot without the mic
-    write_wav(footage / "REC001.wav", mic[:SR * 60], rate=SR)
-    write_wav(footage / "voice memo.wav", voice(20, 80))                             # something else
-    write_wav(footage / "songs" / "track.wav", mic[:SR * 60])                        # music is not a mic
+    film(footage / "b.mp4", clip_from(mic, 41.25, 12, seed=9), tmp_path)  # the mic kept recording
+    film(footage / "c.mp4", heard_by_camera(voice(10, 70), 3), tmp_path)  # shot without the mic
+    write_wav(footage / "REC001.wav", mic[: SR * 60], rate=SR)
+    write_wav(footage / "voice memo.wav", voice(20, 80))  # something else
+    write_wav(footage / "songs" / "track.wav", mic[: SR * 60])  # music is not a mic
     (footage / "broken.wav").write_bytes(b"RIFF nothing here")
     for name in ("a.mp4", "b.mp4", "c.mp4"):
         sidecar(footage / name)
@@ -230,7 +267,7 @@ def test_a_mic_file_in_the_footage_folder_is_synced_and_transcribed_from(tmp_pat
     assert "Traceback" not in out
 
     a, b, c = link_of(ws, 0), link_of(ws, 1), link_of(ws, 2)
-    assert Path(a["mic"]).name == "REC001.wav" and abs(a["offset"] - 17.3004) < 1 / 30, a      # one frame of the clip
+    assert Path(a["mic"]).name == "REC001.wav" and abs(a["offset"] - 17.3004) < 1 / 30, a  # one frame of the clip
     assert Path(b["mic"]).name == "REC001.wav" and abs(b["offset"] - 41.25) < 1 / 30, b
     assert a["confidence"] in ("high", "medium") and a["covers"] > 0.99
     assert c["mic"] == "" and "no audio file matches" in c["why"]
@@ -262,12 +299,12 @@ def test_a_mic_file_in_the_footage_folder_is_synced_and_transcribed_from(tmp_pat
 @needs_ffmpeg
 def test_the_camera_is_used_when_it_is_the_cleaner_one_or_the_mic_stops_early(tmp_path, mic):
     footage, ws = workspace(tmp_path)
-    clean = mic[SR * 30:SR * 50]
-    film(footage / "a.mp4", (clean * 0.8).astype(np.float32), tmp_path)             # camera heard it cleanly
+    clean = mic[SR * 30 : SR * 50]
+    film(footage / "a.mp4", (clean * 0.8).astype(np.float32), tmp_path)  # camera heard it cleanly
     hissy = clean + np.random.default_rng(4).normal(0, 0.08, len(clean)).astype(np.float32)
     write_wav(footage / "pocket.wav", np.concatenate([voice(5, 31), hissy, voice(5, 32)]))
     film(footage / "b.mp4", clip_from(mic, 100.0, 20), tmp_path)
-    write_wav(footage / "short.wav", mic[SR * 95:SR * 110])                         # stops halfway through b
+    write_wav(footage / "short.wav", mic[SR * 95 : SR * 110])  # stops halfway through b
     rc(ws, "new", "p", footage, "--order", "name")
     rc(ws, "ingest", "p", "--no-proxy")
     a, b = link_of(ws, 0), link_of(ws, 1)
@@ -286,9 +323,9 @@ def test_no_audio_files_changes_nothing_and_sync_can_be_turned_off(tmp_path, mic
     assert "no audio files in the footage folder" in rc(ws, "mics", "p")
     rc(ws, "pack", "p", "--no-sheets")
     assert "Separate audio" not in (ws / "projects" / "p" / "analysis" / "footage.md").read_text()
-    write_wav(footage / "REC001.wav", mic[:SR * 40])
+    write_wav(footage / "REC001.wav", mic[: SR * 40])
     rc(ws, "ingest", "p", "--no-proxy")
-    assert link_of(ws)["mic"] == ""                                                  # switched off
+    assert link_of(ws)["mic"] == ""  # switched off
     toml = ws / "roughcut.toml"
     toml.write_text(toml.read_text().replace("mic_sync = false", "mic_sync = true"))
     rc(ws, "ingest", "p", "--no-proxy")
@@ -302,7 +339,7 @@ def test_nothing_is_lined_up_when_nothing_will_be_transcribed(tmp_path, mic):
     transcript at all."""
     footage, ws = workspace(tmp_path)
     film(footage / "a.mp4", clip_from(mic, 17.3, 8), tmp_path)
-    write_wav(footage / "REC001.wav", mic[:SR * 40])
+    write_wav(footage / "REC001.wav", mic[: SR * 40])
     rc(ws, "new", "p", footage)
     rc(ws, "ingest", "p", "--no-proxy", "--no-transcribe")
     assert not list((ws / ".cache").glob("mic-*")) and not list((ws / ".cache").glob("*/mic.json"))
@@ -311,7 +348,7 @@ def test_nothing_is_lined_up_when_nothing_will_be_transcribed(tmp_path, mic):
     assert "transcribed from the" not in out and "no clip matches it" not in out
 
     sidecar(footage / "a.mp4")
-    rc(ws, "ingest", "p", "--no-proxy")                                              # now it is wanted
+    rc(ws, "ingest", "p", "--no-proxy")  # now it is wanted
     assert Path(link_of(ws)["mic"]).name == "REC001.wav"
 
 
@@ -321,7 +358,7 @@ def test_the_mic_cache_belongs_to_the_project_whose_footage_holds_the_file(tmp_p
     `clean --all` deleted it, so the next ingest read the whole recording again."""
     footage, ws = workspace(tmp_path)
     sidecar(film(footage / "a.mp4", clip_from(mic, 17.3, 8), tmp_path))
-    write_wav(footage / "REC001.wav", mic[:SR * 40])
+    write_wav(footage / "REC001.wav", mic[: SR * 40])
     rc(ws, "new", "p", footage)
     rc(ws, "ingest", "p", "--no-proxy")
     kept = [p.name for p in (ws / ".cache").glob("mic-*")]
@@ -330,7 +367,7 @@ def test_the_mic_cache_belongs_to_the_project_whose_footage_holds_the_file(tmp_p
     rc(ws, "clean", "--all")
     assert [p.name for p in (ws / ".cache").glob("mic-*")] == kept
 
-    (footage / "REC001.wav").unlink()                                                # the recording is gone:
-    assert "analysis of 1 file no project uses" in rc(ws, "clean", "--cache")        # now it really is unused
+    (footage / "REC001.wav").unlink()  # the recording is gone:
+    assert "analysis of 1 file no project uses" in rc(ws, "clean", "--cache")  # now it really is unused
     rc(ws, "clean", "--all")
     assert not list((ws / ".cache").glob("mic-*"))

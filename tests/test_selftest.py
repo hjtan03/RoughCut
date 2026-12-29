@@ -1,4 +1,5 @@
 """`roughcut selftest`: a small import-check timeline with cuts at known frames and a checklist."""
+
 from __future__ import annotations
 
 import json
@@ -29,10 +30,14 @@ def _src(sid, rate="30000/1001", timecode=None, duration=20.0):
 
 
 def test_picks_the_clip_with_timecode_and_5994_first():
-    plain, tc, fast, both = _src("a"), _src("b", timecode="01:00:00;00"), _src("c", "60000/1001"), \
-        _src("d", "60000/1001", "01:00:00;00")
+    plain, tc, fast, both = (
+        _src("a"),
+        _src("b", timecode="01:00:00;00"),
+        _src("c", "60000/1001"),
+        _src("d", "60000/1001", "01:00:00;00"),
+    )
     assert [s.id for s in pick_clips([plain, tc, fast, both])] == ["d"]
-    assert [s.id for s in pick_clips([plain, tc, fast])] == ["b", "c"]       # second clip adds 59.94
+    assert [s.id for s in pick_clips([plain, tc, fast])] == ["b", "c"]  # second clip adds 59.94
     assert [s.id for s in pick_clips([plain])] == ["a"]
     with pytest.raises(ValueError):
         pick_clips([_src("short", duration=2.0)])
@@ -54,9 +59,35 @@ def test_selftest_end_to_end_on_a_5994_clip_with_timecode(tmp_path):
     footage = tmp_path / "footage"
     footage.mkdir()
     clip = footage / "cam.mov"
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=60000/1001:d=12",
-                    "-f", "lavfi", "-i", "sine=f=300:d=12", "-timecode", "10:00:00;30", "-c:v", "libx264",
-                    "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(clip)], check=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=640x360:r=60000/1001:d=12",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=f=300:d=12",
+            "-timecode",
+            "10:00:00;30",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+            str(clip),
+        ],
+        check=True,
+    )
     ws = tmp_path / "ws"
     ws.mkdir()
 
@@ -77,10 +108,10 @@ def test_selftest_end_to_end_on_a_5994_clip_with_timecode(tmp_path):
     x = read(out / "RoughCut_selftest.fcpxml")
     spine = [p for p in x["placed"] if p.lane == 0]
     frame = x["frame"]
-    assert frame == 1 / R5994 and float(x["sequence_duration"]) < 12       # small enough to check in two minutes
+    assert frame == 1 / R5994 and float(x["sequence_duration"]) < 12  # small enough to check in two minutes
 
     clips = [p for p in spine if p.ref]
-    assert len(clips) == 4 and len([p for p in spine if not p.ref]) == 1    # 4 cuts + 1 black gap
+    assert len(clips) == 4 and len([p for p in spine if not p.ref]) == 1  # 4 cuts + 1 black gap
     assert [p.scale for p in clips] == [1.0, 1.25, 1.0, 1.0]
     assert clips[2].volume == "-96.0dB" and clips[0].volume != "-96.0dB"
     gap = next(p for p in spine if not p.ref)
@@ -97,7 +128,7 @@ def test_selftest_end_to_end_on_a_5994_clip_with_timecode(tmp_path):
     # Label and marker sit on the frames the checklist gives (0.5 s and 1.0 s after their cuts).
     label = next(p for p in x["placed"] if p.lane >= 1)
     assert label.tl_start == 30 * frame and "from `01:00:00:30`" in report
-    (mk_t, mk_note), = x["markers"]
+    ((mk_t, mk_note),) = x["markers"]
     assert mk_t == clips[1].tl_start + 60 * frame and mk_note == "SELFTEST marker"
     assert f"at `{_tc(int(mk_t / frame) + 216000)}`" in report
 
@@ -109,4 +140,5 @@ def test_selftest_end_to_end_on_a_5994_clip_with_timecode(tmp_path):
 
 def _tc(frames: int) -> str:
     from roughcut.timebase import frames_to_timecode
+
     return frames_to_timecode(frames, R5994)

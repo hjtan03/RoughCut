@@ -5,10 +5,18 @@ import pytest
 from roughcut import timebase as tb
 
 
-@pytest.mark.parametrize("measured,expected", [
-    (29.97002997, Fraction(30000, 1001)), (29.98, Fraction(30000, 1001)), (30.0, Fraction(30)),
-    (59.94, Fraction(60000, 1001)), (23.976, Fraction(24000, 1001)), (25.0, Fraction(25)), (119.88, Fraction(120000, 1001)),
-])
+@pytest.mark.parametrize(
+    "measured,expected",
+    [
+        (29.97002997, Fraction(30000, 1001)),
+        (29.98, Fraction(30000, 1001)),
+        (30.0, Fraction(30)),
+        (59.94, Fraction(60000, 1001)),
+        (23.976, Fraction(24000, 1001)),
+        (25.0, Fraction(25)),
+        (119.88, Fraction(120000, 1001)),
+    ],
+)
 def test_snap_rate(measured, expected):
     assert tb.snap_rate(measured) == expected
 
@@ -17,8 +25,17 @@ def test_snap_rate_leaves_odd_rates_alone():
     assert abs(float(tb.snap_rate(14.5)) - 14.5) < 1e-6
 
 
-@pytest.mark.parametrize("text,value", [("30000/1001", Fraction(30000, 1001)), ("25/1", Fraction(25)),
-                                        ("29.97", Fraction(2997, 100)), ("0/0", None), ("", None), ("x", None)])
+@pytest.mark.parametrize(
+    "text,value",
+    [
+        ("30000/1001", Fraction(30000, 1001)),
+        ("25/1", Fraction(25)),
+        ("29.97", Fraction(2997, 100)),
+        ("0/0", None),
+        ("", None),
+        ("x", None),
+    ],
+)
 def test_parse_rate(text, value):
     assert tb.parse_rate(text) == value
 
@@ -58,9 +75,19 @@ def test_parse_time_timecode_needs_rate():
         tb.parse_time("00:00:01:15")
 
 
-@pytest.mark.parametrize("seconds,expected", [(59.96, "1:00.0"), (119.99, "2:00.0"), (3599.97, "1:00:00.0"),
-                                              (59.94, "0:59.9"), (0.04, "0:00.0"), (32.4, "0:32.4")])
+@pytest.mark.parametrize(
+    "seconds,expected",
+    [
+        (59.96, "1:00.0"),
+        (119.99, "2:00.0"),
+        (3599.97, "1:00:00.0"),
+        (59.94, "0:59.9"),
+        (0.04, "0:00.0"),
+        (32.4, "0:32.4"),
+    ],
+)
 def test_a_time_just_under_a_minute_never_reads_as_sixty_seconds(seconds, expected):
     """The seconds were rounded after the minutes were split off: 59.96 printed as "0:60.0"."""
     from roughcut.timebase import fmt_seconds
+
     assert fmt_seconds(seconds) == expected

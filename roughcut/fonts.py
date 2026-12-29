@@ -3,6 +3,7 @@
 Fonts are found by family/file name in the usual macOS/Linux folders plus any
 `font_dirs` from roughcut.toml, so a plan can say `"font": "Playfair Display Italic"`.
 """
+
 from __future__ import annotations
 
 import os
@@ -15,8 +16,14 @@ from pathlib import Path
 from PIL import ImageFont
 
 SYSTEM_DIRS = [
-    "~/Library/Fonts", "/Library/Fonts", "/System/Library/Fonts", "/System/Library/Fonts/Supplemental",
-    "/usr/share/fonts", "/usr/local/share/fonts", "~/.fonts", "~/.local/share/fonts",
+    "~/Library/Fonts",
+    "/Library/Fonts",
+    "/System/Library/Fonts",
+    "/System/Library/Fonts/Supplemental",
+    "/usr/share/fonts",
+    "/usr/local/share/fonts",
+    "~/.fonts",
+    "~/.local/share/fonts",
 ]
 FALLBACKS = ["Helvetica Neue", "Helvetica", "Arial", "DejaVu Sans", "Liberation Sans", "Noto Sans"]
 EMOJI_FONTS = ["Apple Color Emoji", "Noto Color Emoji", "Segoe UI Emoji"]
@@ -63,7 +70,9 @@ def find_font(name: str | None) -> str | None:
         return str(p)
     if shutil.which("fc-match"):
         try:
-            out = subprocess.run(["fc-match", "-f", "%{file}|%{family}", name], capture_output=True, text=True, timeout=5).stdout
+            out = subprocess.run(
+                ["fc-match", "-f", "%{file}|%{family}", name], capture_output=True, text=True, timeout=5
+            ).stdout
             file, _, fam = out.partition("|")
             if file and _norm(name.split()[0]) in _norm(fam + Path(file).stem):
                 return file
@@ -104,11 +113,11 @@ def emoji_font_path() -> str | None:
 
 _EMOJI_RE = re.compile(
     "(["
-    "\U0001F000-\U0001FAFF"  # pictographs, emoticons, transport, symbols
-    "☀-➿"          # misc symbols & dingbats
+    "\U0001f000-\U0001faff"  # pictographs, emoticons, transport, symbols
+    "☀-➿"  # misc symbols & dingbats
     "⬀-⯿"
-    "\U0001F1E6-\U0001F1FF"  # flags
-    "][️‍\U0001F3FB-\U0001F3FF\U0001F000-\U0001FAFF☀-➿]*)"
+    "\U0001f1e6-\U0001f1ff"  # flags
+    "][️‍\U0001f3fb-\U0001f3ff\U0001f000-\U0001faff☀-➿]*)"
 )
 
 
@@ -118,7 +127,7 @@ def split_emoji(text: str) -> list[tuple[str, bool]]:
     pos = 0
     for m in _EMOJI_RE.finditer(text):
         if m.start() > pos:
-            out.append((text[pos:m.start()], False))
+            out.append((text[pos : m.start()], False))
         out.append((m.group(0), True))
         pos = m.end()
     if pos < len(text):

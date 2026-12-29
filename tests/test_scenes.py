@@ -1,4 +1,5 @@
 """Scenes from capture time and GPS: clips shot in one place at one time."""
+
 from __future__ import annotations
 
 import json
@@ -20,7 +21,7 @@ from .conftest import media_info
 
 needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
 SHIBUYA = [35.6595, 139.7005]
-HARAJUKU = [35.6702, 139.7027]            # 1.2 km north
+HARAJUKU = [35.6702, 139.7027]  # 1.2 km north
 TOKYO_STATION = [35.6812, 139.7671]
 T0 = datetime(2024, 11, 1, 1, 0, tzinfo=timezone.utc)
 
@@ -38,19 +39,27 @@ def ids(found) -> list[list[str]]:
 
 # ------------------------------------------------------------------------------ reading positions
 
-@pytest.mark.parametrize("text,want", [
-    ("+35.6595+139.7005+040.000/", [35.6595, 139.7005]),            # iPhone, with altitude
-    ("+35.6595+139.7005/", [35.6595, 139.7005]),                    # DJI, Android
-    ("-33.8688+151.2093/", [-33.8688, 151.2093]),
-    ("+40.7128-074.0060+010.0/", [40.7128, -74.006]),
-    ("+3539.57+13942.03/", [35.6595, 139.7005]),                    # degrees and minutes
-    ("+353934.2+1394201.8/", [35.6595, 139.7005]),                  # degrees, minutes, seconds
-    ("+35.6595+139.7005+040.000CRSWGS_84/", [35.6595, 139.7005]),
-    ("+35.6595+139.7005", [35.6595, 139.7005]),                     # no trailing slash
-    ("+00.0000+000.0000/", None),                                   # no fix
-    ("+91.0000+000.0000/", None), ("+35.6595+181.0000/", None),     # not on Earth
-    ("Tokyo", None), ("", None), (None, None), ("35.6595,139.7005", None),
-])
+
+@pytest.mark.parametrize(
+    "text,want",
+    [
+        ("+35.6595+139.7005+040.000/", [35.6595, 139.7005]),  # iPhone, with altitude
+        ("+35.6595+139.7005/", [35.6595, 139.7005]),  # DJI, Android
+        ("-33.8688+151.2093/", [-33.8688, 151.2093]),
+        ("+40.7128-074.0060+010.0/", [40.7128, -74.006]),
+        ("+3539.57+13942.03/", [35.6595, 139.7005]),  # degrees and minutes
+        ("+353934.2+1394201.8/", [35.6595, 139.7005]),  # degrees, minutes, seconds
+        ("+35.6595+139.7005+040.000CRSWGS_84/", [35.6595, 139.7005]),
+        ("+35.6595+139.7005", [35.6595, 139.7005]),  # no trailing slash
+        ("+00.0000+000.0000/", None),  # no fix
+        ("+91.0000+000.0000/", None),
+        ("+35.6595+181.0000/", None),  # not on Earth
+        ("Tokyo", None),
+        ("", None),
+        (None, None),
+        ("35.6595,139.7005", None),
+    ],
+)
 def test_iso6709_positions(text, want):
     got = media.parse_iso6709(text)
     assert got == (None if want is None else pytest.approx(want, abs=1e-4))
@@ -70,11 +79,12 @@ def test_distance():
     assert scenes.metres(SHIBUYA, SHIBUYA) == 0
     assert scenes.metres(SHIBUYA, HARAJUKU) == pytest.approx(1206, abs=25)
     assert scenes.metres(TOKYO_STATION, SHIBUYA) == pytest.approx(6470, abs=100)
-    assert scenes.metres([0, 179.9], [0, -179.9]) == pytest.approx(22239, abs=50)        # across the date line
+    assert scenes.metres([0, 179.9], [0, -179.9]) == pytest.approx(22239, abs=50)  # across the date line
     assert scenes.coords(SHIBUYA) == "35.66N 139.70E" and scenes.coords([-33.8688, -70.6693]) == "33.87S 70.67W"
 
 
 # ------------------------------------------------------------------------------ grouping
+
 
 def test_a_long_pause_starts_a_new_scene():
     found = scenes.cluster([src(1, 0), src(2, 3), src(3, 9), src(4, 60), src(5, 62), src(6, 60 * 26), src(7, 60 * 100)])
@@ -86,9 +96,9 @@ def test_a_long_pause_starts_a_new_scene():
 
 
 def test_the_pause_is_measured_from_the_end_of_the_clip_before():
-    long_take = src(1, 0, seconds=15 * 60)                         # a 15 minute clip
-    assert len(scenes.cluster([long_take, src(2, 30)])) == 1       # 15 min after it ended
-    assert len(scenes.cluster([long_take, src(2, 36)])) == 2       # 21 min after it ended
+    long_take = src(1, 0, seconds=15 * 60)  # a 15 minute clip
+    assert len(scenes.cluster([long_take, src(2, 30)])) == 1  # 15 min after it ended
+    assert len(scenes.cluster([long_take, src(2, 36)])) == 2  # 21 min after it ended
     assert len(scenes.cluster([src(1, 0), src(2, 20.4)])) == 1 and len(scenes.cluster([src(1, 0), src(2, 21)])) == 2
     assert len(scenes.cluster([src(1, 0), src(2, 5)], gap_minutes=2)) == 2
 
@@ -99,7 +109,7 @@ def test_moving_starts_a_new_scene_even_minutes_apart():
     assert found[1].why == "1.2 km away" and found[1].position == pytest.approx(HARAJUKU)
     assert found[0].placeholder == "Scene 1, 35.66N 139.70E" and found[1].placeholder == "Scene 2, 35.67N 139.70E"
     # A few steps is not a move.
-    nearby = [SHIBUYA[0] + 0.0009, SHIBUYA[1]]                      # 100 m
+    nearby = [SHIBUYA[0] + 0.0009, SHIBUYA[1]]  # 100 m
     assert len(scenes.cluster([src(1, 0, SHIBUYA), src(2, 4, nearby)])) == 1
     assert len(scenes.cluster([src(1, 0, SHIBUYA), src(2, 4, nearby)], distance_m=50)) == 2
 
@@ -112,7 +122,7 @@ def test_coming_back_to_the_same_place_later_is_another_scene():
 def test_clips_without_gps_follow_time_alone():
     found = scenes.cluster([src(1, 0, SHIBUYA), src(2, 3), src(3, 6, SHIBUYA), src(4, 10, TOKYO_STATION), src(5, 12)])
     assert ids(found) == [["C001", "C002", "C003"], ["C004", "C005"]]
-    assert found[0].position == pytest.approx(SHIBUYA)             # the mean of the clips that have one
+    assert found[0].position == pytest.approx(SHIBUYA)  # the mean of the clips that have one
     none = scenes.cluster([src(1, 0), src(2, 3)])
     assert len(none) == 1 and none[0].position is None
 
@@ -136,11 +146,15 @@ def test_the_scene_table():
     found[1].given_name = "Dinner"
     rows = scenes.lines(found)
     assert rows[0].startswith("| scene | name | when")
-    assert rows[2] == "| 1 | Scene 1, 35.66N 139.70E | 2024-11-01 01:00–01:04 UTC | C001–C002 (2 clips) | 1:00.0 | first clip |"
+    assert (
+        rows[2]
+        == "| 1 | Scene 1, 35.66N 139.70E | 2024-11-01 01:00–01:04 UTC | C001–C002 (2 clips) | 1:00.0 | first clip |"
+    )
     assert rows[3] == "| 2 | Dinner | 2024-11-01 02:30–02:30 UTC | C003 (1 clip) | 0:30.0 | 86 min later |"
 
 
 # ------------------------------------------------------------------------------ names
+
 
 @pytest.fixture
 def project(tmp_path):
@@ -160,7 +174,7 @@ def test_a_name_stays_with_its_scene_when_footage_is_added(project):
     after = scenes.scenes_for(project)
     assert [sc.name for sc in after] == ["Scene 1, 35.66N 139.70E", "Scene 2, 35.68N 139.77E", "Ramen under the tracks"]
     assert [s.id for s in after[2].clips] == ["C006", "C003", "C004"]
-    scenes.save_name(project, after[2], "Ramen")                    # renaming replaces, never duplicates
+    scenes.save_name(project, after[2], "Ramen")  # renaming replaces, never duplicates
     assert json.loads((project.root / "scenes.json").read_text()) == {"names": {"C006": "Ramen"}}
     scenes.save_name(project, scenes.scenes_for(project)[2], "")
     assert scenes.scenes_for(project)[2].name == "Scene 3"
@@ -192,25 +206,59 @@ def test_projects_made_before_positions_were_read_get_them_once(project, monkeyp
     assert [s["info"]["gps"] for s in saved["sources"]] == [[], [], HARAJUKU, []]
     asked.clear()
     scenes.scenes_for(project)
-    assert asked == []                                              # not asked again
+    assert asked == []  # not asked again
 
 
 # ------------------------------------------------------------------------------ real files
 
+
 def shoot(path: Path, when: str, *meta: str, seconds: float = 3.0) -> bool:
     flags = ["-movflags", "use_metadata_tags"] if any("quicktime" in m for m in meta) else []
     args = [a for m in meta for a in ("-metadata", m)]
-    return subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=s=320x180:r=30:d={seconds}",
-                           "-f", "lavfi", "-i", f"sine=f=300:d={seconds}", "-c:v", "libx264", "-preset", "ultrafast",
-                           "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", "-metadata", f"creation_time={when}",
-                           *flags, *args, str(path)], capture_output=True).returncode == 0
+    return (
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                f"testsrc2=s=320x180:r=30:d={seconds}",
+                "-f",
+                "lavfi",
+                "-i",
+                f"sine=f=300:d={seconds}",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-shortest",
+                "-metadata",
+                f"creation_time={when}",
+                *flags,
+                *args,
+                str(path),
+            ],
+            capture_output=True,
+        ).returncode
+        == 0
+    )
 
 
 @needs_ffmpeg
 def test_positions_are_read_from_files_as_cameras_write_them(tmp_path):
     assert shoot(tmp_path / "dji.mp4", "2024-11-01T01:00:00Z", "location=+35.6595+139.7005/")
-    assert shoot(tmp_path / "iphone.mov", "2024-11-01T01:05:00Z",
-                 "com.apple.quicktime.location.ISO6709=+35.6702+139.7027+035.000/")
+    assert shoot(
+        tmp_path / "iphone.mov",
+        "2024-11-01T01:05:00Z",
+        "com.apple.quicktime.location.ISO6709=+35.6702+139.7027+035.000/",
+    )
     assert shoot(tmp_path / "pocket.mp4", "2024-11-01T01:10:00Z")
     assert media.probe(tmp_path / "dji.mp4").gps == pytest.approx(SHIBUYA)
     assert media.probe(tmp_path / "iphone.mov").gps == pytest.approx(HARAJUKU)
@@ -238,9 +286,9 @@ def test_scenes_in_footage_md_the_draft_and_the_build(tmp_path):
     f.mkdir()
     assert shoot(f / "a1.mp4", "2024-11-01T01:00:00Z", "location=+35.6595+139.7005/")
     assert shoot(f / "a2.mp4", "2024-11-01T01:04:00Z", "location=+35.6596+139.7006/")
-    assert shoot(f / "b1.mp4", "2024-11-01T01:12:00Z", "location=+35.6702+139.7027/")       # 8 minutes on, 1.2 km away
+    assert shoot(f / "b1.mp4", "2024-11-01T01:12:00Z", "location=+35.6702+139.7027/")  # 8 minutes on, 1.2 km away
     assert shoot(f / "b2.mp4", "2024-11-01T01:15:00Z", "location=+35.6702+139.7027/")
-    assert shoot(f / "c1.mp4", "2024-11-01T05:00:00Z")                                       # no GPS, hours later
+    assert shoot(f / "c1.mp4", "2024-11-01T05:00:00Z")  # no GPS, hours later
     ws = tmp_path / "ws"
     ws.mkdir()
     rc(ws, "init", ".")
@@ -266,7 +314,10 @@ def test_scenes_in_footage_md_the_draft_and_the_build(tmp_path):
     plan = json.loads((ws / "projects" / "p" / "plan.json").read_text())
     assert [it["section"] for it in plan["items"]] == ["Scene 1, 35.66N 139.70E"] * 2 + ["Harajuku"] * 2 + ["Scene 3"]
     assert [(lb["text"], lb["at"]["clip"], lb["chapter"], lb["style"]) for lb in plan["labels"]] == [
-        ("Scene 1, 35.66N 139.70E", "C001", True, "place"), ("Harajuku", "C003", True, "place"), ("Scene 3", "C005", True, "place")]
+        ("Scene 1, 35.66N 139.70E", "C001", True, "place"),
+        ("Harajuku", "C003", True, "place"),
+        ("Scene 3", "C005", True, "place"),
+    ]
     # The draft takes the best second of each 3 s test clip. Use the clips whole, so the third scene
     # starts 12 s in: chapters closer than 10 s to the one before are dropped for YouTube.
     for it in plan["items"]:
@@ -275,7 +326,7 @@ def test_scenes_in_footage_md_the_draft_and_the_build(tmp_path):
     rc(ws, "build", "p", "--no-preview", "--no-reel")
     out_dir = ws / "projects" / "p" / "out" / "v1"
     xml = next(out_dir.glob("*.fcpxml")).read_text()
-    assert "Harajuku" in xml and "Scene 3" in xml                    # place labels on the timeline
+    assert "Harajuku" in xml and "Scene 3" in xml  # place labels on the timeline
     chapters = next(out_dir.glob("*chapters*")).read_text()
     assert chapters.startswith("0:00 Scene 1, 35.66N 139.70E") and "Scene 3" in chapters
 

@@ -1,4 +1,5 @@
 """An ingest with nothing to do does not read every clip's audio again."""
+
 from __future__ import annotations
 
 import json
@@ -20,9 +21,31 @@ pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ff
 def ws(tmp_path, monkeypatch):
     footage = tmp_path / "footage"
     footage.mkdir()
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30:duration=3",
-                    "-f", "lavfi", "-i", "sine=frequency=330:duration=3", "-c:v", "libx264", "-pix_fmt", "yuv420p",
-                    "-c:a", "aac", "-shortest", str(footage / "a.mp4")], check=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x180:rate=30:duration=3",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=330:duration=3",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+            str(footage / "a.mp4"),
+        ],
+        check=True,
+    )
     root = tmp_path / "ws"
     root.mkdir()
 

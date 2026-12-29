@@ -1,4 +1,5 @@
 """One file is one source, however its path is spelled or reached."""
+
 from __future__ import annotations
 
 import os
@@ -28,11 +29,13 @@ def _clip(path: Path) -> Path:
 @pytest.fixture
 def fake_probe(monkeypatch):
     """probe() without ffmpeg: the real path handling, made-up stream facts."""
+
     def probe(path: Path, need_video: bool = False):
         st = path.stat()
         info = media_info(path=str(media.canonical_path(path)))
         info.size, info.mtime = st.st_size, st.st_mtime
         return info
+
     monkeypatch.setattr(media, "probe", probe)
 
 
@@ -53,7 +56,7 @@ def test_differently_cased_paths_are_one_file(tmp_path):
     clip = _clip(tmp_path / "Footage" / "Day1" / "DJI_0192.MP4")
     typed = tmp_path / "footage" / "day1" / "dji_0192.mp4"
     assert media.canonical_path(typed) == media.canonical_path(clip)
-    assert media.canonical_path(typed).name == "DJI_0192.MP4"            # the spelling on disk wins
+    assert media.canonical_path(typed).name == "DJI_0192.MP4"  # the spelling on disk wins
     assert media.discover([tmp_path / "Footage", tmp_path / "footage"]) == [media.canonical_path(clip)]
 
 
@@ -89,6 +92,7 @@ def test_project_saved_with_another_spelling_does_not_double_up(tmp_path, fake_p
     ws = _workspace(tmp_path)
     proj = Project(name="trip", root=ws.project_dir("trip"), workspace=ws, footage=[str(tmp_path / "old")])
     from roughcut.project import Source
+
     info = media_info(path=str(tmp_path / "old" / "a.mp4"))
     proj.sources.append(Source(id="C001", path=info.path, info=info))
     key = proj.sources[0].key

@@ -1,5 +1,6 @@
 """Every transcript line that is dropped can be found again: in footage.md, and in report.md when the
 edit touched it. The voice detector can miss real speech, and a silent drop would hide that."""
+
 from __future__ import annotations
 
 import json
@@ -19,16 +20,23 @@ def _clean(words, segments, voice, **kw):
 
 
 def test_every_dropped_line_keeps_its_time_text_and_reason():
-    words = [tr.Word("so", 1.0, 1.3, 0.9), tr.Word("um", 1.4, 1.6, 0.9),
-             tr.Word("over", 10.0, 10.3, 0.99), tr.Word("there", 10.3, 10.6, 0.99),
-             tr.Word("ghost", 20.0, 20.4, 0.1),
-             *[tr.Word("bye", 30.0 + k, 30.5 + k, 0.9) for k in range(4)]]
+    words = [
+        tr.Word("so", 1.0, 1.3, 0.9),
+        tr.Word("um", 1.4, 1.6, 0.9),
+        tr.Word("over", 10.0, 10.3, 0.99),
+        tr.Word("there", 10.3, 10.6, 0.99),
+        tr.Word("ghost", 20.0, 20.4, 0.1),
+        *[tr.Word("bye", 30.0 + k, 30.5 + k, 0.9) for k in range(4)],
+    ]
     segs = [[0, 1], [2, 3], [4], [5], [6], [7], [8]]
     c = _clean(words, segs, [(0.9, 1.7), (29.9, 34.0)])
     assert [w.text for w in c.words] == ["so", "um", "bye", "bye"]
     assert [(d.start, d.end, d.text, d.reason) for d in c.dropped] == [
-        (10.0, 10.6, "over there", tr.NO_VOICE), (20.0, 20.4, "ghost", tr.NO_VOICE),
-        (32.0, 32.5, "bye", tr.REPEATED), (33.0, 33.5, "bye", tr.REPEATED)]
+        (10.0, 10.6, "over there", tr.NO_VOICE),
+        (20.0, 20.4, "ghost", tr.NO_VOICE),
+        (32.0, 32.5, "bye", tr.REPEATED),
+        (33.0, 33.5, "bye", tr.REPEATED),
+    ]
     # Nothing goes missing without a trace: kept + dropped is everything the recogniser wrote.
     assert len(c.words) + sum(len(d.text.split()) for d in c.dropped) == len(words)
 
@@ -55,7 +63,7 @@ def test_footage_md_lists_dropped_lines_in_place(fake):
     lines = timeline_lines(fake.analyses["C001"])
     at = [i for i, ln in enumerate(lines) if "over there, look" in ln]
     assert len(at) == 1 and "3.00–3.80" in lines[at[0]] and tr.NO_VOICE in lines[at[0]]
-    assert "so" in lines[at[0] - 1] or "so" in lines[at[0] - 2]            # in time order, after "so"
+    assert "so" in lines[at[0] - 1] or "so" in lines[at[0] - 2]  # in time order, after "so"
 
 
 def _report(fake, tmp_path, items):
@@ -73,7 +81,7 @@ def test_report_lists_a_dropped_line_the_edit_kept_or_cut(fake, tmp_path):
     assert [(d.text, d.fate) for d in tl.left_out_lines] == [("over there, look", "cut")]
     row = next(ln for ln in text.splitlines() if "over there, look" in ln)
     assert "3.00–3.80s" in row and "| cut |" in row and re.search(r"\d\d:\d\d:\d\d[:;]\d\d", row), row
-    assert "far away" not in text                                          # outside the edit: footage.md only
+    assert "far away" not in text  # outside the edit: footage.md only
     # Left as it is: the line is in the edit, without a caption.
     tl, text = _report(fake, tmp_path, [{"clip": "C001", "in": 0.8, "out": 7.2, "tighten": False}])
     assert [(d.text, d.fate) for d in tl.left_out_lines] == [("over there, look", "kept")]

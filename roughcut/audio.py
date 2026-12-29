@@ -8,6 +8,7 @@ Cut points are chosen on `voice_db` (the quietest moment in the voice band),
 which is more robust than a full-band threshold when there is wind, traffic or
 music under the voice.
 """
+
 from __future__ import annotations
 
 import wave
@@ -16,8 +17,8 @@ from pathlib import Path
 
 import numpy as np
 
-HOP_S = 0.01           # analysis frame = 10 ms
-_WIN = 480             # 30 ms window at 16 kHz
+HOP_S = 0.01  # analysis frame = 10 ms
+_WIN = 480  # 30 ms window at 16 kHz
 _HOP = 160
 _SR = 16000
 SAMPLE_RATE = _SR
@@ -26,9 +27,9 @@ _FLOOR_DB = -96.0
 
 @dataclass
 class AudioFeatures:
-    voice_db: np.ndarray   # float32, one value per 10 ms
+    voice_db: np.ndarray  # float32, one value per 10 ms
     total_db: np.ndarray
-    vad: np.ndarray        # bool
+    vad: np.ndarray  # bool
     duration: float
 
     @property
@@ -65,7 +66,7 @@ class AudioFeatures:
         a, b = self.idx(lo), self.idx(hi)
         if b <= a:
             return []
-        flags = self.silent()[a:b + 1]
+        flags = self.silent()[a : b + 1]
         out, start = [], None
         for i, on in enumerate([*flags, False]):
             if on and start is None:
@@ -81,7 +82,7 @@ class AudioFeatures:
         a, b = self.idx(lo), self.idx(hi)
         if b <= a:
             return lo
-        seg = self.voice_db[a:b + 1]
+        seg = self.voice_db[a : b + 1]
         if len(seg) >= 3:
             seg = np.convolve(seg, np.ones(3) / 3, mode="same")
         # Prefer the centre among equally quiet frames, so cuts don't hug a word edge.
@@ -94,7 +95,7 @@ class AudioFeatures:
         if b <= a:
             return True
         thresh = self.quiet_threshold() if thresh is None else thresh
-        return float(np.percentile(self.voice_db[a:b + 1], 80)) <= thresh
+        return float(np.percentile(self.voice_db[a : b + 1], 80)) <= thresh
 
     def voiced_run(self, lo: float, hi: float, level: float) -> float:
         """Longest unbroken stretch (seconds) inside [lo, hi] where the voice band is above `level`."""
@@ -102,7 +103,7 @@ class AudioFeatures:
         if b <= a or not self.n:
             return 0.0
         best = run = 0
-        for on in self.voice_db[a:b + 1] > level:
+        for on in self.voice_db[a : b + 1] > level:
             run = run + 1 if on else 0
             best = max(best, run)
         return best * HOP_S
@@ -111,7 +112,7 @@ class AudioFeatures:
         a, b = self.idx(lo), self.idx(hi)
         if b <= a:
             return 0.0
-        return float(np.mean(self.total_db[a:b + 1] >= level))
+        return float(np.mean(self.total_db[a : b + 1] >= level))
 
 
 def read_wav(path: Path) -> np.ndarray:
@@ -133,7 +134,7 @@ def analyze_wav(path: Path, vad_aggressiveness: int = 2) -> AudioFeatures:
         freqs = np.fft.rfftfreq(_WIN, 1 / _SR)
         band = (freqs >= 250) & (freqs <= 3800)
         window = np.hanning(_WIN).astype(np.float32)
-        norm = float(np.sum(window ** 2))
+        norm = float(np.sum(window**2))
         chunk = 6000  # frames per FFT batch (60 s) keeps memory flat on long files
         for start in range(0, n, chunk):
             stop = min(n, start + chunk)
@@ -156,8 +157,8 @@ def _vad_flags(x: np.ndarray, n: int, aggressiveness: int) -> np.ndarray:
     step = 480 * 2  # 30 ms
     flags = np.zeros(n, dtype=bool)
     for k, off in enumerate(range(0, len(pcm) - step + 1, step)):
-        if vad.is_speech(pcm[off:off + step], _SR):
-            flags[k * 3:k * 3 + 3] = True
+        if vad.is_speech(pcm[off : off + step], _SR):
+            flags[k * 3 : k * 3 + 3] = True
     return flags[:n]
 
 
@@ -188,24 +189,24 @@ def loud_events(feat: AudioFeatures, word_spans: list[tuple[float, float]]) -> l
     level = max(feat.speech_level() - 6.0, floor + 10.0)
     mask = feat.total_db >= level
     for s, e in word_spans:
-        mask[feat.idx(s - 0.08):feat.idx(e + 0.08) + 1] = False
+        mask[feat.idx(s - 0.08) : feat.idx(e + 0.08) + 1] = False
     out = []
     for s, e in intervals(mask, min_len_s=0.35, merge_gap_s=0.2):
         a, b = feat.idx(s), feat.idx(e)
-        out.append((s, e, round(float(feat.total_db[a:b + 1].max()), 1)))
+        out.append((s, e, round(float(feat.total_db[a : b + 1].max()), 1)))
     return out
 
 
 # --- steady voiced stretches ("ummm") --------------------------------------------------------
-HUM_MIN_S = 0.15            # shorter than any spoken "uh"
-HUM_MAX_S = 1.2             # longer is a held note, a drone, music: not a hesitation
-HUM_PERIODICITY = 0.45      # normalised autocorrelation peak: there is a pitch
+HUM_MIN_S = 0.15  # shorter than any spoken "uh"
+HUM_MAX_S = 1.2  # longer is a held note, a drone, music: not a hesitation
+HUM_PERIODICITY = 0.45  # normalised autocorrelation peak: there is a pitch
 HUM_PITCH_HZ = (70.0, 400.0)
-HUM_MEDIAN_DEV = 0.5        # semitones from the stretch's own median pitch (half of them within this)
-HUM_P90_DEV = 1.5           # ... and nine in ten within this: speech melody and laughter move more
-HUM_MAX_FLUX = 0.08         # mean frame-to-frame spectral change (0 = identical, 1 = unrelated)
+HUM_MEDIAN_DEV = 0.5  # semitones from the stretch's own median pitch (half of them within this)
+HUM_P90_DEV = 1.5  # ... and nine in ten within this: speech melody and laughter move more
+HUM_MAX_FLUX = 0.08  # mean frame-to-frame spectral change (0 = identical, 1 = unrelated)
 HUM_BELOW_SPEECH_DB = 12.0  # at most this far under the clip's talking level: said, not background
-_PWIN = 640                 # 40 ms pitch window
+_PWIN = 640  # 40 ms pitch window
 
 
 def _pitch_track(x: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -220,7 +221,7 @@ def _pitch_track(x: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     pad = np.concatenate([np.zeros(_PWIN // 2, np.float32), x, np.zeros(_PWIN, np.float32)])
     window = np.hanning(_PWIN).astype(np.float32)
     lo, hi = int(_SR / HUM_PITCH_HZ[1]), int(_SR / HUM_PITCH_HZ[0])
-    top = int(3200 / (_SR / 2048))                  # compare spectra up to 3.2 kHz
+    top = int(3200 / (_SR / 2048))  # compare spectra up to 3.2 kHz
     prev = None
     for start in range(0, n, 4000):
         stop = min(n, start + 4000)
@@ -228,16 +229,16 @@ def _pitch_track(x: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         frames = pad[idx]
         frames = (frames - frames.mean(axis=1, keepdims=True)) * window
         spec = np.fft.rfft(frames, 2048, axis=1)
-        ac = np.fft.irfft(np.abs(spec) ** 2, axis=1)[:, :hi + 1]
+        ac = np.fft.irfft(np.abs(spec) ** 2, axis=1)[:, : hi + 1]
         ac = ac / np.maximum(ac[:, :1], 1e-12)
-        lag = lo + np.argmax(ac[:, lo:hi + 1], axis=1)
+        lag = lo + np.argmax(ac[:, lo : hi + 1], axis=1)
         per[start:stop] = ac[np.arange(stop - start), lag]
         f0[start:stop] = _SR / lag
         mag = np.abs(spec[:, :top])
         mag = mag / (np.linalg.norm(mag, axis=1, keepdims=True) + 1e-9)
         ext = mag if prev is None else np.concatenate([prev[None, :], mag])
         d = 1.0 - np.sum(ext[1:] * ext[:-1], axis=1)
-        flux[start + (1 if prev is None else 0):stop] = d
+        flux[start + (1 if prev is None else 0) : stop] = d
         prev = mag[-1]
     return per, f0, flux
 
@@ -261,7 +262,7 @@ def find_hums(x: np.ndarray, feat: AudioFeatures) -> list[tuple[float, float, fl
     # run is not judged whole: frames where the pitch has left its neighbourhood or the spectrum is
     # changing fast end a stretch. Each stretch is then checked as a whole below.
     tone = 12 * np.log2(np.maximum(f0[:n], 1.0))
-    k = 10                                              # +/- 100 ms
+    k = 10  # +/- 100 ms
     padded = np.pad(tone, k, mode="edge")
     local = np.median(np.lib.stride_tricks.sliding_window_view(padded, 2 * k + 1), axis=1)
     on = voiced & (np.abs(tone - local) <= HUM_P90_DEV) & (flux[:n] <= 2 * HUM_MAX_FLUX)
@@ -297,17 +298,31 @@ def find_hums(x: np.ndarray, feat: AudioFeatures) -> list[tuple[float, float, fl
 
 def save(feat: AudioFeatures, path: Path) -> None:
     from .cachefile import write_npz
-    write_npz(path, voice_db=feat.voice_db.astype(np.float16), total_db=feat.total_db.astype(np.float16),
-              vad=feat.vad, duration=np.array([feat.duration]))
+
+    write_npz(
+        path,
+        voice_db=feat.voice_db.astype(np.float16),
+        total_db=feat.total_db.astype(np.float16),
+        vad=feat.vad,
+        duration=np.array([feat.duration]),
+    )
 
 
 def load(path: Path) -> AudioFeatures:
     d = np.load(path)
-    return AudioFeatures(voice_db=d["voice_db"].astype(np.float32), total_db=d["total_db"].astype(np.float32),
-                         vad=d["vad"].astype(bool), duration=float(d["duration"][0]))
+    return AudioFeatures(
+        voice_db=d["voice_db"].astype(np.float32),
+        total_db=d["total_db"].astype(np.float32),
+        vad=d["vad"].astype(bool),
+        duration=float(d["duration"][0]),
+    )
 
 
 def silent_features(duration: float) -> AudioFeatures:
     n = int(np.ceil(duration / HOP_S))
-    return AudioFeatures(voice_db=np.full(n, _FLOOR_DB, np.float32), total_db=np.full(n, _FLOOR_DB, np.float32),
-                         vad=np.zeros(n, bool), duration=duration)
+    return AudioFeatures(
+        voice_db=np.full(n, _FLOOR_DB, np.float32),
+        total_db=np.full(n, _FLOOR_DB, np.float32),
+        vad=np.zeros(n, bool),
+        duration=duration,
+    )

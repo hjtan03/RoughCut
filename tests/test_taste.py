@@ -29,8 +29,9 @@ def test_unknown_key_rejected(ws):
 
 
 def test_rules_override_profile_and_settings(ws):
-    (ws.taste_dir / "profile.json").write_text(json.dumps({"targets": {"punch.scale": 1.2, "pacing.median_shot": 2.0},
-                                                           "references": []}))
+    (ws.taste_dir / "profile.json").write_text(
+        json.dumps({"targets": {"punch.scale": 1.2, "pacing.median_shot": 2.0}, "references": []})
+    )
     taste.add_rule(ws, "pauses", key="tighten.min_pause", value=0.6)
     s = taste.apply_to_settings(ws, ws.settings)
     assert s.punch_scale == pytest.approx(1.2)
@@ -38,10 +39,27 @@ def test_rules_override_profile_and_settings(ws):
 
 
 def test_lint_finds_conflicts_and_duplicates(ws):
-    data = {"rules": [
-        {"id": "r1", "text": "captions small", "key": "captions.case", "value": "lower", "source": "user", "added": "x"},
-        {"id": "r2", "text": "Captions  small", "key": "captions.case", "value": "upper", "source": "user", "added": "x"},
-    ], "label_styles": {"place": {"sizee": 1}}}
+    data = {
+        "rules": [
+            {
+                "id": "r1",
+                "text": "captions small",
+                "key": "captions.case",
+                "value": "lower",
+                "source": "user",
+                "added": "x",
+            },
+            {
+                "id": "r2",
+                "text": "Captions  small",
+                "key": "captions.case",
+                "value": "upper",
+                "source": "user",
+                "added": "x",
+            },
+        ],
+        "label_styles": {"place": {"sizee": 1}},
+    }
     taste.save(ws, data)
     issues = "\n".join(taste.lint(ws))
     assert "2 active rules" in issues and "same text" in issues and "label style 'place'" in issues

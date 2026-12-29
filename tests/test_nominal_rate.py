@@ -1,4 +1,5 @@
 """Nominal frame rate from ffprobe's two numbers, and camera cuts timed on the clip's real grid."""
+
 from __future__ import annotations
 
 import shutil
@@ -12,35 +13,38 @@ from roughcut import media, shots
 NTSC30, NTSC60, NTSC24 = F(30000, 1001), F(60000, 1001), F(24000, 1001)
 
 
-@pytest.mark.parametrize("r, avg, rate, variable", [
-    # Constant frame rate: both numbers agree.
-    (NTSC30, NTSC30, NTSC30, False),
-    (F(30), F(30), F(30), False),
-    (NTSC60, NTSC60, NTSC60, False),
-    (NTSC24, NTSC24, NTSC24, False),
-    (F(25), F(25), F(25), False),
-    # Phone: 30 fps grid with a few frames missing. The average is nearer 29.97 but the clip is 30.
-    (F(30), F(2998, 100), F(30), False),
-    (F(30), F(2994, 100), F(30), False),
-    (F(30), F(2999, 100), F(30), False),
-    (F(60), F(5996, 100), F(60), False),
-    (F(24), F(2399, 100), F(24), False),
-    # Phone in low light: far off the grid rate, still a 30 fps clip, flagged variable.
-    (F(30), F(295, 10), F(30), True),
-    (F(30), F(27), F(30), True),
-    # Average is exactly a standard rate: trust it over a coarser grid value.
-    (F(30), NTSC30, NTSC30, False),
-    (F(60), NTSC60, NTSC60, False),
-    # "Grid" that is really a container timescale: ignore it.
-    (F(600), NTSC30, NTSC30, True),
-    (F(90000), F(25), F(25), True),
-    (F(90000), F(2998, 100), NTSC30, True),
-    (F(120), F(30), F(30), True),
-    # One number missing.
-    (None, F(24), F(24), False),
-    (F(50), None, F(50), False),
-    (None, None, F(25), False),
-])
+@pytest.mark.parametrize(
+    "r, avg, rate, variable",
+    [
+        # Constant frame rate: both numbers agree.
+        (NTSC30, NTSC30, NTSC30, False),
+        (F(30), F(30), F(30), False),
+        (NTSC60, NTSC60, NTSC60, False),
+        (NTSC24, NTSC24, NTSC24, False),
+        (F(25), F(25), F(25), False),
+        # Phone: 30 fps grid with a few frames missing. The average is nearer 29.97 but the clip is 30.
+        (F(30), F(2998, 100), F(30), False),
+        (F(30), F(2994, 100), F(30), False),
+        (F(30), F(2999, 100), F(30), False),
+        (F(60), F(5996, 100), F(60), False),
+        (F(24), F(2399, 100), F(24), False),
+        # Phone in low light: far off the grid rate, still a 30 fps clip, flagged variable.
+        (F(30), F(295, 10), F(30), True),
+        (F(30), F(27), F(30), True),
+        # Average is exactly a standard rate: trust it over a coarser grid value.
+        (F(30), NTSC30, NTSC30, False),
+        (F(60), NTSC60, NTSC60, False),
+        # "Grid" that is really a container timescale: ignore it.
+        (F(600), NTSC30, NTSC30, True),
+        (F(90000), F(25), F(25), True),
+        (F(90000), F(2998, 100), NTSC30, True),
+        (F(120), F(30), F(30), True),
+        # One number missing.
+        (None, F(24), F(24), False),
+        (F(50), None, F(50), False),
+        (None, None, F(25), False),
+    ],
+)
 def test_nominal_rate(r, avg, rate, variable):
     got, measured, is_variable = media.nominal_rate(r, avg)
     assert got == rate
@@ -55,16 +59,41 @@ def phone_clip(tmp_path_factory):
         pytest.skip("needs ffmpeg")
     path = tmp_path_factory.mktemp("vfr") / "phone.mp4"
     subprocess.run(
-        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=90",
-         "-f", "lavfi", "-i", "smptebars=s=320x180:r=30:d=10",
-         "-filter_complex", "[0:v][1:v]concat=n=2:v=1,select='mod(n+1\\,1000)'[v]", "-map", "[v]",
-         "-fps_mode", "vfr", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(path)], check=True)
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=320x180:r=30:d=90",
+            "-f",
+            "lavfi",
+            "-i",
+            "smptebars=s=320x180:r=30:d=10",
+            "-filter_complex",
+            "[0:v][1:v]concat=n=2:v=1,select='mod(n+1\\,1000)'[v]",
+            "-map",
+            "[v]",
+            "-fps_mode",
+            "vfr",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            str(path),
+        ],
+        check=True,
+    )
     return path
 
 
 def test_phone_clip_probes_as_30(phone_clip):
     info = media.probe(phone_clip)
-    assert info.rate_measured == pytest.approx(29.98, abs=0.005)      # the case that used to snap to 29.97
+    assert info.rate_measured == pytest.approx(29.98, abs=0.005)  # the case that used to snap to 29.97
     assert info.rate == "30/1"
 
 

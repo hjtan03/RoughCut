@@ -12,6 +12,7 @@ analysis only; it stays in your workspace and is never used in an edit) and meas
 `roughcut style build` merges all references into `taste/profile.json`: a weighted
 median of every metric, used as targets by `roughcut build`'s style check.
 """
+
 from __future__ import annotations
 
 import json
@@ -87,8 +88,14 @@ def add_reference(ws: Workspace, source: str, name: str | None = None, weight: f
         d = refs_dir(ws) / slug
         d.mkdir(parents=True, exist_ok=True)
         video = _ytdlp_download(source, d)
-        meta = {"name": name or title, "title": title, "channel": channel, "url": source,
-                "duration": info.get("duration"), "weight": weight}
+        meta = {
+            "name": name or title,
+            "title": title,
+            "channel": channel,
+            "url": source,
+            "duration": info.get("duration"),
+            "weight": weight,
+        }
     else:
         src = Path(source).expanduser().resolve()
         if not src.is_file():
@@ -113,15 +120,19 @@ def _ytdlp() -> list[str]:
     try:
         import yt_dlp  # noqa: F401
         import sys
+
         return [sys.executable, "-m", "yt_dlp"]
     except ImportError:
-        raise RuntimeError("yt-dlp is needed to analyse YouTube links: `brew install yt-dlp` or `pip install yt-dlp`. "
-                           "You can also pass a downloaded video file instead of a link.")
+        raise RuntimeError(
+            "yt-dlp is needed to analyse YouTube links: `brew install yt-dlp` or `pip install yt-dlp`. "
+            "You can also pass a downloaded video file instead of a link."
+        )
 
 
 def _ytdlp_info(url: str) -> dict:
-    proc = subprocess.run([*_ytdlp(), "--dump-single-json", "--no-playlist", "--skip-download", url],
-                          capture_output=True, text=True)
+    proc = subprocess.run(
+        [*_ytdlp(), "--dump-single-json", "--no-playlist", "--skip-download", url], capture_output=True, text=True
+    )
     if proc.returncode != 0:
         raise RuntimeError(f"yt-dlp could not read {url}: {proc.stderr.strip()[-400:]}")
     return json.loads(proc.stdout)
@@ -132,9 +143,25 @@ def _ytdlp_download(url: str, d: Path) -> Path:
     vids = [p for p in existing if p.suffix in (".mp4", ".mkv", ".webm", ".mov")]
     if vids:
         return vids[0]
-    media.run([*_ytdlp(), "--no-playlist", "-f", "bv*[height<=720]+ba/b[height<=720]/b",
-               "--merge-output-format", "mp4", "--write-auto-subs", "--write-subs", "--sub-langs", "en.*,en",
-               "--sub-format", "vtt", "-o", str(d / "video.%(ext)s"), url])
+    media.run(
+        [
+            *_ytdlp(),
+            "--no-playlist",
+            "-f",
+            "bv*[height<=720]+ba/b[height<=720]/b",
+            "--merge-output-format",
+            "mp4",
+            "--write-auto-subs",
+            "--write-subs",
+            "--sub-langs",
+            "en.*,en",
+            "--sub-format",
+            "vtt",
+            "-o",
+            str(d / "video.%(ext)s"),
+            url,
+        ]
+    )
     vids = [p for p in sorted(d.glob("video.*")) if p.suffix in (".mp4", ".mkv", ".webm", ".mov")]
     if not vids:
         raise RuntimeError("yt-dlp finished but no video file was written")
@@ -142,6 +169,7 @@ def _ytdlp_download(url: str, d: Path) -> Path:
 
 
 # ------------------------------------------------------------------ analysis
+
 
 def analyze_reference(d: Path) -> dict:
     meta = json.loads((d / "meta.json").read_text())
@@ -155,8 +183,15 @@ def analyze_reference(d: Path) -> dict:
     log.info("  checking %d cuts for punch-ins", len(cuts))
     punches = _punch_ins(video, shot_list)
     picture = [s for s in shot_list if s.luma >= 14]  # black beats are counted separately
-    m = shot_metrics(ShotList([s.duration for s in picture], [s.start for s in picture],
-                              [p for p, _ in punches if p > 1.0], len(blacks), info.duration))
+    m = shot_metrics(
+        ShotList(
+            [s.duration for s in picture],
+            [s.start for s in picture],
+            [p for p, _ in punches if p > 1.0],
+            len(blacks),
+            info.duration,
+        )
+    )
     if punches:  # a punch-out (0.87x) is the same zoom step seen from the other side
         m["punch.scale"] = round(statistics.median(max(p, 1 / p) for p, _ in punches), 3)
 
@@ -172,7 +207,7 @@ def analyze_reference(d: Path) -> dict:
         if subs:
             speech_mask = np.zeros_like(feat.vad)
             for s, e in subs:
-                speech_mask[feat.idx(s):feat.idx(e) + 1] = True
+                speech_mask[feat.idx(s) : feat.idx(e) + 1] = True
         m["speech.share"] = round(100 * float(speech_mask.mean()), 1) if len(speech_mask) else 0.0
         quiet = ~speech_mask
         if quiet.any():
@@ -249,8 +284,11 @@ def _punch_ins(video: Path, shot_list) -> list[tuple[float, float]]:
 
 
 def _lufs(video: Path) -> float | None:
-    proc = subprocess.run(["ffmpeg", "-nostats", "-i", str(video), "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"],
-                          capture_output=True, text=True)
+    proc = subprocess.run(
+        ["ffmpeg", "-nostats", "-i", str(video), "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"],
+        capture_output=True,
+        text=True,
+    )
     m = re.findall(r"I:\s+(-?\d+(?:\.\d+)?) LUFS", proc.stderr)
     return float(m[-1]) if m else None
 
@@ -263,8 +301,10 @@ def _subtitle_spans(d: Path) -> list[tuple[float, float]]:
     for line in vtts[0].read_text(errors="replace").splitlines():
         m = re.match(r"(\d+:)?(\d+):(\d+\.\d+)\s+-->\s+(\d+:)?(\d+):(\d+\.\d+)", line.strip())
         if m:
+
             def secs(h, mm, ss):
                 return (int(h[:-1]) if h else 0) * 3600 + int(mm) * 60 + float(ss)
+
             spans.append((secs(m[1], m[2], m[3]), secs(m[4], m[5], m[6])))
     merged: list[tuple[float, float]] = []
     for s, e in sorted(spans):
@@ -291,10 +331,12 @@ def _sheets(video: Path, shot_list, out: Path, cols: int = 6, rows: int = 5, tw:
     for name, times in (("opening", opening), ("body", rest)):
         per = cols * rows
         for k in range(0, len(times), per):
-            chunk = times[k:k + per]
+            chunk = times[k : k + per]
             thumbs = media.grab_frames(video, chunk, tw)
             th = max(t.height for t in thumbs)
-            sheet = Image.new("RGB", (cols * (tw + 4) + 4, ((len(chunk) + cols - 1) // cols) * (th + 4) + 4), (15, 15, 15))
+            sheet = Image.new(
+                "RGB", (cols * (tw + 4) + 4, ((len(chunk) + cols - 1) // cols) * (th + 4) + 4), (15, 15, 15)
+            )
             dr = ImageDraw.Draw(sheet)
             for j, (t, im) in enumerate(zip(chunk, thumbs)):
                 x, y = 4 + (j % cols) * (tw + 4), 4 + (j // cols) * (th + 4)
@@ -309,6 +351,7 @@ def _sheets(video: Path, shot_list, out: Path, cols: int = 6, rows: int = 5, tw:
 
 
 # ------------------------------------------------------------------ profile
+
 
 def list_refs(ws: Workspace) -> list[dict]:
     refs = []
@@ -331,15 +374,25 @@ def build_profile(ws: Workspace) -> dict:
     targets: dict[str, float] = {}
     spread: dict[str, list[float]] = {}
     for key in METRICS:
-        vals = [(r["metrics"][key], float(r["meta"].get("weight", 1.0))) for r in refs
-                if isinstance(r["metrics"].get(key), (int, float))]
+        vals = [
+            (r["metrics"][key], float(r["meta"].get("weight", 1.0)))
+            for r in refs
+            if isinstance(r["metrics"].get(key), (int, float))
+        ]
         if not vals:
             continue
         targets[key] = round(_weighted_median(vals), 3)
         spread[key] = [round(min(v for v, _ in vals), 3), round(max(v for v, _ in vals), 3)]
     profile = {
-        "references": [{"slug": r["slug"], "name": r["meta"].get("name"), "weight": r["meta"].get("weight", 1.0),
-                        "notes": str((r["dir"] / "notes.md").relative_to(ws.root))} for r in refs],
+        "references": [
+            {
+                "slug": r["slug"],
+                "name": r["meta"].get("name"),
+                "weight": r["meta"].get("weight", 1.0),
+                "notes": str((r["dir"] / "notes.md").relative_to(ws.root)),
+            }
+            for r in refs
+        ],
         "targets": targets,
         "range": spread,
     }

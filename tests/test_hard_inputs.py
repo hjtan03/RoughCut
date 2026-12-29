@@ -1,5 +1,6 @@
 """Awkward footage either works or is left out with one clear line. Never a traceback, and one
 bad file never takes the rest of the project down."""
+
 from __future__ import annotations
 
 import json
@@ -61,6 +62,7 @@ def skips(caplog) -> list[str]:
 
 # ------------------------------------------------------------------ files that cannot be used
 
+
 @needs_ffmpeg
 def test_empty_truncated_audio_only_and_non_video_files_are_skipped_with_one_line_each(ws, tmp_path, caplog):
     f = tmp_path / "footage"
@@ -68,10 +70,10 @@ def test_empty_truncated_audio_only_and_non_video_files_are_skipped_with_one_lin
     assert ff("-f", "lavfi", "-i", f"{V}:d=3", *tone(3), *X264, "-c:a", "aac", "-shortest", f / "good.mp4")
     (f / "zero.mp4").write_bytes(b"")
     whole = (f / "good.mp4").read_bytes()
-    (f / "truncated.mp4").write_bytes(whole[:len(whole) // 3])
+    (f / "truncated.mp4").write_bytes(whole[: len(whole) // 3])
     (f / "notes.mov").write_text("this is a text file someone renamed\n" * 50)
     assert ff(*tone(3), "-c:a", "aac", "-vn", f / "audio_only.mp4")
-    assert ff(*tone(3), f / "voice memo.wav")                            # not a video extension: not looked at
+    assert ff(*tone(3), f / "voice memo.wav")  # not a video extension: not looked at
 
     caplog.set_level(logging.WARNING)
     code, out = rc(ws, "new", "p", f)
@@ -106,8 +108,10 @@ def test_a_folder_with_nothing_usable_says_so_at_every_step(ws, tmp_path):
 
 def test_probe_reasons_are_one_plain_line():
     why = media._why_unreadable
-    assert why("[mov,mp4,m4a,3gp,3g2,mj2 @ 0x86b064000] moov atom not found\n/x/a.mp4: Invalid data found when "
-               "processing input\n").startswith("not a complete video file")
+    assert why(
+        "[mov,mp4,m4a,3gp,3g2,mj2 @ 0x86b064000] moov atom not found\n/x/a.mp4: Invalid data found when "
+        "processing input\n"
+    ).startswith("not a complete video file")
     assert why("/x/a.mp4: Invalid data found when processing input") == "not a media file ffmpeg can read"
     assert why("/x/a.mp4: Permission denied") == "no permission to read it"
     assert why("[matroska @ 0x1] something odd\n/x/a.mkv: End of file\n") == "End of file"
@@ -117,28 +121,106 @@ def test_probe_reasons_are_one_plain_line():
 
 # ------------------------------------------------------------------ files that must simply work
 
+
 @needs_ffmpeg
 def test_silent_quiet_noisy_musical_portrait_and_hdr_clips_all_build(ws, tmp_path):
     f = tmp_path / "footage"
     f.mkdir()
     made = {}
     made["noaudio.mp4"] = ff("-f", "lavfi", "-i", f"{V}:d=3", *X264, "-an", f / "noaudio.mp4")
-    made["nospeech.mp4"] = ff("-f", "lavfi", "-i", f"{V}:d=3", "-f", "lavfi", "-i", "anoisesrc=c=pink:a=0.05:d=3",
-                              *X264, "-c:a", "aac", "-shortest", f / "nospeech.mp4")
-    made["silent.mp4"] = ff("-f", "lavfi", "-i", f"{V}:d=3", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
-                            *X264, "-c:a", "aac", "-t", "3", f / "silent.mp4")             # digital silence
-    made["wind.mp4"] = ff("-f", "lavfi", "-i", f"{V}:d=3", "-f", "lavfi", "-i", "anoisesrc=c=brown:a=0.9:d=3",
-                          "-af", "lowpass=f=300,volume=4", *X264, "-c:a", "aac", "-shortest", f / "wind.mp4")
-    made["music.mp4"] = ff("-f", "lavfi", "-i", f"{V}:d=3", *tone(3, 220), *tone(3, 277), *tone(3, 330),
-                           "-filter_complex", "[1:a][2:a][3:a]amix=inputs=3,tremolo=f=4:d=0.8[a]", "-map", "0:v",
-                           "-map", "[a]", *X264, "-c:a", "aac", "-shortest", f / "music.mp4")
+    made["nospeech.mp4"] = ff(
+        "-f",
+        "lavfi",
+        "-i",
+        f"{V}:d=3",
+        "-f",
+        "lavfi",
+        "-i",
+        "anoisesrc=c=pink:a=0.05:d=3",
+        *X264,
+        "-c:a",
+        "aac",
+        "-shortest",
+        f / "nospeech.mp4",
+    )
+    made["silent.mp4"] = ff(
+        "-f",
+        "lavfi",
+        "-i",
+        f"{V}:d=3",
+        "-f",
+        "lavfi",
+        "-i",
+        "anullsrc=r=48000:cl=stereo",
+        *X264,
+        "-c:a",
+        "aac",
+        "-t",
+        "3",
+        f / "silent.mp4",
+    )  # digital silence
+    made["wind.mp4"] = ff(
+        "-f",
+        "lavfi",
+        "-i",
+        f"{V}:d=3",
+        "-f",
+        "lavfi",
+        "-i",
+        "anoisesrc=c=brown:a=0.9:d=3",
+        "-af",
+        "lowpass=f=300,volume=4",
+        *X264,
+        "-c:a",
+        "aac",
+        "-shortest",
+        f / "wind.mp4",
+    )
+    made["music.mp4"] = ff(
+        "-f",
+        "lavfi",
+        "-i",
+        f"{V}:d=3",
+        *tone(3, 220),
+        *tone(3, 277),
+        *tone(3, 330),
+        "-filter_complex",
+        "[1:a][2:a][3:a]amix=inputs=3,tremolo=f=4:d=0.8[a]",
+        "-map",
+        "0:v",
+        "-map",
+        "[a]",
+        *X264,
+        "-c:a",
+        "aac",
+        "-shortest",
+        f / "music.mp4",
+    )
     assert all(made.values()), made
     # A phone held upright: landscape pixels plus a rotation flag (needs ffmpeg 6+ to write).
     rotated = ff("-display_rotation:v:0", "90", "-i", f / "nospeech.mp4", "-c", "copy", f / "rotated.mp4")
     # iPhone HDR: HEVC, 10 bit, HLG.
-    hdr = ff("-f", "lavfi", "-i", f"{V}:d=3", *tone(3), "-c:v", "libx265", "-preset", "ultrafast", "-pix_fmt",
-             "yuv420p10le", "-x265-params", "log-level=error:colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc",
-             "-tag:v", "hvc1", "-c:a", "aac", "-shortest", f / "hdr.mov")
+    hdr = ff(
+        "-f",
+        "lavfi",
+        "-i",
+        f"{V}:d=3",
+        *tone(3),
+        "-c:v",
+        "libx265",
+        "-preset",
+        "ultrafast",
+        "-pix_fmt",
+        "yuv420p10le",
+        "-x265-params",
+        "log-level=error:colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc",
+        "-tag:v",
+        "hvc1",
+        "-c:a",
+        "aac",
+        "-shortest",
+        f / "hdr.mov",
+    )
 
     for step in (("new", "p", f), ("ingest", "p"), ("pack", "p"), ("draft", "p")):
         code, out = rc(ws, *step)
@@ -148,7 +230,10 @@ def test_silent_quiet_noisy_musical_portrait_and_hdr_clips_all_build(ws, tmp_pat
     assert set(sources) == set(made) | ({"rotated.mp4"} if rotated else set()) | ({"hdr.mov"} if hdr else set())
     md = (proj / "analysis" / "footage.md").read_text()
     assert "NOT ANALYSED" not in md
-    head = {name: next(ln for ln in md.split(f"## {s['id']} — {name}\n")[1].splitlines() if ln) for name, s in sources.items()}
+    head = {
+        name: next(ln for ln in md.split(f"## {s['id']} — {name}\n")[1].splitlines() if ln)
+        for name, s in sources.items()
+    }
     assert head["noaudio.mp4"].endswith("no audio") and "speech 0%" in head["noaudio.mp4"]
     assert "speech 0%" in head["silent.mp4"]
     if rotated:
@@ -175,8 +260,18 @@ def test_files_with_the_same_name_in_different_folders_stay_apart(ws, tmp_path):
     f = tmp_path / "footage"
     for day, pattern, secs in (("day1", "testsrc2", 2), ("day2", "testsrc", 3), ("day2/b cam", "smptebars", 4)):
         (f / day).mkdir(parents=True, exist_ok=True)
-        assert ff("-f", "lavfi", "-i", f"{pattern}=s=320x180:r=30:d={secs}", *tone(secs), *X264, "-c:a", "aac",
-                  "-shortest", f / day / "DJI_0001.mp4")
+        assert ff(
+            "-f",
+            "lavfi",
+            "-i",
+            f"{pattern}=s=320x180:r=30:d={secs}",
+            *tone(secs),
+            *X264,
+            "-c:a",
+            "aac",
+            "-shortest",
+            f / day / "DJI_0001.mp4",
+        )
     assert ff("-f", "lavfi", "-i", f"{V}:d=2", *X264, "-an", f / "other.mp4")
     code, out = rc(ws, "new", "p", f, "--order", "name")
     assert code == 0
@@ -190,27 +285,35 @@ def test_files_with_the_same_name_in_different_folders_stay_apart(ws, tmp_path):
     data = json.loads((proj / "project.json").read_text())
     same = [s for s in data["sources"] if s["path"].endswith("DJI_0001.mp4")]
     assert len(same) == 3 and len({s["id"] for s in same}) == 3
-    assert sorted(round(s["info"]["duration"]) for s in same) == [2, 3, 4]         # each analysed as itself
+    assert sorted(round(s["info"]["duration"]) for s in same) == [2, 3, 4]  # each analysed as itself
     assert len({s["info"]["size"] for s in same}) == 3
     md = (proj / "analysis" / "footage.md").read_text()
     assert "— day1/DJI_0001.mp4\n" in md and "— b cam/DJI_0001.mp4\n" in md
     xml = (proj / "out" / "v1" / "p.fcpxml").read_text()
-    assert xml.count('name="DJI_0001.mp4"') == 3 and "day1/DJI_0001.mp4\"" in xml      # plain names, three files
+    assert xml.count('name="DJI_0001.mp4"') == 3 and 'day1/DJI_0001.mp4"' in xml  # plain names, three files
 
 
 def test_names_get_only_as_much_folder_as_they_need(tmp_path):
     proj = Project(name="t", root=tmp_path, workspace=None)
-    for i, p in enumerate(["/trip/day1/cam/clip.mp4", "/trip/day2/cam/clip.mp4", "/trip/day2/CLIP.MP4", "/trip/solo.mp4"]):
+    for i, p in enumerate(
+        ["/trip/day1/cam/clip.mp4", "/trip/day2/cam/clip.mp4", "/trip/day2/CLIP.MP4", "/trip/solo.mp4"]
+    ):
         proj.sources.append(Source(id=f"C00{i + 1}", path=p, info=media_info(path=p)))
     proj.name_sources()
-    assert [s.name for s in proj.sources] == ["day1/cam/clip.mp4", "day2/cam/clip.mp4", "trip/day2/CLIP.MP4", "solo.mp4"]
+    assert [s.name for s in proj.sources] == [
+        "day1/cam/clip.mp4",
+        "day2/cam/clip.mp4",
+        "trip/day2/CLIP.MP4",
+        "solo.mp4",
+    ]
     assert [s.filename for s in proj.sources][:2] == ["clip.mp4", "clip.mp4"]
     proj.sources = proj.sources[:1]
     proj.name_sources()
-    assert proj.sources[0].name == "clip.mp4"                       # no longer shared: plain again
+    assert proj.sources[0].name == "clip.mp4"  # no longer shared: plain again
 
 
 # ------------------------------------------------------------------ speech that is not English
+
 
 def test_japanese_is_written_without_spaces_between_the_recognisers_pieces():
     assert join_words(["今日は", "渋", "谷", "に", "来", "ました。"]) == "今日は渋谷に来ました。"
@@ -226,16 +329,27 @@ def test_japanese_speech_goes_through_to_footage_md_and_captions(ws, tmp_path):
     f.mkdir()
     assert ff("-f", "lavfi", "-i", f"{V}:d=6", *tone(6), *X264, "-c:a", "aac", "-shortest", f / "street.mp4")
     pieces = ["今日は", "渋", "谷", "に", "来", "ました。", "とても", "人", "が", "多", "い", "です。"]
-    words = [{"word": p, "start": 0.5 + i * 0.4, "end": 0.85 + i * 0.4, "probability": 0.9} for i, p in enumerate(pieces)]
-    (f / "street.mp4.words.json").write_text(json.dumps({"words": [[w["start"], w["end"], w["word"], 0.9] for w in words],
-                                                         "segments": [list(range(len(words)))], "language": "ja"}))
+    words = [
+        {"word": p, "start": 0.5 + i * 0.4, "end": 0.85 + i * 0.4, "probability": 0.9} for i, p in enumerate(pieces)
+    ]
+    (f / "street.mp4.words.json").write_text(
+        json.dumps(
+            {
+                "words": [[w["start"], w["end"], w["word"], 0.9] for w in words],
+                "segments": [list(range(len(words)))],
+                "language": "ja",
+            }
+        )
+    )
     for step in (("new", "p", f), ("ingest", "p"), ("pack", "p", "--no-sheets")):
         code, out = rc(ws, *step)
         assert code == 0, out
     proj = ws / "projects" / "p"
     md = (proj / "analysis" / "footage.md").read_text()
     assert "今日は渋谷に来ました。とても人が多いです。" in md
-    (proj / "plan.json").write_text(json.dumps({"items": [{"clip": "C001", "in": 0.2, "out": 5.6}], "captions": "spoken"}))
+    (proj / "plan.json").write_text(
+        json.dumps({"items": [{"clip": "C001", "in": 0.2, "out": 5.6}], "captions": "spoken"})
+    )
     code, out = rc(ws, "build", "p", "--no-preview", "--no-reel")
     assert code == 0, out
     srt = next((proj / "out" / "v1").glob("*.srt")).read_text()

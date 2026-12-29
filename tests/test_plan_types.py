@@ -1,5 +1,6 @@
 """Whatever is in plan.json, parsing ends in a Plan or a PlanError that names the problem.
 Never a TypeError/AttributeError, and never a silently wrong value."""
+
 from __future__ import annotations
 
 import copy
@@ -16,22 +17,62 @@ FULL = {
     "notes": "n",
     "timeline": {"fps": "29.97", "width": 1920, "height": 1080},
     "items": [
-        {"clip": "C001", "in": 1.0, "out": 4.0, "why": "a", "tighten": True, "punch": 1.1, "volume_db": -3,
-         "review": "check", "allow_repeat": False, "section": "Intro", "snap": True},
+        {
+            "clip": "C001",
+            "in": 1.0,
+            "out": 4.0,
+            "why": "a",
+            "tighten": True,
+            "punch": 1.1,
+            "volume_db": -3,
+            "review": "check",
+            "allow_repeat": False,
+            "section": "Intro",
+            "snap": True,
+        },
         {"black": 1.0, "why": "beat", "section": "Intro"},
         {"clip": "C002", "in": 0.0, "out": 2.0, "why": "b", "punch": "none", "volume_db": "mute"},
     ],
-    "labels": [{"text": "Tokyo", "at": {"clip": "C001", "t": 1.5, "item": 1, "offset": 0.2}, "dur": 2.0,
-                "style": "place", "chapter": True},
-               {"text": "x", "at": {"item": 3, "offset": 0.5}, "style": {"font": "Inter"}}],
+    "labels": [
+        {
+            "text": "Tokyo",
+            "at": {"clip": "C001", "t": 1.5, "item": 1, "offset": 0.2},
+            "dur": 2.0,
+            "style": "place",
+            "chapter": True,
+        },
+        {"text": "x", "at": {"item": 3, "offset": 0.5}, "style": {"font": "Inter"}},
+    ],
     "markers": [{"at": {"tl": 2.0}, "note": "look"}],
     "music": [{"file": "song.mp3", "from": {"item": 1}, "to": {"item": 3}, "gain_db": -20, "file_in": 3.0}],
     "captions": [{"text": "hi", "at": {"clip": "C001", "t": 1.2}, "dur": 1.5}],
-    "rejected": [], "storyboard": [], "style": {},
+    "rejected": [],
+    "storyboard": [],
+    "style": {},
 }
 
-JUNK = [None, True, False, 0, -1, 3, 1.5, "", "x", "30", "false", [], {}, [1], ["a"], {"a": 1},
-        float("nan"), float("inf"), -float("inf"), 1e308]
+JUNK = [
+    None,
+    True,
+    False,
+    0,
+    -1,
+    3,
+    1.5,
+    "",
+    "x",
+    "30",
+    "false",
+    [],
+    {},
+    [1],
+    ["a"],
+    {"a": 1},
+    float("nan"),
+    float("inf"),
+    -float("inf"),
+    1e308,
+]
 
 
 def _paths(node, here=()):
@@ -61,6 +102,7 @@ def _delete(plan, path):
 
 def _check_types(plan: Plan):
     """A plan that parsed holds exactly the types the build relies on."""
+
     def number(v):
         return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
@@ -125,7 +167,7 @@ def test_any_value_replaced_by_junk_is_a_plan_or_a_plan_error():
             except PlanError as e:
                 errors += 1
                 assert e.errors and all(isinstance(m, str) and m for m in e.errors), (path, junk)
-            except Exception as e:      # noqa: BLE001 - this is the point of the test
+            except Exception as e:  # noqa: BLE001 - this is the point of the test
                 pytest.fail(f"{type(e).__name__} for {'.'.join(map(str, path))} = {junk!r}: {e}")
     assert tried > 1000 and errors > tried / 2
 
@@ -154,23 +196,26 @@ def _with(path, value):
     return plan
 
 
-@pytest.mark.parametrize("path, value, says", [
-    # The four cases from the review.
-    (("labels", 0, "at", "offset"), "0.5", "labels[1].at.offset: must be a number of seconds"),
-    (("music", 0, "gain_db"), "loud", "music[1].gain_db: must be a number of dB"),
-    (("music", 0, "file_in"), [], "music[1].file_in: must be a number of seconds"),
-    (("timeline",), "30", "timeline: an object like"),
-    (("captions", 0, "dur"), "2", "captions[1].dur: must be a number of seconds"),
-    # Values that used to pass and mean something else.
-    (("items", 0, "snap"), "false", "items[1].snap: true or false"),
-    (("items", 0, "allow_repeat"), "no", "items[1].allow_repeat: true or false"),
-    (("items", 0, "punch"), True, "items[1].punch"),
-    (("items", 0, "in"), float("nan"), "items[1].in: must be a number of seconds"),
-    (("labels", 0, "at", "item"), True, "labels[1].at.item: an item number"),
-    (("labels", 0, "at", "typo"), 1, "labels[1].at: unknown key 'typo'"),
-    (("labels",), 5, "labels: must be a list"),
-    (("timeline", "width"), "1920", "timeline.width: a whole number of pixels"),
-])
+@pytest.mark.parametrize(
+    "path, value, says",
+    [
+        # The four cases from the review.
+        (("labels", 0, "at", "offset"), "0.5", "labels[1].at.offset: must be a number of seconds"),
+        (("music", 0, "gain_db"), "loud", "music[1].gain_db: must be a number of dB"),
+        (("music", 0, "file_in"), [], "music[1].file_in: must be a number of seconds"),
+        (("timeline",), "30", "timeline: an object like"),
+        (("captions", 0, "dur"), "2", "captions[1].dur: must be a number of seconds"),
+        # Values that used to pass and mean something else.
+        (("items", 0, "snap"), "false", "items[1].snap: true or false"),
+        (("items", 0, "allow_repeat"), "no", "items[1].allow_repeat: true or false"),
+        (("items", 0, "punch"), True, "items[1].punch"),
+        (("items", 0, "in"), float("nan"), "items[1].in: must be a number of seconds"),
+        (("labels", 0, "at", "item"), True, "labels[1].at.item: an item number"),
+        (("labels", 0, "at", "typo"), 1, "labels[1].at: unknown key 'typo'"),
+        (("labels",), 5, "labels: must be a list"),
+        (("timeline", "width"), "1920", "timeline.width: a whole number of pixels"),
+    ],
+)
 def test_wrong_values_are_named(path, value, says):
     with pytest.raises(PlanError) as e:
         Plan.from_dict(_with(path, value))
@@ -179,8 +224,18 @@ def test_wrong_values_are_named(path, value, says):
 
 def test_null_on_an_optional_key_means_not_set():
     plan = copy.deepcopy(FULL)
-    plan["items"][0].update({"review": None, "why": None, "section": None, "punch": None, "tighten": None,
-                             "snap": None, "allow_repeat": None, "volume_db": None})
+    plan["items"][0].update(
+        {
+            "review": None,
+            "why": None,
+            "section": None,
+            "punch": None,
+            "tighten": None,
+            "snap": None,
+            "allow_repeat": None,
+            "volume_db": None,
+        }
+    )
     plan["labels"][0].update({"dur": None, "style": None, "chapter": None})
     plan["labels"][0]["at"]["offset"] = None
     plan["music"][0].update({"gain_db": None, "file_in": None, "from": None, "to": None})
@@ -199,12 +254,18 @@ def test_plan_file_with_nulls_is_reported_by_the_cli_without_a_traceback(tmp_pat
     import os
     from click.testing import CliRunner
     from roughcut.cli import main
+
     (tmp_path / "roughcut.toml").write_text("")
     proj = tmp_path / "projects" / "trip"
     proj.mkdir(parents=True)
     from dataclasses import asdict
     from .conftest import media_info
-    clip = {"id": "C001", "path": "/x/a.mov", "info": asdict(media_info())}     # a project needs a clip to get as far as the plan
+
+    clip = {
+        "id": "C001",
+        "path": "/x/a.mov",
+        "info": asdict(media_info()),
+    }  # a project needs a clip to get as far as the plan
     (proj / "project.json").write_text(json.dumps({"name": "trip", "footage": [], "sources": [clip]}))
     (proj / "plan.json").write_text(json.dumps(_with(("timeline",), "30")))
     cwd = os.getcwd()

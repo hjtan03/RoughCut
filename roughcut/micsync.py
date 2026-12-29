@@ -15,6 +15,7 @@ It is negative when the mic was switched on after the camera.
 Confidence is how far the best shift stands above what unrelated audio gives by chance. Below the
 threshold the mic is not used, and that is reported rather than guessed.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -35,27 +36,27 @@ from .config import AUDIO_EXTENSIONS, SKIP_DIR_NAMES
 log = logging.getLogger("roughcut")
 
 SR = 16000
-HOP = 160                      # 10 ms
-WIN = 400                      # 25 ms
+HOP = 160  # 10 ms
+WIN = 400  # 25 ms
 BANDS = ((150, 400), (400, 1000), (1000, 2200), (2200, 4500))
-MIN_SCORE = 2.0                # best shift must stand this many times above chance
-MIN_LEAD = 1.15                # ... and this far above the next best shift (repeating sounds, music)
+MIN_SCORE = 2.0  # best shift must stand this many times above chance
+MIN_LEAD = 1.15  # ... and this far above the next best shift (repeating sounds, music)
 MIN_OVERLAP_S = 2.0
 FINE_WINDOW_S = 0.1
-WEAK_SCORE = 1.25              # a weaker coarse answer is used only if the waveforms confirm it
-FINE_SEGMENT_S = 10.0          # the fine stage reads stretches this long ...
-FINE_SEGMENTS = 9              # ... up to this many, spread over the overlap
-DRIFT_MIN_S = 60.0             # measure clock drift when the stretches span at least this long
+WEAK_SCORE = 1.25  # a weaker coarse answer is used only if the waveforms confirm it
+FINE_SEGMENT_S = 10.0  # the fine stage reads stretches this long ...
+FINE_SEGMENTS = 9  # ... up to this many, spread over the overlap
+DRIFT_MIN_S = 60.0  # measure clock drift when the stretches span at least this long
 MIC_VERSION = 1
 
 
 @dataclass
 class Sync:
-    offset: float              # seconds into the mic file at which the clip starts
-    score: float               # times above chance (>= MIN_SCORE to be used)
-    lead: float                # best shift / next best shift
-    overlap: float             # seconds of the clip the mic covers
-    fine: bool = True          # False: the waveforms did not agree, offset is from the coarse stage (~5 ms)
+    offset: float  # seconds into the mic file at which the clip starts
+    score: float  # times above chance (>= MIN_SCORE to be used)
+    lead: float  # best shift / next best shift
+    overlap: float  # seconds of the clip the mic covers
+    fine: bool = True  # False: the waveforms did not agree, offset is from the coarse stage (~5 ms)
     drift_ppm: float | None = None
 
     @property
@@ -75,6 +76,7 @@ class Sync:
 
 # ------------------------------------------------------------------------------- the two stages
 
+
 def onsets(x: np.ndarray) -> np.ndarray:
     """(bands, frames) float32: how much each band got louder in each 10 ms, normalised per band."""
     n = len(x) // HOP
@@ -86,7 +88,7 @@ def onsets(x: np.ndarray) -> np.ndarray:
     window = np.hanning(WIN).astype(np.float32)
     pad = np.concatenate([x.astype(np.float32, copy=False), np.zeros(WIN, np.float32)])
     energy = np.zeros((len(BANDS), n), np.float32)
-    for start in range(0, n, 6000):                       # 60 s at a time keeps memory flat
+    for start in range(0, n, 6000):  # 60 s at a time keeps memory flat
         stop = min(n, start + 6000)
         idx = np.arange(start, stop)[:, None] * HOP + np.arange(WIN)[None, :]
         power = np.abs(np.fft.rfft(pad[idx] * window, 512, axis=1)) ** 2
@@ -110,8 +112,8 @@ def _coarse(v: np.ndarray, m: np.ndarray) -> tuple[float, float, float]:
     corr = np.zeros(size, np.float64)
     for b in range(v.shape[0]):
         corr += np.fft.irfft(np.conj(np.fft.rfft(v[b], size)) * np.fft.rfft(m[b], size), size)
-    lags = np.concatenate([np.arange(0, nm), np.arange(-(nv - 1), 0)])       # frames, in corr's own order
-    vals = np.concatenate([corr[:nm], corr[size - (nv - 1):]]) if nv > 1 else corr[:nm]
+    lags = np.concatenate([np.arange(0, nm), np.arange(-(nv - 1), 0)])  # frames, in corr's own order
+    vals = np.concatenate([corr[:nm], corr[size - (nv - 1) :]]) if nv > 1 else corr[:nm]
     sd = float(vals.std())
     if sd < 1e-12 or len(vals) < 8:
         return 0.0, 0.0, 0.0
@@ -119,12 +121,16 @@ def _coarse(v: np.ndarray, m: np.ndarray) -> tuple[float, float, float]:
     peak = float(vals[k])
     z = (peak - float(vals.mean())) / sd
     chance = math.sqrt(2.0 * math.log(len(vals)))
-    away = np.abs(lags - lags[k]) > 100                                       # more than 1 s from the best
+    away = np.abs(lags - lags[k]) > 100  # more than 1 s from the best
     second = float(vals[away].max()) if away.any() else 0.0
     lead = peak / second if second > 1e-12 else 99.0
     # Between two 10 ms steps: a parabola through the peak and its neighbours.
     lag = float(lags[k])
-    by_lag = {int(lags[j]): float(vals[j]) for j in (k - 1, k + 1) if 0 <= j < len(vals) and abs(int(lags[j]) - int(lags[k])) == 1}
+    by_lag = {
+        int(lags[j]): float(vals[j])
+        for j in (k - 1, k + 1)
+        if 0 <= j < len(vals) and abs(int(lags[j]) - int(lags[k])) == 1
+    }
     lo, hi = by_lag.get(int(lags[k]) - 1), by_lag.get(int(lags[k]) + 1)
     if lo is not None and hi is not None and (lo - 2 * peak + hi) < 0:
         lag += 0.5 * (lo - hi) / (lo - 2 * peak + hi)
@@ -137,7 +143,7 @@ def _fine(xv: np.ndarray, xm: np.ndarray, offset: float, a: float, b: float) -> 
     i0, i1 = int(a * SR), int(b * SR)
     j0 = i0 + int(round(offset * SR)) - w
     seg_v = xv[i0:i1]
-    seg_m = xm[max(j0, 0):max(j0 + (i1 - i0) + 2 * w, 0)]
+    seg_m = xm[max(j0, 0) : max(j0 + (i1 - i0) + 2 * w, 0)]
     if j0 < 0:
         seg_m = np.concatenate([np.zeros(-j0, np.float32), seg_m])
     if len(seg_v) < SR or len(seg_m) < len(seg_v):
@@ -146,8 +152,8 @@ def _fine(xv: np.ndarray, xm: np.ndarray, offset: float, a: float, b: float) -> 
     fv, fm = np.fft.rfft(seg_v, size), np.fft.rfft(seg_m, size)
     cross = np.conj(fv) * fm
     freqs = np.fft.rfftfreq(size, 1 / SR)
-    weight = ((freqs >= 200) & (freqs <= 4000)) / np.maximum(np.abs(cross), 1e-12)     # phase only, voice band
-    r = np.fft.irfft(cross * weight, size)[:2 * w + 1]
+    weight = ((freqs >= 200) & (freqs <= 4000)) / np.maximum(np.abs(cross), 1e-12)  # phase only, voice band
+    r = np.fft.irfft(cross * weight, size)[: 2 * w + 1]
     k = int(np.argmax(r))
     rest = np.delete(r, range(max(0, k - 8), min(len(r), k + 9)))
     if len(rest) == 0 or r[k] < float(rest.mean()) + 6.0 * float(rest.std()):
@@ -182,7 +188,13 @@ def sync(xv: np.ndarray, xm: np.ndarray, ov: np.ndarray | None = None, om: np.nd
     offset, score, lead = _coarse(ov, om)
     dur_v, dur_m = len(xv) / SR, len(xm) / SR
     a, b = max(0.0, -offset), min(dur_v, dur_m - offset)
-    result = Sync(offset=round(offset, 4), score=round(score, 2), lead=round(lead, 2), overlap=round(max(0.0, b - a), 2), fine=False)
+    result = Sync(
+        offset=round(offset, 4),
+        score=round(score, 2),
+        lead=round(lead, 2),
+        overlap=round(max(0.0, b - a), 2),
+        fine=False,
+    )
     if result.overlap < MIN_OVERLAP_S or score < WEAK_SCORE or lead < MIN_LEAD:
         return result
     points = _fine_points(xv, xm, offset, a, b)
@@ -192,13 +204,14 @@ def sync(xv: np.ndarray, xm: np.ndarray, ov: np.ndarray | None = None, om: np.nd
         result.offset = round(float(np.median(offs)), 5)
         if len(points) >= 3 and times[-1] - times[0] >= DRIFT_MIN_S:
             slope, at_zero = np.polyfit(times, offs, 1)
-            if float(np.abs(offs - (slope * times + at_zero)).max()) < 0.002:      # the stretches agree on one line
+            if float(np.abs(offs - (slope * times + at_zero)).max()) < 0.002:  # the stretches agree on one line
                 result.drift_ppm = round(float(slope) * 1e6, 1)
-                result.offset = round(float(slope * (a + b) / 2 + at_zero), 5)     # exact in the middle of the overlap
+                result.offset = round(float(slope * (a + b) / 2 + at_zero), 5)  # exact in the middle of the overlap
     return result
 
 
 # ------------------------------------------------------------------------------- files
+
 
 def find_mics(project) -> list[Path]:
     """Audio files in the project's footage folders (not in derived-media or music folders)."""
@@ -212,8 +225,11 @@ def find_mics(project) -> list[Path]:
             candidates = []
             for dirpath, dirnames, filenames in os.walk(root_path):
                 dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d.lower() not in SKIP_DIR_NAMES)
-                candidates += [Path(dirpath, n) for n in sorted(filenames)
-                               if not n.startswith(".") and os.path.splitext(n)[1].lower() in AUDIO_EXTENSIONS]
+                candidates += [
+                    Path(dirpath, n)
+                    for n in sorted(filenames)
+                    if not n.startswith(".") and os.path.splitext(n)[1].lower() in AUDIO_EXTENSIONS
+                ]
         for c in candidates:
             c = c.resolve()
             if c not in found and not any(m == c or m in c.parents for m in music):
@@ -262,15 +278,19 @@ def _mic_audio(project, path: Path) -> tuple[np.ndarray, np.ndarray] | None:
             tmp.replace(npy)
         return x, on
     except (RuntimeError, ValueError, OSError, wave.Error) as e:
-        log.warning("skipping mic audio %s: %s", path.name, str(e).splitlines()[0][:160] if str(e) else type(e).__name__)
+        log.warning(
+            "skipping mic audio %s: %s", path.name, str(e).splitlines()[0][:160] if str(e) else type(e).__name__
+        )
         return None
 
 
 # ------------------------------------------------------------------------------- one clip
 
+
 @dataclass
 class Link:
     """What was found for one clip. `mic` is "" when no audio file matched."""
+
     mic: str = ""
     offset: float = 0.0
     score: float = 0.0
@@ -279,7 +299,7 @@ class Link:
     fine: bool = False
     drift_ppm: float | None = None
     confidence: str = "no match"
-    covers: float = 0.0            # share of the clip the mic recording covers
+    covers: float = 0.0  # share of the clip the mic recording covers
     snr_camera: float | None = None
     snr_mic: float | None = None
     transcribe_from: str = "camera"
@@ -314,14 +334,17 @@ def aligned(xm: np.ndarray, offset: float, samples: int) -> np.ndarray:
     start = int(round(offset * SR))
     a, b = max(start, 0), min(start + samples, len(xm))
     if b > a:
-        out[a - start:b - start] = xm[a:b]
+        out[a - start : b - start] = xm[a:b]
     return out
 
 
-def link_source(project, src, feat: audio_mod.AudioFeatures, force: bool = False, mics: list[Path] | None = None) -> Link:
+def link_source(
+    project, src, feat: audio_mod.AudioFeatures, force: bool = False, mics: list[Path] | None = None
+) -> Link:
     """Find the audio file recorded with this clip, line it up, and decide which of the two to
     transcribe from. Cached until the set of audio files changes."""
     from .analyze import SourceCache
+
     cache = SourceCache(project, src)
     meta = cache.p("mic.json")
     mics = mics_for(project) if mics is None else mics
@@ -354,9 +377,17 @@ def link_source(project, src, feat: audio_mod.AudioFeatures, force: bool = False
             link.why = "no audio file matches this clip's sound"
         else:
             s, m, xm = best
-            link = Link(mic=str(m), offset=s.offset, score=s.score, lead=s.lead, overlap=s.overlap, fine=s.fine,
-                        drift_ppm=s.drift_ppm, confidence=s.confidence,
-                        covers=round(float(s.overlap) / max(len(xv) / SR, 1e-6), 3))
+            link = Link(
+                mic=str(m),
+                offset=s.offset,
+                score=s.score,
+                lead=s.lead,
+                overlap=s.overlap,
+                fine=s.fine,
+                drift_ppm=s.drift_ppm,
+                confidence=s.confidence,
+                covers=round(float(s.overlap) / max(len(xv) / SR, 1e-6), 3),
+            )
             wav = cache.p("mic16k.wav")
             _write_wav(wav, aligned(xm, s.offset, len(xv)))
             mic_feat = audio_mod.analyze_wav(wav)
@@ -368,7 +399,9 @@ def link_source(project, src, feat: audio_mod.AudioFeatures, force: bool = False
                 link.why = f"the camera's audio is cleaner (speech {link.snr_camera:.0f} dB above background, mic {link.snr_mic:.0f} dB)"
             else:
                 link.transcribe_from = "mic"
-                link.why = f"speech {link.snr_mic:.0f} dB above background on the mic, {link.snr_camera:.0f} dB on the camera"
+                link.why = (
+                    f"speech {link.snr_mic:.0f} dB above background on the mic, {link.snr_camera:.0f} dB on the camera"
+                )
     elif mics and not src.info.has_audio:
         link.why = "the clip has no audio to line a mic up with"
     tmp = meta.with_suffix(".tmp")
@@ -379,6 +412,7 @@ def link_source(project, src, feat: audio_mod.AudioFeatures, force: bool = False
 
 def load_link(project, src) -> Link:
     from .analyze import SourceCache
+
     try:
         return Link(**json.loads(SourceCache(project, src).p("mic.json").read_text())["link"])
     except (OSError, ValueError, TypeError, KeyError):
@@ -388,6 +422,7 @@ def load_link(project, src) -> Link:
 def transcription_audio(project, src, feat: audio_mod.AudioFeatures, link: Link):
     """(wav to transcribe, its features, "camera" | "mic:<file>")."""
     from .analyze import SourceCache
+
     cache = SourceCache(project, src)
     if link.transcribe_from == "mic" and cache.p("mic16k.wav").is_file() and cache.p("mic.npz").is_file():
         return cache.p("mic16k.wav"), audio_mod.load(cache.p("mic.npz")), f"mic:{link.name}@{link.offset:.3f}"
@@ -396,12 +431,16 @@ def transcription_audio(project, src, feat: audio_mod.AudioFeatures, link: Link)
 
 # ------------------------------------------------------------------------------- the project
 
+
 def describe(link: Link) -> str:
     """One line for footage.md and `roughcut mics`."""
     if not link.mic:
         return ""
-    where = (f"clip starts {link.offset:.3f} s into it" if link.offset >= 0
-             else f"it starts {-link.offset:.3f} s into the clip")
+    where = (
+        f"clip starts {link.offset:.3f} s into it"
+        if link.offset >= 0
+        else f"it starts {-link.offset:.3f} s into the clip"
+    )
     text = f"mic {link.name}: {where}, confidence {link.confidence}"
     if not link.fine:
         text += " (to about 5 ms)"
@@ -416,9 +455,13 @@ def report(project) -> list[str]:
     if not mics:
         return []
     from .analyze import SourceCache
+
     links = [(src, load_link(project, src)) for src in project.sources]
     looked = any(SourceCache(project, src).p("mic.json").is_file() for src in project.sources)
-    out = ["| audio file | clip | clip starts at (in the audio file) | confidence | transcribed from |", "|---|---|---|---|---|"]
+    out = [
+        "| audio file | clip | clip starts at (in the audio file) | confidence | transcribed from |",
+        "|---|---|---|---|---|",
+    ]
     for m in mics:
         rows = [(src, ln) for src, ln in links if ln.mic == str(m)]
         if not rows and not looked:
@@ -426,6 +469,8 @@ def report(project) -> list[str]:
         elif not rows:
             out.append(f"| {m.name} | none | | no clip matches it | |")
         for src, ln in rows:
-            out.append(f"| {m.name} | {src.id} {src.name} | {ln.offset:.3f} s | {ln.confidence} "
-                       f"({ln.score:.1f}× chance) | {ln.transcribe_from} |")
+            out.append(
+                f"| {m.name} | {src.id} {src.name} | {ln.offset:.3f} s | {ln.confidence} "
+                f"({ln.score:.1f}× chance) | {ln.transcribe_from} |"
+            )
     return out

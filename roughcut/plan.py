@@ -8,6 +8,7 @@ not crossing camera cuts, punch-ins, and anchoring text to the words it belongs 
 Items, labels and markers are numbered from 1 in messages and anchors
 (`{"item": 3}` is the third item), matching the report.
 """
+
 from __future__ import annotations
 
 import json
@@ -28,10 +29,10 @@ class PlanError(ValueError):
 @dataclass
 class Anchor:
     clip: str | None = None
-    t: float | None = None       # source seconds in `clip`
-    item: int | None = None      # 1-based item number
-    offset: float = 0.0          # seconds after the item's start (or after the clip anchor)
-    tl: float | None = None      # absolute timeline seconds
+    t: float | None = None  # source seconds in `clip`
+    item: int | None = None  # 1-based item number
+    offset: float = 0.0  # seconds after the item's start (or after the clip anchor)
+    tl: float | None = None  # absolute timeline seconds
 
     def describe(self) -> str:
         if self.tl is not None:
@@ -51,9 +52,9 @@ class ClipItem:
     tin: float
     tout: float
     why: str = ""
-    tighten: bool | None = None          # None = auto (on when the range has speech)
-    punch: str | float = "auto"          # "auto" | "none" | scale
-    volume_db: float | None = None       # None = unchanged; -96 = mute
+    tighten: bool | None = None  # None = auto (on when the range has speech)
+    punch: str | float = "auto"  # "auto" | "none" | scale
+    volume_db: float | None = None  # None = unchanged; -96 = mute
     review: str = ""
     allow_repeat: bool = False
     section: str = ""
@@ -105,7 +106,7 @@ class Plan:
     labels: list[Label] = field(default_factory=list)
     markers: list[Marker] = field(default_factory=list)
     music: list[Music] = field(default_factory=list)
-    captions: str = "none"               # "spoken" | "none"
+    captions: str = "none"  # "spoken" | "none"
     caption_lines: list[tuple[Anchor, str, float]] = field(default_factory=list)
     notes: str = ""
     raw: dict = field(default_factory=dict)
@@ -126,8 +127,20 @@ class Plan:
         errs: list[str] = []
         if not isinstance(d, dict):
             raise PlanError(["plan must be a JSON object"])
-        known = {"schema", "title", "timeline", "items", "labels", "markers", "music", "captions", "notes",
-                 "rejected", "storyboard", "style"}
+        known = {
+            "schema",
+            "title",
+            "timeline",
+            "items",
+            "labels",
+            "markers",
+            "music",
+            "captions",
+            "notes",
+            "rejected",
+            "storyboard",
+            "style",
+        }
         for k in sorted(set(d) - known):
             errs.append(f"unknown top-level key {k!r} (allowed: {', '.join(sorted(known))})")
         if d.get("schema", SCHEMA) != SCHEMA:
@@ -147,14 +160,36 @@ class Plan:
                 if dur is not None and not 0 < dur <= 30:
                     errs.append(f"{where}.black: duration must be between 0 and 30 s")
                 _extra(it, {"black", "why", "section"}, where, errs)
-                items.append(BlackItem(number=n, dur=dur or 0.0, why=_text(it, "why", where, errs),
-                                       section=_text(it, "section", where, errs)))
+                items.append(
+                    BlackItem(
+                        number=n,
+                        dur=dur or 0.0,
+                        why=_text(it, "why", where, errs),
+                        section=_text(it, "section", where, errs),
+                    )
+                )
                 continue
-            _extra(it, {"clip", "in", "out", "why", "tighten", "punch", "volume_db", "review", "allow_repeat",
-                        "section", "snap"}, where, errs)
+            _extra(
+                it,
+                {
+                    "clip",
+                    "in",
+                    "out",
+                    "why",
+                    "tighten",
+                    "punch",
+                    "volume_db",
+                    "review",
+                    "allow_repeat",
+                    "section",
+                    "snap",
+                },
+                where,
+                errs,
+            )
             clip = it.get("clip")
             if not isinstance(clip, str) or not clip:
-                errs.append(f"{where}.clip: required (a clip id like \"C003\")")
+                errs.append(f'{where}.clip: required (a clip id like "C003")')
                 clip = ""
             tin = _num(it.get("in"), f"{where}.in", errs)
             tout = _num(it.get("out"), f"{where}.out", errs)
@@ -163,22 +198,33 @@ class Plan:
             punch = it.get("punch")
             if punch is None:
                 punch = "auto"
-            elif not ((isinstance(punch, str) and punch in ("auto", "none")) or (_is_number(punch) and 1.0 <= punch <= 2.0)):
-                errs.append(f"{where}.punch: \"auto\", \"none\" or a scale between 1.0 and 2.0")
+            elif not (
+                (isinstance(punch, str) and punch in ("auto", "none")) or (_is_number(punch) and 1.0 <= punch <= 2.0)
+            ):
+                errs.append(f'{where}.punch: "auto", "none" or a scale between 1.0 and 2.0')
                 punch = "auto"
             vol = it.get("volume_db")
             if isinstance(vol, str) and vol == "mute":
                 vol = -96.0
             elif vol is not None and not _is_number(vol):
-                errs.append(f"{where}.volume_db: a number of dB or \"mute\"")
+                errs.append(f'{where}.volume_db: a number of dB or "mute"')
                 vol = None
-            items.append(ClipItem(
-                number=n, clip=clip, tin=tin or 0.0, tout=tout or 0.0, why=_text(it, "why", where, errs),
-                tighten=_flag(it, "tighten", None, where, errs), punch=punch,
-                volume_db=float(vol) if vol is not None else None,
-                review=_text(it, "review", where, errs), allow_repeat=_flag(it, "allow_repeat", False, where, errs),
-                section=_text(it, "section", where, errs), snap=_flag(it, "snap", True, where, errs),
-            ))
+            items.append(
+                ClipItem(
+                    number=n,
+                    clip=clip,
+                    tin=tin or 0.0,
+                    tout=tout or 0.0,
+                    why=_text(it, "why", where, errs),
+                    tighten=_flag(it, "tighten", None, where, errs),
+                    punch=punch,
+                    volume_db=float(vol) if vol is not None else None,
+                    review=_text(it, "review", where, errs),
+                    allow_repeat=_flag(it, "allow_repeat", False, where, errs),
+                    section=_text(it, "section", where, errs),
+                    snap=_flag(it, "snap", True, where, errs),
+                )
+            )
 
         labels = []
         for n, lb in enumerate(_list(d, "labels", errs), start=1):
@@ -279,9 +325,20 @@ class Plan:
         notes = _text(d, "notes", "plan", errs)
         if errs:
             raise PlanError(errs)
-        return cls(items=items, title=title, fps=str(fps) if fps is not None else None,
-                   width=size["width"], height=size["height"], labels=labels, markers=markers, music=music,
-                   captions=captions, caption_lines=lines, notes=notes, raw=d)
+        return cls(
+            items=items,
+            title=title,
+            fps=str(fps) if fps is not None else None,
+            width=size["width"],
+            height=size["height"],
+            labels=labels,
+            markers=markers,
+            music=music,
+            captions=captions,
+            caption_lines=lines,
+            notes=notes,
+            raw=d,
+        )
 
 
 def _is_number(v) -> bool:
@@ -297,8 +354,9 @@ def _num(v, where: str, errs: list[str], what: str = "a number of seconds") -> f
     return float(v)
 
 
-def _opt_num(obj: dict, key: str, default: float, where: str, errs: list[str],
-             what: str = "a number of seconds") -> float:
+def _opt_num(
+    obj: dict, key: str, default: float, where: str, errs: list[str], what: str = "a number of seconds"
+) -> float:
     """An optional number: missing or null gives the default, anything else must be a number."""
     v = obj.get(key)
     if v is None:
@@ -373,6 +431,10 @@ def _anchor(v, where: str, errs: list[str]) -> Anchor | None:
         errs.append(f"{where}: needs clip+t, item, or tl")
     if len(errs) > before:
         return None
-    return Anchor(clip=clip if tl is None else None, t=float(t) if (tl is None and clip is not None) else None,
-                  item=int(item) if (tl is None and item is not None) else None, offset=offset,
-                  tl=float(tl) if tl is not None else None)
+    return Anchor(
+        clip=clip if tl is None else None,
+        t=float(t) if (tl is None and clip is not None) else None,
+        item=int(item) if (tl is None and item is not None) else None,
+        offset=offset,
+        tl=float(tl) if tl is not None else None,
+    )

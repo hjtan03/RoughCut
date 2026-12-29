@@ -1,4 +1,5 @@
 """B-roll candidates: every stretch of a shot nobody talks over, and the best window inside it."""
+
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -20,10 +21,10 @@ from .transcribe import Word
 class Candidate:
     clip: str
     shot: Shot
-    start: float                 # the free stretch
+    start: float  # the free stretch
     end: float
     in_talking_shot: bool
-    best: quality.Score | None   # None: no picture measurements (file could not be decoded)
+    best: quality.Score | None  # None: no picture measurements (file could not be decoded)
 
     @property
     def length(self) -> float:
@@ -63,7 +64,9 @@ def candidates(project: Project, src: Source, a: Analysis, q: quality.Quality | 
                 continue
             best = None
             if q.n:
-                best = quality.best_window(q, f0, f1, longest=s.broll_max, shortest=max(1.0, min(s.broll_min, s.broll_max)))
+                best = quality.best_window(
+                    q, f0, f1, longest=s.broll_max, shortest=max(1.0, min(s.broll_min, s.broll_max))
+                )
             out.append(Candidate(src.id, shot, f0, f1, bool(talk), best))
     return out
 
@@ -87,8 +90,10 @@ def picks_sheet(project: Project, count: int = 10) -> tuple[Path, list[Candidate
     s = project.workspace.settings
     scored = [c for c in all_candidates(project) if c.best is not None and c.shot.luma >= s.dark_luma]
     if not scored:
-        raise ValueError(f"Project {project.name} has no b-roll candidates: every shot has speech over it, "
-                         "is very dark, or is shorter than broll_min.")
+        raise ValueError(
+            f"Project {project.name} has no b-roll candidates: every shot has speech over it, "
+            "is very dark, or is shorter than broll_min."
+        )
     scored.sort(key=lambda c: (-c.best.total, c.clip, c.start))
     top = scored[:count]
     bottom = [c for c in scored[::-1][:count] if c not in top]
@@ -114,8 +119,13 @@ def picks_sheet(project: Project, count: int = 10) -> tuple[Path, list[Candidate
         y = 8 + k * (row_h + 8)
         rank = k + 1 if kind == "BEST" else len(scored) - (k - len(top))
         colour = (120, 220, 120) if kind == "BEST" else (240, 130, 110)
-        draw.text((8, y), f"{kind} #{rank} of {len(scored)}   {c.clip} {c.best.start:.1f}–{c.best.end:.1f}s   "
-                          f"(free {c.start:.1f}–{c.end:.1f}s)", fill=colour, font=font)
+        draw.text(
+            (8, y),
+            f"{kind} #{rank} of {len(scored)}   {c.clip} {c.best.start:.1f}–{c.best.end:.1f}s   "
+            f"(free {c.start:.1f}–{c.end:.1f}s)",
+            fill=colour,
+            font=font,
+        )
         draw.text((8, y + 23), c.best.text(), fill=(215, 215, 215), font=small)
         for j, im in enumerate(imgs):
             x = 6 + j * (tw + 6)

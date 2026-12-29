@@ -1,4 +1,5 @@
 """What the workspace cache holds and how big it is (`roughcut clean --cache`)."""
+
 from __future__ import annotations
 
 import os
@@ -10,20 +11,27 @@ from .config import Workspace
 from .project import Project
 
 RENDER_DIRS = {"preview_segments": "preview pieces", "reel_segments": "left-out reel pieces"}
-KINDS = (("proxy", "proxies"), ("audio16k", "analysis audio"), ("audio.npz", "audio analysis"),
-         ("picture", "picture analysis"), ("quality", "picture quality"), ("transcript", "transcripts"),
-         ("analysis", "clip summaries"), ("shots", "clip summaries"))
+KINDS = (
+    ("proxy", "proxies"),
+    ("audio16k", "analysis audio"),
+    ("audio.npz", "audio analysis"),
+    ("picture", "picture analysis"),
+    ("quality", "picture quality"),
+    ("transcript", "transcripts"),
+    ("analysis", "clip summaries"),
+    ("shots", "clip summaries"),
+)
 
 
 @dataclass
 class CacheReport:
     root: Path
     total: int = 0
-    kinds: dict[str, tuple[int, int]] = field(default_factory=dict)        # label -> (bytes, files)
-    projects: dict[str, tuple[int, int]] = field(default_factory=dict)     # project -> (bytes, clips with a cache)
-    shared: int = 0                 # bytes counted under more than one project
-    unused: tuple[int, int] = (0, 0)                                       # (bytes, folders) no project uses
-    renders: int = 0                # bytes `roughcut clean` frees
+    kinds: dict[str, tuple[int, int]] = field(default_factory=dict)  # label -> (bytes, files)
+    projects: dict[str, tuple[int, int]] = field(default_factory=dict)  # project -> (bytes, clips with a cache)
+    shared: int = 0  # bytes counted under more than one project
+    unused: tuple[int, int] = (0, 0)  # (bytes, folders) no project uses
+    renders: int = 0  # bytes `roughcut clean` frees
 
 
 def _kind(name: str) -> str:
@@ -81,7 +89,7 @@ def report(ws: Workspace) -> CacheReport:
             rep.projects[d.name] = (sum(sizes[k] for k in mine), len(mine))
             for k in mine:
                 used[k] = used.get(k, 0) + 1
-            try:                          # a separate mic's audio belongs to the project whose footage holds it
+            try:  # a separate mic's audio belongs to the project whose footage holds it
                 for k in micsync.cache_names(Project.load(ws, d.name)):
                     used.setdefault(k, 1)
             except (OSError, ValueError, KeyError, TypeError):
@@ -112,9 +120,14 @@ def lines(rep: CacheReport) -> list[str]:
         if rep.shared:
             out.append(f"  ({size(rep.shared)} of that is shared between projects and counted more than once)")
     out.append("")
-    out.append(f"`roughcut clean` frees {size(rep.renders)} (preview and reel pieces; rebuilt on the next build)."
-               if rep.renders else "`roughcut clean` has nothing to free (no preview or reel pieces).")
+    out.append(
+        f"`roughcut clean` frees {size(rep.renders)} (preview and reel pieces; rebuilt on the next build)."
+        if rep.renders
+        else "`roughcut clean` has nothing to free (no preview or reel pieces)."
+    )
     if rep.unused[1]:
-        out.append(f"`roughcut clean --all` also frees {size(rep.unused[0])}: analysis of {rep.unused[1]} "
-                   f"file{'s' if rep.unused[1] != 1 else ''} no project uses.")
+        out.append(
+            f"`roughcut clean --all` also frees {size(rep.unused[0])}: analysis of {rep.unused[1]} "
+            f"file{'s' if rep.unused[1] != 1 else ''} no project uses."
+        )
     return out

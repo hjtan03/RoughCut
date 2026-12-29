@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import cachefile
 from .config import Workspace
 from .media import MediaInfo
 
@@ -32,7 +34,8 @@ class Source:
     def name(self) -> str:
         """What to call the file in lists and messages: its name, with as much of its folder as
         it takes to tell it from another file of the same name ("day2/clip.mp4")."""
-        return self.shown or self.filename
+        # Names go into lists that are read line by line: a line break in one must not look like a new line.
+        return "".join(c if c.isprintable() else "?" for c in self.shown or self.filename)
 
     @property
     def key(self) -> str:
@@ -138,9 +141,29 @@ class Project:
                 f"No project {name!r} in {ws.projects_dir}. Existing: {', '.join(existing) or 'none'}. "
                 f"Create one with `roughcut new {name} <footage folder>`."
             )
-        data = json.loads(f.read_text())
+        return cls.read(ws, f)
+
+    @classmethod
+    def read(cls, ws: Workspace, f: Path) -> Project:
+        """The project described by this project.json."""
+        root = f.parent
+        fix = f"Move it away and run `roughcut new {root.name} <footage folder>` to make it again; analysis is kept."
+        data = cachefile.load_object(f, fix)
+        try:
+            return cls._from_data(ws, root, data)
+        except (TypeError, AttributeError, KeyError, ZeroDivisionError) as e:
+            raise ValueError(f"{f} is not what RoughCut writes there ({type(e).__name__}: {e}). {fix}") from e
+
+    @classmethod
+    def _from_data(cls, ws: Workspace, root: Path, data: dict) -> Project:
+        # The folder is the name. The stored one only says how it was capitalised.
+        stored = data.get("name")
+        name = stored if isinstance(stored, str) and stored.lower() == root.name.lower() else root.name
+        for s in data["sources"]:
+            if not re.fullmatch(r"C\d+", str(s["id"])):  # it becomes part of file names
+                raise ValueError(f"{root.name}/project.json: {s['id']!r} is not a clip id (C001, C002, …)")
         proj = cls(
-            name=data["name"],
+            name=name,
             root=root,
             workspace=ws,
             footage=data.get("footage", []),

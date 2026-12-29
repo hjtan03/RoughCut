@@ -273,7 +273,7 @@ def _mic_audio(project, path: Path) -> tuple[np.ndarray, np.ndarray] | None:
             on = np.load(npy)
         else:
             on = onsets(x)
-            tmp = d / "onsets.part.npy"
+            tmp = d / f"onsets.{os.getpid()}.part.npy"
             np.save(tmp, on)
             tmp.replace(npy)
         return x, on
@@ -319,7 +319,7 @@ def snr(feat: audio_mod.AudioFeatures) -> float:
 
 
 def _write_wav(path: Path, x: np.ndarray) -> None:
-    tmp = path.with_suffix(".part.wav")
+    tmp = path.with_name(f"{path.stem}.{os.getpid()}.part.wav")
     with wave.open(str(tmp), "wb") as wf:
         wf.setnchannels(1)
         wf.setsampwidth(2)

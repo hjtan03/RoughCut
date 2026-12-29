@@ -23,6 +23,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from . import cachefile
 from .config import Settings, Workspace
 from .metrics import METRICS
 
@@ -58,7 +59,12 @@ def taste_file(ws: Workspace) -> Path:
 def load(ws: Workspace) -> dict:
     f = taste_file(ws)
     if f.is_file():
-        return json.loads(f.read_text())
+        fix = "Fix the file, or move it away to start with an empty taste."
+        data = cachefile.load_object(f, fix)
+        rules, styles = data.get("rules", []), data.get("label_styles", {})
+        if not (isinstance(rules, list) and all(isinstance(r, dict) for r in rules) and isinstance(styles, dict)):
+            raise ValueError(f"{f} is not what RoughCut writes there. {fix}")
+        return data
     return {"rules": [], "label_styles": {}}
 
 

@@ -70,6 +70,7 @@ A build runs in this order:
 | **Around it** | |
 | `cli`, `pipeline` | commands, and the steps they share |
 | `config`, `project` | the workspace, `roughcut.toml`, `project.json` |
+| `safety` | names and folders that come from a file never lead outside the workspace |
 | `cachefile`, `cacheinfo` | safe writes, and what the cache holds |
 | `doctor` | what is installed and what the settings will really use |
 

@@ -72,7 +72,11 @@ def find_font(name: str | None) -> str | None:
     if shutil.which("fc-match"):
         try:
             out = subprocess.run(
-                ["fc-match", "-f", "%{file}|%{family}", name], capture_output=True, text=True, timeout=5
+                ["fc-match", "-f", "%{file}|%{family}", name],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                stdin=subprocess.DEVNULL,
             ).stdout
             file, _, fam = out.partition("|")
             if file and _norm(name.split()[0]) in _norm(fam + Path(file).stem):

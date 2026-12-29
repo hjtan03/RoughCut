@@ -21,6 +21,7 @@ more edges than sky), so treat cross-shot ranking as a guide, not a verdict.
 from __future__ import annotations
 
 import subprocess
+import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -87,10 +88,14 @@ def empty() -> Quality:
 def measure(path: Path) -> Quality:
     """Decode once at 15 fps and measure every sample. Streams; never holds the video in memory."""
     vf = f"fps={FPS},scale={W}:{H}:flags=bilinear,format=gray"
+    # A file, not a pipe: a damaged clip can produce more messages than a pipe holds, and ffmpeg then
+    # waits forever for somebody to read them.
+    errors = tempfile.TemporaryFile()
     proc = subprocess.Popen(
         ["ffmpeg", "-v", "error", *hw_decode(), "-i", str(path), "-map", "0:v:0", "-vf", vf, "-f", "rawvideo", "-"],
         stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        stderr=errors,
+        stdin=subprocess.DEVNULL,
     )
     assert proc.stdout is not None
     size = W * H
@@ -114,8 +119,10 @@ def measure(path: Path) -> Quality:
         dx.append(move[0] / MW * 100.0 * FPS)
         dy.append(move[1] / MW * 100.0 * FPS)
         sure.append(resp)
-    err = proc.stderr.read().decode(errors="replace") if proc.stderr else ""
     proc.wait()
+    errors.seek(0)
+    err = errors.read().decode(errors="replace")
+    errors.close()
     if proc.returncode != 0 and not sharp:
         raise RuntimeError(f"ffmpeg could not decode {path.name}: {err.strip()[-300:]}")
 

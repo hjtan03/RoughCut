@@ -17,11 +17,12 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from . import media, micsync
+from . import cachefile, media, micsync
 from .analyze import Analysis, SourceCache, analysis_error, load_analysis
 from .broll import candidates
 from .fonts import load_font
 from .project import Project, Source
+from .safety import own_file
 from .scenes import coords, scene_of, scenes_for
 from .scenes import lines as scene_lines
 from .timebase import fmt_seconds
@@ -111,7 +112,7 @@ def pack(project: Project, every: float = 4.0, sheets: bool = True) -> Path:
         *body,
     ]
     path = out / "footage.md"
-    path.write_text("\n".join(lines))
+    cachefile.write_text(path, "\n".join(lines))
     return path
 
 
@@ -323,6 +324,6 @@ def make_sheets(project: Project, src: Source, a: Analysis, every: float) -> lis
                     (x + 2, y + th + 21), f"shot {shot.start:.1f}–{shot.end:.1f}s", fill=(120, 170, 255), font=small
                 )
         path = project.analysis_dir / "sheets" / f"{src.id}_{k // per_sheet + 1:02d}.jpg"
-        sheet.save(path, quality=82)
+        sheet.save(own_file(path), quality=82)
         paths.append(path)
     return paths

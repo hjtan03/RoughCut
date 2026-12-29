@@ -10,6 +10,11 @@ from .metrics import compare
 from .timebase import fmt_seconds, frames_to_timecode
 
 
+def _cell(text: str) -> str:
+    """Text for one table cell: on one line, and without ending the cell."""
+    return " ".join(text.split()).replace("|", "\\|")
+
+
 def _tc(tl: Timeline, frames: int) -> str:
     return frames_to_timecode(frames, tl.rate)
 
@@ -65,7 +70,7 @@ def left_out_lines(tl: Timeline) -> list[str]:
         if not frames:  # inside a longer cut: the piece that picks up after it
             frames = [p.tl_start for p in tl.pieces if p.clip == d.clip and p.src_in >= d.end][:1]
         at = ", ".join(_tc(tl, f) for f in sorted(frames)) or "(not in the edit)"
-        said = d.text.replace("|", "\\|")
+        said = _cell(d.text)
         rows.append(
             (
                 min(frames, default=1 << 60),
@@ -235,7 +240,7 @@ def write_report(
         at = _tc(tl, el.tl_start)
         ln = f"{el.tl_dur / float(tl.rate):.1f}s"
         if isinstance(el, Black):
-            L.append(f"| {el.item} | {at} | {ln} | — | black | {el.why} | |")
+            L.append(f"| {el.item} | {at} | {ln} | — | black | {_cell(el.why)} | |")
             continue
         flags = []
         if el.scale > 1.001:
@@ -243,8 +248,8 @@ def write_report(
         if el.volume_db is not None:
             flags.append("muted" if el.volume_db <= -90 else f"{el.volume_db:+.1f} dB")
         if el.review:
-            flags.append("⚑ " + el.review)
-        why = "" if el.jump else el.why
+            flags.append("⚑ " + _cell(el.review))
+        why = "" if el.jump else _cell(el.why)
         L.append(
             f"| {el.item} | {at} | {ln} | {el.clip} | {el.src_in:.2f}–{el.src_out:.2f} | {why} | {' · '.join(flags)} |"
         )

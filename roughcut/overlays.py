@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import shutil
 import subprocess
 import tempfile
@@ -126,6 +127,46 @@ DEFAULTS = {
 POSITIONS = {"center", "top", "bottom", "left", "right", "top-left", "top-right", "bottom-left", "bottom-right"}
 
 
+# What each style value may be. Numbers: (lowest, highest), as shares of the frame height or of the
+# text size (see plan-schema.md); fade is in seconds.
+_NUMBERS: dict[str, tuple[float, float]] = {
+    "size": (0.005, 1),
+    "margin": (0, 0.5),
+    "shadow": (0, 1),
+    "stroke": (0, 1),
+    "pad": (0, 5),
+    "radius": (0, 5),
+    "line_spacing": (0.3, 5),
+    "fade": (0, 5),
+    "x": (-1, 2),
+    "y": (-1, 2),
+}
+_WORDS: dict[str, tuple[str, ...]] = {
+    "case": ("lower", "upper", "title"),
+    "align": ("left", "center", "right"),
+    "animation": ("none", "fade", "type", "pop"),
+    "pos": tuple(sorted(POSITIONS)),
+}
+_OPTIONAL = {"font", "variation", "bg", "case", "x", "y"}  # may be null
+
+
+def _check_style(st: dict) -> None:
+    for key, v in st.items():
+        if v is None and key in _OPTIONAL:
+            continue
+        if key in _NUMBERS:
+            lo, hi = _NUMBERS[key]
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
+                raise ValueError(f"style {key} must be a number from {lo:g} to {hi:g}, got {v!r}")
+        elif key in _WORDS:
+            if not isinstance(v, str) or v not in _WORDS[key]:
+                raise ValueError(f"style {key} must be one of {', '.join(_WORDS[key])}, got {v!r}")
+        elif not isinstance(v, str):
+            raise ValueError(f"style {key} must be text, got {v!r}")
+        elif key in ("color", "stroke_color", "bg"):
+            _rgba(v)
+
+
 def resolve_style(style: str | dict, taste_styles: dict[str, dict] | None = None) -> dict:
     taste_styles = taste_styles or {}
     out = dict(DEFAULTS)
@@ -137,25 +178,28 @@ def resolve_style(style: str | dict, taste_styles: dict[str, dict] | None = None
     else:
         base = style.get("preset")
         if base:
+            if not isinstance(base, str) or (base not in PRESETS and base not in taste_styles):
+                raise ValueError(
+                    f"unknown label style preset {base!r} (presets: {', '.join(sorted({*PRESETS, *taste_styles}))})"
+                )
             out.update(PRESETS.get(base, {}))
             out.update(taste_styles.get(base, {}))
         out.update({k: v for k, v in style.items() if k != "preset"})
     unknown = set(out) - set(DEFAULTS)
     if unknown:
         raise ValueError(f"unknown style key(s): {', '.join(sorted(unknown))} (allowed: {', '.join(sorted(DEFAULTS))})")
-    if out["pos"] not in POSITIONS:
-        raise ValueError(f"style pos must be one of {', '.join(sorted(POSITIONS))}")
+    _check_style(out)
     return out
 
 
 def _rgba(c: str | None) -> tuple[int, int, int, int] | None:
     if not c:
         return None
-    c = c.lstrip("#")
+    given, c = c, c.lstrip("#")
     if len(c) == 6:
         c += "FF"
-    if len(c) != 8:
-        raise ValueError(f"colour must be #RRGGBB or #RRGGBBAA, got #{c}")
+    if len(c) != 8 or not all(x in "0123456789abcdefABCDEF" for x in c):
+        raise ValueError(f"colour must be #RRGGBB or #RRGGBBAA, got {given}")
     return tuple(int(c[i : i + 2], 16) for i in (0, 2, 4, 6))  # type: ignore[return-value]
 
 
@@ -317,15 +361,14 @@ def _frames(text: str, st: dict, width: int, height: int, n_frames: int, rate: F
             k = (f + 1) / steps
             scale = 0.82 + 0.18 * (1 - (1 - k) ** 3) + 0.04 * (1 - abs(2 * k - 1.2))
             head.append((_scaled(full, scale, width, height, alpha=min(1.0, 0.3 + k)), 1))
-    elif anim == "fade" and fade_n:
-        for f in range(fade_n):
-            head.append((_with_alpha(full, (f + 1) / (fade_n + 1)), 1))
-    tail = [(_with_alpha(full, (fade_n - f) / (fade_n + 1)), 1) for f in range(fade_n)] if fade_n else []
-    used = sum(n for _, n in head) + sum(n for _, n in tail)
-    hold = max(1, n_frames - used)
+    # The fades are made one frame at a time as they are written: a long fade at 4K is gigabytes.
+    fade_in = fade_n if anim == "fade" else 0
     yield from head
-    yield full, hold
-    yield from tail
+    for f in range(fade_in):
+        yield _with_alpha(full, (f + 1) / (fade_n + 1)), 1
+    yield full, max(1, n_frames - sum(n for _, n in head) - fade_in - fade_n)
+    for f in range(fade_n):
+        yield _with_alpha(full, (fade_n - f) / (fade_n + 1)), 1
 
 
 def _with_alpha(img: Image.Image, k: float) -> Image.Image:
@@ -384,7 +427,7 @@ def render_label(
         full = max(frames, key=lambda p: p[1])[0]
         # Both files appear under their final names only when complete (the .png last), so a render
         # that was interrupted is never mistaken for a cached label.
-        part = mov.with_name(mov.stem + ".part.mov")
+        part = mov.with_name(f"{mov.stem}.{os.getpid()}.part.mov")
         try:
             run(
                 [

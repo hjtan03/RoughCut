@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import subprocess
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, fields
 from datetime import datetime, timezone
 from fractions import Fraction
@@ -35,6 +36,7 @@ def require_ffmpeg() -> None:
 
 def run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
     """Run a command, raising with its stderr on failure."""
+    kw.setdefault("stdin", subprocess.DEVNULL)  # a stray "q" in the terminal would stop ffmpeg early, exit 0
     proc = subprocess.run(cmd, capture_output=True, text=kw.pop("text", True), **kw)
     if proc.returncode != 0:
         err = proc.stderr if isinstance(proc.stderr, str) else proc.stderr.decode(errors="replace")
@@ -159,6 +161,7 @@ def probe(path: Path, need_video: bool = False) -> MediaInfo:
         ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)],
         capture_output=True,
         text=True,
+        stdin=subprocess.DEVNULL,
     )
     if proc.returncode != 0:
         raise ProbeError(f"{path.name}: {_why_unreadable(proc.stderr)}")
@@ -324,6 +327,7 @@ def read_gps(path: Path) -> list[float]:
         ["ffprobe", "-v", "error", "-print_format", "json", "-show_entries", "format_tags:stream_tags", str(path)],
         capture_output=True,
         text=True,
+        stdin=subprocess.DEVNULL,
     )
     try:
         data = json.loads(proc.stdout) if proc.returncode == 0 else {}
@@ -393,10 +397,11 @@ def file_identity(path: Path | str) -> tuple[int, int] | None:
     return (st.st_dev, st.st_ino)
 
 
-def discover(paths: list[Path]) -> list[Path]:
+def discover(paths: list[Path], skip: Iterable[Path] = ()) -> list[Path]:
     """Find video files under the given files/folders, skipping derived-media folders. Each file
     is returned once, under its canonical path, even when the folders overlap or reach it through
-    different spellings or links."""
+    different spellings or links. `skip`: folders not to walk into (the workspace's own output)."""
+    own = {ident for ident in map(file_identity, skip) if ident}
     found: list[Path] = []
     for p in paths:
         p = p.expanduser()
@@ -407,13 +412,20 @@ def discover(paths: list[Path]) -> list[Path]:
         if not p.is_dir():
             raise FileNotFoundError(p)
         for dirpath, dirnames, filenames in os.walk(p):
-            dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d.lower() not in SKIP_DIR_NAMES)
+            dirnames[:] = sorted(
+                d
+                for d in dirnames
+                if not d.startswith(".")
+                and d.lower() not in SKIP_DIR_NAMES
+                and file_identity(os.path.join(dirpath, d)) not in own
+            )
             for name in sorted(filenames):
                 if name.startswith("._") or name.startswith("."):
                     continue
                 ext = os.path.splitext(name)[1].lower()
                 if ext in VIDEO_EXTENSIONS and ext not in SKIP_EXTENSIONS:
-                    found.append(Path(dirpath, name))
+                    if os.path.isfile(os.path.join(dirpath, name)):  # opening a named pipe would wait forever
+                        found.append(Path(dirpath, name))
     seen: set = set()
     unique = []
     for f in found:
@@ -428,7 +440,7 @@ def extract_audio(src: Path, dst: Path, sample_rate: int = 16000) -> Path:
     """Mono PCM16 wav for analysis/transcription."""
     require_ffmpeg()
     dst.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dst.with_suffix(".part.wav")
+    tmp = dst.with_name(f"{dst.stem}.{os.getpid()}.part.wav")
     run(
         [
             "ffmpeg",
@@ -474,6 +486,7 @@ def true_peak(src: Path) -> float | None:
         ],
         capture_output=True,
         text=True,
+        stdin=subprocess.DEVNULL,
     )
     if res.returncode != 0:
         return None
@@ -529,7 +542,7 @@ def hw_decode() -> list[str]:
 def make_proxy(src: Path, dst: Path, height: int, encoder: str = "auto") -> Path:
     """Small H.264 proxy with a keyframe every second (fast, accurate seeks). Keeps the source fps."""
     dst.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dst.with_name(dst.stem + ".part.mp4")
+    tmp = dst.with_name(f"{dst.stem}.{os.getpid()}.part.mp4")
     vf = f"scale=-2:{height}:flags=bilinear,format=yuv420p"
     run(
         [
@@ -594,6 +607,7 @@ def grab_frames(src: Path, times: list[float], width: int) -> list:
                 "-",
             ],
             capture_output=True,
+            stdin=subprocess.DEVNULL,
         )
         if proc.returncode != 0 or not proc.stdout:
             images.append(Image.new("RGB", (width, width * 9 // 16), (40, 0, 0)))

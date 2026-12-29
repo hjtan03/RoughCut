@@ -13,7 +13,7 @@ import logging
 from fractions import Fraction
 from pathlib import Path
 
-from . import pipeline
+from . import cachefile, pipeline
 from .build import Black, Piece, Timeline
 from .config import Workspace
 from .media import run
@@ -23,6 +23,7 @@ from .timebase import frames_to_timecode, nominal_fps
 log = logging.getLogger("roughcut")
 
 PROJECT = "selftest"
+TITLE = "RoughCut selftest"  # also how a selftest project is told from one of yours with that name
 MIN_SECONDS = 6.0
 PUNCH = 1.25
 
@@ -88,7 +89,7 @@ def make_plan(clips: list[Source]) -> dict:
     half = round(0.5 * float(r)) / float(r)
     return {
         "schema": "roughcut.plan/1",
-        "title": "RoughCut selftest",
+        "title": TITLE,
         "captions": "none",
         "items": items,
         "labels": [
@@ -261,16 +262,23 @@ def run_selftest(
     picks = pick_clips(pool)
 
     root = ws.project_dir(PROJECT)
+    plan_path = root / "plan.json"
+    if (root / "project.json").exists():
+        old = cachefile.read_json(plan_path)
+        if not isinstance(old, dict) or old.get("title") != TITLE:
+            raise ValueError(
+                f"projects/{PROJECT} is a project of yours, and the selftest would replace it: rename that folder first"
+            )
     proj = Project(name=PROJECT, root=root, workspace=ws, order="name")
     for k, s in enumerate(picks, start=1):
         proj.sources.append(Source(id=f"C{k:03d}", path=s.path, info=s.info))
     proj.footage = sorted({str(Path(s.path).parent) for s in proj.sources})
+    root.mkdir(parents=True, exist_ok=True)
+    cachefile.write_text(plan_path, json.dumps(make_plan(proj.sources), indent=1))
     proj.save()
     failed = pipeline.ingest(proj, transcribe=False) or {}
     if failed:
         raise RuntimeError("selftest clip could not be analysed: " + "; ".join(failed.values()))
-    plan_path = root / "plan.json"
-    plan_path.write_text(json.dumps(make_plan(proj.sources), indent=1))
     outputs = pipeline.build(proj, plan_path, reel=False)
     tl, _, _ = pipeline.check(proj, plan_path)
     fcp, report = outputs["fcpxml"], outputs["report"]

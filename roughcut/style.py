@@ -15,22 +15,26 @@ median of every metric, used as targets by `roughcut build`'s style check.
 
 from __future__ import annotations
 
+import hashlib
+import importlib.util
 import json
 import logging
 import re
 import shutil
 import statistics
 import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
 
 from . import audio as audio_mod
-from . import media
+from . import cachefile, media
 from . import shots as shots_mod
 from .config import Workspace
 from .fonts import load_font
 from .metrics import METRICS, ShotList, shot_metrics
+from .safety import own_folder
 
 log = logging.getLogger("roughcut")
 
@@ -73,9 +77,28 @@ def slugify(text: str) -> str:
     return s[:40] or "ref"
 
 
+def _new_ref_dir(ws: Workspace, title: str, url: str) -> Path:
+    """The folder for a reference: named after its title, plus a few characters of its address when
+    that name says nothing (a title in Japanese has no a-z0-9 in it) or belongs to another video."""
+    slug = slugify(title)
+    old = cachefile.read_json(refs_dir(ws) / slug / "meta.json")
+    taken = isinstance(old, dict) and old.get("url") != url
+    if slug == "ref" or taken:
+        slug += "-" + hashlib.sha1(url.encode()).hexdigest()[:6]
+    return own_folder(refs_dir(ws) / slug)
+
+
 def refs_dir(ws: Workspace) -> Path:
     d = ws.taste_dir / "refs"
     d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def ref_dir(ws: Workspace, slug: str) -> Path:
+    """The folder of an existing reference, by the slug `style list` shows."""
+    d = refs_dir(ws) / slug
+    if slug not in {p.name for p in refs_dir(ws).iterdir()} or d.is_symlink() or not (d / "meta.json").is_file():
+        raise ValueError(f"no reference {slug!r}; `roughcut style list` shows them")
     return d
 
 
@@ -85,9 +108,7 @@ def add_reference(ws: Workspace, source: str, name: str | None = None, weight: f
         info = _ytdlp_info(source)
         title = info.get("title") or source
         channel = info.get("channel") or info.get("uploader") or ""
-        slug = slugify(name or (f"{channel}-{title}" if channel else title))
-        d = refs_dir(ws) / slug
-        d.mkdir(parents=True, exist_ok=True)
+        d = _new_ref_dir(ws, name or (f"{channel}-{title}" if channel else title), source)
         video = _ytdlp_download(source, d)
         meta = {
             "name": name or title,
@@ -101,9 +122,7 @@ def add_reference(ws: Workspace, source: str, name: str | None = None, weight: f
         src = Path(source).expanduser().resolve()
         if not src.is_file():
             raise FileNotFoundError(src)
-        slug = slugify(name or src.stem)
-        d = refs_dir(ws) / slug
-        d.mkdir(parents=True, exist_ok=True)
+        d = _new_ref_dir(ws, name or src.stem, str(src))
         video = src
         meta = {"name": name or src.stem, "title": src.stem, "channel": "", "url": str(src), "weight": weight}
     meta["video"] = str(video)
@@ -115,25 +134,30 @@ def add_reference(ws: Workspace, source: str, name: str | None = None, weight: f
     return d
 
 
+# What `python -m yt_dlp` does, without the current folder on the import path: a json.py lying in the
+# workspace would be run in place of Python's own.
+_YTDLP_MODULE = "import sys; sys.path[:] = [p for p in sys.path if p]; import yt_dlp; yt_dlp.main()"
+
+
 def _ytdlp() -> list[str]:
+    """yt-dlp from RoughCut's own environment if it is there (it was installed for this, and is
+    usually newer than one left on PATH), otherwise the one on PATH."""
+    if importlib.util.find_spec("yt_dlp") is not None:
+        return [sys.executable, "-c", _YTDLP_MODULE]
     if shutil.which("yt-dlp"):
         return ["yt-dlp"]
-    try:
-        import sys
-
-        import yt_dlp  # noqa: F401
-
-        return [sys.executable, "-m", "yt_dlp"]
-    except ImportError:
-        raise RuntimeError(
-            "yt-dlp is needed to analyse YouTube links: `brew install yt-dlp` or `pip install yt-dlp`. "
-            "You can also pass a downloaded video file instead of a link."
-        ) from None
+    raise RuntimeError(
+        "yt-dlp is needed to analyse YouTube links: `brew install yt-dlp` or `pip install yt-dlp`. "
+        "You can also pass a downloaded video file instead of a link."
+    )
 
 
 def _ytdlp_info(url: str) -> dict:
     proc = subprocess.run(
-        [*_ytdlp(), "--dump-single-json", "--no-playlist", "--skip-download", url], capture_output=True, text=True
+        [*_ytdlp(), "--dump-single-json", "--no-playlist", "--skip-download", url],
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
     )
     if proc.returncode != 0:
         raise RuntimeError(f"yt-dlp could not read {url}: {proc.stderr.strip()[-400:]}")
@@ -160,9 +184,10 @@ def _ytdlp_download(url: str, d: Path) -> Path:
             "--sub-format",
             "vtt",
             "-o",
-            str(d / "video.%(ext)s"),
+            "video.%(ext)s",  # relative: yt-dlp would also expand a %(...)s in the folder part
             url,
-        ]
+        ],
+        cwd=d,
     )
     vids = [p for p in sorted(d.glob("video.*")) if p.suffix in (".mp4", ".mkv", ".webm", ".mov")]
     if not vids:
@@ -293,6 +318,7 @@ def _lufs(video: Path) -> float | None:
         ["ffmpeg", "-nostats", "-i", str(video), "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"],
         capture_output=True,
         text=True,
+        stdin=subprocess.DEVNULL,
     )
     m = re.findall(r"I:\s+(-?\d+(?:\.\d+)?) LUFS", proc.stderr)
     return float(m[-1]) if m else None
@@ -325,7 +351,7 @@ def _sheets(video: Path, shot_list, out: Path, cols: int = 6, rows: int = 5, tw:
     Then one frame every 6 s for the rest, to catch captions, labels and graphics."""
     from PIL import Image, ImageDraw
 
-    out.mkdir(parents=True, exist_ok=True)
+    own_folder(out)
     for old in out.glob("*.jpg"):
         old.unlink()
     opening = [round(s.start + min(0.4, s.duration / 2), 2) for s in shot_list if s.start < 90]

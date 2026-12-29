@@ -70,8 +70,10 @@ It maps your times back to the plan (`roughcut where`), edits and rebuilds into 
 ## Import into Resolve
 
 **File → Import → Timeline…**, pick `out/vN/<title>.fcpxml`, keep *Automatically import source
-clips into media pool* ticked. Captions: **File → Import → Subtitle…**, pick the `.srt` and drop it at
-the start of the timeline. `report.md` in the same folder lists anything to check.
+clips into media pool* ticked. Captions: **File → Import → Subtitle…**, pick the `.srt`, then right-click it
+in the Media Pool and choose *Insert Selected Subtitles to Timeline Using Timecode* (dropping it puts the
+first caption where you drop it). `report.md` in the same folder lists anything to check. What Resolve keeps
+and drops: [docs/resolve-compatibility.md](docs/resolve-compatibility.md).
 
 ## Commands
 
@@ -79,6 +81,7 @@ the start of the timeline. `report.md` in the same folder lists anything to chec
 |---|---|
 | `roughcut init <dir>` | create a workspace |
 | `roughcut doctor` | what this workspace will really use: ffmpeg, encoders, Whisper model (downloaded or not), fillers, loudness, mic sync, fonts, skill |
+| `roughcut skill install` | make the skill available to Claude Code |
 | `roughcut new <project> <folders…>` | create a project (clips ordered by capture time across cameras); run again to add footage |
 | `roughcut ingest <project>` | transcribe + analyse every clip (cached per file) |
 | `roughcut pack <project>` | `analysis/footage.md` + contact sheets |
@@ -89,7 +92,7 @@ the start of the timeline. `report.md` in the same folder lists anything to chec
 | `roughcut frames <project>` | contact sheets of every cut, for checking by eye |
 | `roughcut broll <project> [--count 10]` | rank every b-roll candidate by picture quality; sheet of the best and worst picks |
 | `roughcut eval <project> <labels.fcpxml> [--accept]` | score tightening against markers you placed by ear; fails if worse than the stored baseline |
-| `roughcut style add <link\|file>` / `style build` / `style list` / `style weight` | learn taste from references |
+| `roughcut style add <link\|file>` / `style build` / `style list` / `style weight` / `style rm` | learn taste from references |
 | `roughcut taste show\|add\|rm\|keys\|style\|lint` | your rules and label styles |
 | `roughcut selftest <clip or folder>` | 9-second Resolve import check: cuts at known frames, punch-in, mute, black gap, label, marker, with a checklist |
 | `roughcut process <folder>` | no-AI one-shot: new + ingest + draft + build |
@@ -198,7 +201,8 @@ Resolve timeline with the camera muted is not built.
 
 ## Development
 
-Changes by version are in [CHANGELOG.md](CHANGELOG.md).
+Changes by version are in [CHANGELOG.md](CHANGELOG.md). How it works inside (modules, cache keys, every
+setting): [docs/architecture.md](docs/architecture.md).
 
 ```bash
 pip install -e ".[dev]"
@@ -236,10 +240,4 @@ labels were cut into. The first run is stored as the baseline in `projects/<proj
 run that does worse on any label, or removes something new that no label asks for, prints
 `REGRESSION` with the list and exits 1. `--accept` stores the current result as the baseline.
 
-Layout: `cacheinfo` (cache sizes) · `micsync` (external mic alignment) · `evaluate` (labels, scoring, baseline) · `quality` / `broll` (picture scores, b-roll candidates) · `media` (probe, proxies) · `audio` (voice-band energy, VAD) · `transcribe` (mlx / faster-whisper /
-sidecar) · `shots` (camera cuts, flashes, punch-ins) · `analyze` (cached per file) · `pack` (footage.md,
-sheets) · `plan` (schema) · `build` (snapping, tightening, punch-ins, anchors, frame math) · `draft`
-(heuristic plan, retakes) · `fcpxml` · `overlays` (labels) · `deliver` (srt, chapters, preview, reel) ·
-`loudness` (speech LUFS, clip gain) · `style` / `taste` / `metrics` (references, rules, style check) · `report` · `pipeline` / `cli` ·
-`skill_data/roughcut` (the Claude Code skill: `SKILL.md` and `references/`, including
-`reading-the-analysis.md`, which explains every mark in `footage.md` and every section of `report.md`).
+Module layout: the table in [docs/architecture.md](docs/architecture.md#modules).

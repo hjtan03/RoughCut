@@ -1,0 +1,136 @@
+# Your first real trip, step by step
+
+From a folder of clips to a rough cut you keep editing in DaVinci Resolve. You talk to Claude Code;
+Claude runs `roughcut`. The commands are shown so you know what is happening and can run any of them
+yourself. For a day of footage plan about an hour, most of it the computer's.
+
+## 0. Once per computer
+
+```bash
+brew install ffmpeg                 # if you don't have it
+pip install -e ".[mlx]"             # in the RoughCut folder; use ".[whisper]" on Linux or an Intel Mac
+roughcut skill install              # teaches Claude Code how to use it
+roughcut init ~/Vlogs               # your workspace: taste, projects, cache
+cd ~/Vlogs && roughcut doctor
+```
+
+`doctor` prints `ok`, `--` (optional) or `!!` (must be fixed). Missing label fonts are `--`: labels will
+work but look different. The speech model (1.6 GB) downloads the first time you ingest.
+
+**Check Resolve once, before you trust it with a real edit.** `roughcut selftest <any clip>` builds a
+nine-second timeline and a checklist. Import it, tick the list, and tell Claude about anything that is off.
+
+## 1. Teach it your taste (optional, once)
+
+Give Claude links to two to four vlogs you wish you had cut: *"learn my style from these"*. It measures
+how long shots are held, how often text appears, how loud the talking is, and writes notes. You can do
+this later; without it Claude edits by general vlog craft.
+
+## 2. Bring in the footage
+
+Put everything from the trip in one folder: all cameras, the phone, and the recording from a separate
+mic if you used one. RoughCut only reads your files. It never moves, renames or changes them.
+
+> cut the footage in ~/Movies/Tokyo, about six minutes
+
+```bash
+roughcut new tokyo ~/Movies/Tokyo
+roughcut ingest tokyo        # the long part: two hours of 4K take about ten minutes or more
+roughcut pack tokyo
+```
+
+You can stop `ingest` with Ctrl-C and start it again; finished clips are kept. At the end it lists clips
+it **skipped** and why. The usual one is a file cut off when the battery died.
+
+`roughcut scenes tokyo` shows how the clips were grouped by time and place. Claude names the scenes from
+signs and what people say. Tell it the ones it cannot know: *"scene 4 is teamLab"*.
+
+## 3. Answer Claude's questions
+
+Before cutting, Claude asks: how long, who is in it and how their names are spelled, what the story is,
+moments that must stay, anything private that must go, captions or not, and which music you own. Short
+answers are fine. Then it shows a storyboard, one line per section. This is the cheapest moment to change
+your mind.
+
+## 4. The build
+
+Claude writes `plan.json`, checks it and builds. Every build is a new folder, `projects/tokyo/out/v1`,
+`v2`, and so on. Nothing is overwritten.
+
+| file | what for |
+|---|---|
+| `<title>.fcpxml` | the timeline for Resolve |
+| `<title>_preview.mp4` | the edit as a small video. **Watch this first.** |
+| `<title>_left_out.mp4` | everything that was not used, with clip number and time on screen |
+| `<title>.srt` | captions, if you asked for them |
+| `report.md` | what was cut, what to check, how to import |
+| `chapters.txt` | chapters to paste into a YouTube description |
+
+## 5. Look at the notes before Resolve
+
+In `report.md`, in this order:
+
+1. **Check these.** Problems the build could not solve. Read every line.
+2. **Markers**, the lines that start with `REVIEW:`. Places where Claude or the program was not sure: a
+   possible "um" it left in, a joke it was not sure about. Go to that time in the preview and decide. Then
+   either say so (*"at 1:42, keep it"*, *"at 3:05, cut the um"*) or fix it yourself in Resolve. Nothing has
+   to be answered: an ignored note changes nothing.
+3. **Fillers removed.** The ones marked `no word` were cut by sound alone. If a laugh or a breath went
+   missing, this is where to look.
+
+**The left-out reel.** Play it at double speed, once. If something belongs in the vlog, read the clip and
+time off the screen and say *"bring back C014 at 33 seconds"*.
+
+## 6. Give notes
+
+Talk in times of the preview or of Resolve:
+
+> 3:12 is too long. Bring back the bit where Sam drops the boba. The title is too big.
+
+Claude finds the clip behind each time, changes only that, and builds the next version. A note that sounds
+like a habit (*"I never want text on the food"*) can become a rule: Claude asks before saving it, and
+`roughcut taste show` lists what it has learned.
+
+## 7. Into Resolve
+
+Do this when the cut is right. Changes you make in Resolve do not flow back to RoughCut.
+
+1. Make a **new, empty project**. The timeline takes its size and frame rate from the file.
+2. **File → Import → Timeline…** and pick the `.fcpxml`. Keep *Automatically import source clips into
+   media pool* ticked. The clips link to your original files.
+3. Check three things: the first cut, a cut in the middle and the last cut against the preview. If one is
+   off, tell Claude which and by how many frames.
+4. Captions: **File → Import → Subtitle…**. Right-click the file in the Media Pool and choose *Insert
+   Selected Subtitles to Timeline Using Timecode*.
+5. Labels are clips on V2: move, trim or delete them. Music is on its own audio track.
+
+What is left for you: colour, the mix (duck the music under talking), crossfades, and the joke only you
+know how to time. [resolve-compatibility.md](resolve-compatibility.md) says what Resolve keeps and drops.
+
+## 8. If the cuts feel wrong again and again
+
+One bad cut is a note. The same kind of bad cut every time (it eats your breaths, it misses your ums) is
+worth measuring, because a setting changed for one clip often makes others worse.
+
+Put two or three clips on a timeline whole and mark what you hear: `um` on a filler, `dead` on dead air,
+`cut` where a cut belongs, `keep` where nothing may go. Export the timeline as FCPXML and run
+`roughcut eval tokyo labels.fcpxml`. It scores the program against your ear and remembers the score. After
+a setting changes, run it again: `REGRESSION` means the change made a spot you marked worse. Resolve is
+reported to leave markers out of its FCPXML export; if `eval` finds none, tell Claude the times instead.
+
+## 9. Clean up
+
+`roughcut clean --cache` shows what the cache holds. `roughcut clean` deletes rendered preview pieces.
+Keep the cache while you are still editing the trip: the transcripts and proxies in it are what makes the
+next build quick. Your footage is never part of a clean-up.
+
+## When something goes wrong
+
+| what you see | what to do |
+|---|---|
+| `No roughcut.toml found` | you are outside the workspace: `cd ~/Vlogs` |
+| `skipped C007 …` | the file cannot be read. Try playing it; copy it from the card again |
+| `was replaced on disk after it was analysed` | `roughcut ingest <project>` |
+| *Media Offline* in Resolve | the footage was moved after the build. Move it back, or relink by folder |
+| labels in the wrong font | `roughcut doctor` lists the missing fonts; they are free |
+| the picture in the preview looks washed out | HDR footage. The preview is not colour-managed; Resolve is |

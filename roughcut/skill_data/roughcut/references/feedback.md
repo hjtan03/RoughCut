@@ -34,4 +34,5 @@ The user watches the preview or the Resolve timeline and sends notes with times.
 4. Reply with: the new version folder, one line per note saying what changed, and anything you
    couldn't do. Edits the user made inside Resolve are not in plan.json: if they edited the timeline
    by hand, ask before rebuilding, because a rebuild starts from the plan.
-5. Lasting preferences ("always…", "never…", "I prefer…"): ask once, then `roughcut taste add`.
+5. Add the round to `projects/<project>/history.md`: date, version, each note and what you did with it.
+6. Lasting preferences ("always…", "never…", "I prefer…"): ask once, then `roughcut taste add`.

@@ -12,12 +12,14 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 from . import cachefile, deliver, fcpxml, media, overlays, report, taste
-from .build import Builder, Timeline
+from .analyze import timed
+from .build import Builder, BuildError, Timeline
 from .config import Workspace
 from .fonts import add_font_dirs, load_font
 from .metrics import timeline_metrics
 from .plan import Plan
 from .project import Project, Source, next_id, sort_key
+from .runlog import FILE_ONLY
 from .safety import own_folder, plain_name
 from .timebase import fmt_seconds, frames_to_timecode, parse_time
 from .transcribe import join_words
@@ -209,7 +211,10 @@ def ingest(
                     ) from e
                 failed[src.id] = one_line(e)
                 record_error(proj, src, failed[src.id])
-                log.warning("  %s %s: skipped, could not be analysed (%s)", src.id, src.name, failed[src.id])
+                # The command lists the skipped clips at the end; here it is for the log file.
+                log.warning(
+                    "%s %s: skipped, could not be analysed (%s)", src.id, src.name, failed[src.id], extra=FILE_ONLY
+                )
                 log.debug("details for %s", src.id, exc_info=True)
     finally:
         # On Ctrl-C (or any error) don't sit through proxies still queued for the remaining clips.
@@ -247,7 +252,8 @@ def build(
     plan_path = plan_path or proj.plan_file
     if not plan_path.is_file():
         raise FileNotFoundError(f"No plan at {plan_path}. Write one, or run `roughcut draft {proj.name}`.")
-    tl, metrics, eff = check(proj, plan_path)
+    with timed("timeline"):
+        tl, metrics, eff = check(proj, plan_path)
     out = proj.out_dir / plain_name(version or _next_version(proj), "version")
     if (out / "timeline.json").exists():  # the last file a build writes: a build that failed can be retried
         raise ValueError(
@@ -260,9 +266,10 @@ def build(
 
     # Labels live in one folder per project with content-hashed names: unchanged labels are reused
     # by every later build, and the FCPXML of every version keeps pointing at files that exist.
-    errors = overlays.render_all(tl, proj.root / "labels", styles)
+    with timed("labels"):
+        errors = overlays.render_all(tl, proj.root / "labels", styles)
     if errors:
-        raise RuntimeError("Could not render labels:\n  " + "\n  ".join(errors))
+        raise BuildError(errors)
     slug = _slug(tl.title)
     outputs: dict[str, Path | None] = {}
     outputs["fcpxml"] = fcpxml.write(tl, out / f"{slug}.fcpxml")
@@ -272,13 +279,15 @@ def build(
     s = ws.settings
     if preview if preview is not None else s.preview:
         log.info("rendering preview (%s)…", fmt_seconds(tl.duration))
-        outputs["preview"] = deliver.render_preview(proj, tl, out / f"{slug}_preview.mp4", encoder=s.video_encoder)
+        with timed("preview"):
+            outputs["preview"] = deliver.render_preview(proj, tl, out / f"{slug}_preview.mp4", encoder=s.video_encoder)
     unused = deliver.unused_ranges(proj, tl)
     for src, why in deliver.unusable_sources(proj):
         log.warning("%s (%s) is in neither the edit nor the left-out reel: %s", src.id, src.name, why)
     if reel if reel is not None else s.cut_reel:
         log.info("rendering left-out reel…")
-        outputs["reel"] = deliver.render_cut_reel(proj, tl, out / f"{slug}_left_out.mp4", encoder=s.video_encoder)
+        with timed("left-out reel"):
+            outputs["reel"] = deliver.render_cut_reel(proj, tl, out / f"{slug}_left_out.mp4", encoder=s.video_encoder)
     stats = {
         "duration": round(tl.duration, 3),
         "fps": str(tl.rate),
@@ -321,6 +330,9 @@ def build(
         overlays.missing_fonts(tl, styles),
     )
     _latest(proj, out)
+    log.debug("built %s: %.3f s, %d shots", out, tl.duration, len(tl.pieces))
+    for w in tl.warnings:
+        log.warning("%s", w, extra=FILE_ONLY)  # report.md is where the user reads these
     return outputs
 
 

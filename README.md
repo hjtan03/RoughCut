@@ -88,6 +88,7 @@ and drops: [docs/resolve-compatibility.md](docs/resolve-compatibility.md).
 | `roughcut draft <project>` | heuristic plan: all talking (retakes dropped), b-roll from the best-scoring window, a section and place label per scene |
 | `roughcut check <project>` | validate the plan, warnings, style check; writes nothing |
 | `roughcut build <project>` | FCPXML, captions, labels, chapters, preview, left-out reel, report → `out/vN/` |
+| `roughcut status <project>` | where a project stands: clips analysed or skipped, last build, what to review, the log file if the last run went wrong, what to run next |
 | `roughcut where <project> <time>` | which plan item / source clip / words are at a time in the edit |
 | `roughcut frames <project>` | contact sheets of every cut, for checking by eye |
 | `roughcut broll <project> [--count 10]` | rank every b-roll candidate by picture quality; sheet of the best and worst picks |
@@ -100,6 +101,12 @@ and drops: [docs/resolve-compatibility.md](docs/resolve-compatibility.md).
 | `roughcut scenes <project> [--name N "place"]` | list scenes (clips shot in one place at one time), or name one |
 | `roughcut clean [--all]` | delete preview/reel render caches (and analysis no project uses) |
 | `roughcut clean --cache` | show what the cache holds and how big it is, by kind and by project; deletes nothing |
+
+`roughcut -q <command>` hides the progress lines, `roughcut -v <command>` shows every step and the traceback of an error. Each run that
+works on a project also writes `projects/<name>/logs/<time>-<command>.log` (the last 20 are kept):
+the settings it ran with, warnings, skipped clips, how long each stage took, and the full traceback
+if something failed. Without `-v` the terminal gets one line about an error; `roughcut status <project>` names the log file
+when the last run went wrong.
 
 ## What the build guarantees
 

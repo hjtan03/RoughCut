@@ -121,7 +121,7 @@ def add_reference(ws: Workspace, source: str, name: str | None = None, weight: f
     else:
         src = Path(source).expanduser().resolve()
         if not src.is_file():
-            raise FileNotFoundError(src)
+            raise FileNotFoundError(f"{src} is not there. Give a YouTube link or the path of a video file.")
         d = _new_ref_dir(ws, name or src.stem, str(src))
         video = src
         meta = {"name": name or src.stem, "title": src.stem, "channel": "", "url": str(src), "weight": weight}

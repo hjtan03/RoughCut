@@ -367,7 +367,9 @@ class Workspace:
             (root / sub).mkdir(parents=True, exist_ok=True)
         gitignore = root / ".gitignore"
         if not gitignore.exists():
-            gitignore.write_text(".cache/\nprojects/*/out/\nprojects/*/analysis/\ntaste/refs/*/video.*\n")
+            gitignore.write_text(
+                ".cache/\nprojects/*/out/\nprojects/*/analysis/\nprojects/*/logs/\nlogs/\ntaste/refs/*/video.*\n"
+            )
         return cls.load(root)
 
 

@@ -128,6 +128,8 @@ next build quick. Your footage is never part of a clean-up.
 
 | what you see | what to do |
 |---|---|
+| you forgot where you were | `roughcut status <project>`: what is done, what waits for you, what to run next |
+| an error that ends with `Details: …/logs/….log` | that file has the whole story; give it to Claude |
 | `No roughcut.toml found` | you are outside the workspace: `cd ~/Vlogs` |
 | `skipped C007 …` | the file cannot be read. Try playing it; copy it from the card again |
 | `was replaced on disk after it was analysed` | `roughcut ingest <project>` |

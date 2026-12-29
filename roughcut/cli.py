@@ -2,22 +2,21 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import re
 import sys
+import traceback
 from pathlib import Path
+from typing import NoReturn
 
 import click
 
-from . import __version__, cachefile
+from . import __version__, cachefile, runlog
 from .config import Workspace, WorkspaceNotFound
 
 log = logging.getLogger("roughcut")
-
-
-def _setup_logging(verbose: bool) -> None:
-    logging.basicConfig(level=logging.DEBUG if verbose else logging.INFO, format="%(message)s", stream=sys.stderr)
 
 
 def _ws() -> Workspace:
@@ -34,6 +33,12 @@ def _proj(name: str, need_clips: bool = False):
         proj = Project.load(_ws(), name)
     except FileNotFoundError as e:
         raise click.ClickException(str(e)) from e
+    ctx = click.get_current_context(silent=True)
+    if ctx is not None and ctx.info_name in _LOOKUPS:
+        if ctx.obj:
+            ctx.obj["project"] = proj  # where a failure is written down
+    else:
+        _start_log(proj)
     if need_clips and not proj.sources:
         raise click.ClickException(_no_clips(proj))
     return proj
@@ -47,34 +52,113 @@ def _no_clips(proj) -> str:
     )
 
 
+def _start_log(proj) -> None:
+    """Write this run into the project's log folder."""
+    ctx = click.get_current_context(silent=True)
+    run = ctx.obj.get("run") if ctx is not None and ctx.obj else None
+    if ctx is not None and run is not None:
+        run.command = ctx.info_name or run.command
+        run.open(proj.workspace, runlog.logs_dir(proj.root))
+
+
+# Commands that only look something up: they get a log file only when they fail.
+_LOOKUPS = {"status", "where", "scenes", "mics", "check"}
+
+
 class _Group(click.Group):
-    """Turn expected errors into clean messages instead of tracebacks."""
+    """Every error is one message that says what to do; the traceback goes to the run's log file, and
+    to the terminal with --verbose."""
+
+    def parse_args(self, ctx, args):
+        ctx.meta["roughcut.words"] = list(args)
+        return super().parse_args(ctx, args)
 
     def invoke(self, ctx):
+        from .analyze import STAGE_SECONDS
         from .build import BuildError
         from .plan import PlanError
-        from .transcribe import TranscriberUnavailable
 
+        ctx.ensure_object(dict)
+        STAGE_SECONDS.clear()
+        words = ctx.meta["roughcut.words"]
+        command = next((w for w in words if not w.startswith("-")), "run")
+        run = ctx.obj["run"] = runlog.RunLog(command, words)
         try:
-            return super().invoke(ctx)
-        except (click.exceptions.Exit, click.exceptions.Abort):
-            raise  # `--help` on a command and Ctrl-C at a prompt are RuntimeErrors too: not errors
+            result = super().invoke(ctx)
+        except (click.exceptions.Exit, click.exceptions.Abort, SystemExit) as e:
+            # `--help` on a command and Ctrl-C at a prompt are RuntimeErrors too: not errors
+            code = getattr(e, "exit_code", getattr(e, "code", 1))
+            self._close(run, "done" if not code else f"stopped with exit code {code}")
+            raise
+        except KeyboardInterrupt:
+            self._close(run, "stopped with Ctrl-C")
+            raise
+        except click.ClickException as e:
+            self._close(run, f"failed: {e.message}")
+            raise
         except PlanError as e:
-            raise click.ClickException("plan.json has problems:\n  - " + "\n  - ".join(e.errors)) from e
+            self._fail(ctx, run, e, "plan.json has problems:\n  - " + "\n  - ".join(e.errors))
         except BuildError as e:
-            raise click.ClickException("cannot build:\n  - " + "\n  - ".join(e.errors)) from e
-        except (TranscriberUnavailable, FileNotFoundError, KeyError, ValueError, RuntimeError) as e:
-            if ctx.obj and ctx.obj.get("verbose"):
-                raise
-            msg = e.args[0] if isinstance(e, KeyError) and e.args else str(e)
-            raise click.ClickException(msg) from e
+            self._fail(ctx, run, e, "cannot build:\n  - " + "\n  - ".join(e.errors))
+        except Exception as e:
+            self._fail(ctx, run, e, *_explain(e))
+        else:
+            self._close(run, "done")
+            return result
+
+    @staticmethod
+    def _close(run: runlog.RunLog, outcome: str, error: BaseException | None = None) -> None:
+        from .analyze import STAGE_SECONDS
+
+        run.close(outcome, error, dict(STAGE_SECONDS))
+
+    def _fail(self, ctx, run: runlog.RunLog, e: Exception, message: str, expected: bool = True) -> NoReturn:
+        if run.path is None:  # a lookup, or a command without a project: only a failure is worth a file
+            proj = ctx.obj.get("project")
+            try:
+                ws = proj.workspace if proj else Workspace.find()
+                run.open(ws, runlog.logs_dir(proj.root if proj else ws.root))
+            except (WorkspaceNotFound, ValueError):
+                pass
+        if ctx.obj.get("verbose"):
+            click.echo("".join(traceback.format_exception(e)).rstrip(), err=True)
+        if not expected:
+            message += f". Details: {run.where}" if run.path else ". Run it again with `roughcut -v` for the details"
+        self._close(run, f"failed: {message}", e)
+        raise click.ClickException(message) from e
+
+
+def _explain(e: Exception) -> tuple[str, bool]:
+    """(what to tell the user, does that already say what to do?)"""
+    from .analyze import one_line
+    from .transcribe import TranscriberUnavailable
+
+    if isinstance(e, OSError) and e.errno is not None:
+        if isinstance(e, FileNotFoundError) and str(e.filename) in ("ffmpeg", "ffprobe"):
+            return "ffmpeg is not installed. Install it with `brew install ffmpeg`, then run `roughcut doctor`", True
+        if e.errno == errno.ENOSPC:
+            return "The disk is full. `roughcut clean --cache` shows what the cache holds; then run this again", True
+        return f"{e.strerror or type(e).__name__}: {e.filename or 'a file RoughCut uses'}", False
+    if isinstance(e, KeyError):
+        text = str(e.args[0]) if e.args else ""
+        return (text, True) if " " in text else (f"unexpected KeyError: {text}", False)
+    if isinstance(e, json.JSONDecodeError):
+        return f"a file RoughCut uses is not valid JSON ({one_line(e)})", False
+    if isinstance(e, (TranscriberUnavailable, WorkspaceNotFound, FileNotFoundError, ValueError)):
+        return str(e), True
+    if isinstance(e, RuntimeError):  # mostly ffmpeg and yt-dlp: the reason is the last line they print
+        return one_line(e), "`roughcut " in str(e)
+    return f"unexpected {type(e).__name__}: {one_line(e)}", False
 
 
 @click.group(cls=_Group)
 @click.version_option(__version__)
-@click.option("-v", "--verbose", is_flag=True, help="Debug logging and full tracebacks.")
+@click.option(
+    "-v", "--verbose", is_flag=True, help="Show every step, what the libraries say, and the traceback of an error."
+)
+@click.option("-q", "--quiet", is_flag=True, help="Only results, warnings and errors: no progress lines.")
 @click.pass_context
-def main(ctx, verbose: bool) -> None:
+def main(ctx, verbose: bool, quiet: bool) -> None:
     """RoughCut: AI-assisted rough cuts for DaVinci Resolve.
 
     \b
@@ -90,7 +174,7 @@ def main(ctx, verbose: bool) -> None:
     """
     ctx.ensure_object(dict)
     ctx.obj["verbose"] = verbose
-    _setup_logging(verbose)
+    runlog.setup(verbose, quiet)
 
 
 # ---------------------------------------------------------------- setup
@@ -174,6 +258,7 @@ def new(name: str, footage: tuple[Path, ...], order: str) -> None:
     from .pipeline import new_project
 
     proj = new_project(_ws(), name, list(footage), order)
+    _start_log(proj)
     if not proj.sources:
         raise click.ClickException(_no_clips(proj))
     total = sum(s.info.duration for s in proj.sources)
@@ -212,7 +297,6 @@ def ingest(name: str, force: bool, no_transcribe: bool, no_proxy: bool) -> None:
     from .timebase import fmt_seconds
 
     t0 = time.perf_counter()
-    analyze.STAGE_SECONDS.clear()
     stats: dict = {}
     failed = do_ingest(proj, force=force, transcribe=not no_transcribe, proxy=not no_proxy, stats=stats)
     for sid, reason in failed.items():
@@ -233,6 +317,16 @@ def ingest(name: str, force: bool, no_transcribe: bool, no_proxy: bool) -> None:
         + (f" (work: {work})" if work else "")
     )
     click.echo(f"Done. Next: roughcut pack {name}")
+
+
+@main.command()
+@click.argument("name")
+def status(name: str) -> None:
+    """Where a project stands: clips, cache, last build, what to review, and what to run next."""
+    from .status import lines
+
+    for line in lines(_proj(name)):
+        click.echo(line)
 
 
 @main.command()
@@ -565,6 +659,7 @@ def process(folder: Path, name: str | None, no_transcribe: bool, force: bool) ->
             "to build it, or add --force to draft a new one."
         )
     proj = new_project(ws, pname, [folder])
+    _start_log(proj)
     stats: dict = {}
     failed = do_ingest(proj, transcribe=not no_transcribe, stats=stats)
     for sid, reason in failed.items():

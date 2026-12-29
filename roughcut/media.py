@@ -410,7 +410,7 @@ def discover(paths: list[Path], skip: Iterable[Path] = ()) -> list[Path]:
                 found.append(p)
             continue
         if not p.is_dir():
-            raise FileNotFoundError(p)
+            raise FileNotFoundError(f"{p} is not there. Check the path, and that the drive it is on is connected.")
         for dirpath, dirnames, filenames in os.walk(p):
             dirnames[:] = sorted(
                 d

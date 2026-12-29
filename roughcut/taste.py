@@ -15,6 +15,7 @@ Rules with a `key` override the reference-derived targets and some build setting
 Claude reads before every edit. Newer rules replace older ones with the same key;
 `roughcut taste lint` reports any conflicts.
 """
+
 from __future__ import annotations
 
 import json
@@ -72,8 +73,14 @@ def known_keys() -> set[str]:
     return set(METRICS) | set(EXTRA_KEYS)
 
 
-def add_rule(ws: Workspace, text: str, key: str | None = None, value: Any = None, source: str = "user",
-             replaces: list[str] | None = None) -> dict:
+def add_rule(
+    ws: Workspace,
+    text: str,
+    key: str | None = None,
+    value: Any = None,
+    source: str = "user",
+    replaces: list[str] | None = None,
+) -> dict:
     data = load(ws)
     if key and key not in known_keys():
         raise ValueError(f"unknown key {key!r}. Known keys:\n  " + "\n  ".join(sorted(known_keys())))
@@ -115,6 +122,7 @@ def set_style(ws: Workspace, name: str, style: dict) -> None:
 
 def _presets() -> set[str]:
     from .overlays import PRESETS
+
     return set(PRESETS)
 
 
@@ -171,8 +179,10 @@ def lint(ws: Workspace) -> list[str]:
                 issues.append(f"{r['id']}: unknown key {r['key']!r}")
     for key, rs in by_key.items():
         if len(rs) > 1:
-            issues.append(f"{key}: {len(rs)} active rules ({', '.join(r['id'] for r in rs)}); "
-                          f"the newest ({rs[-1]['id']}) wins. Remove or replace the others.")
+            issues.append(
+                f"{key}: {len(rs)} active rules ({', '.join(r['id'] for r in rs)}); "
+                f"the newest ({rs[-1]['id']}) wins. Remove or replace the others."
+            )
     texts: dict[str, str] = {}
     for r in rules:
         norm = " ".join(r["text"].lower().split())
@@ -182,13 +192,16 @@ def lint(ws: Workspace) -> list[str]:
     for name, st in (data.get("label_styles") or {}).items():
         try:
             from .overlays import resolve_style
+
             resolve_style(st if name not in _presets() else {"preset": name, **st})
         except ValueError as e:
             issues.append(f"label style {name!r}: {e}")
     refs = list_refs(ws)
     for r in refs:
         if not r["notes_filled"]:
-            issues.append(f"reference {r['slug']}: notes.md is still the empty template (look at its sheets and fill it in)")
+            issues.append(
+                f"reference {r['slug']}: notes.md is still the empty template (look at its sheets and fill it in)"
+            )
         if not r["metrics"]:
             issues.append(f"reference {r['slug']}: no metrics; re-run `roughcut style add` for it")
     if refs and not (ws.taste_dir / "profile.json").is_file():

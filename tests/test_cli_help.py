@@ -1,4 +1,5 @@
 """`--help` works on every command, and the things an install must carry are there."""
+
 from __future__ import annotations
 
 import importlib
@@ -70,4 +71,4 @@ def test_the_settings_file_init_writes_loads():
     Settings.from_dict(tomllib.loads(DEFAULT_TOML))
     commented = re.findall(r"^# (\w+) = (.+?)(?:\s+#.*)?$", DEFAULT_TOML, flags=re.M)
     assert commented
-    Settings.from_dict(tomllib.loads("\n".join(f"{k} = {v}" for k, v in commented)))    # the commented-out examples too
+    Settings.from_dict(tomllib.loads("\n".join(f"{k} = {v}" for k, v in commented)))  # the commented-out examples too

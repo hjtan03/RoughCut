@@ -4,6 +4,7 @@ Every cache file is written to a temporary name in the same folder and renamed i
 complete (a rename is atomic). A file that still cannot be read (written by an older version that
 did not do this, disk trouble) counts as not there: the caller makes it again.
 """
+
 from __future__ import annotations
 
 import json
@@ -48,7 +49,7 @@ def write_npz(path: Path, **arrays) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = _tmp(path)
     try:
-        with open(tmp, "wb") as f:          # a file object, so numpy does not add ".npz" to the name
+        with open(tmp, "wb") as f:  # a file object, so numpy does not add ".npz" to the name
             np.savez_compressed(f, **arrays)
         os.replace(tmp, path)
     finally:

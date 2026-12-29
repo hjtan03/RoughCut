@@ -13,8 +13,9 @@ def stats_from(frames_hist: list[int], luma: list[float], diff: list[float] | No
         hist[i] = 0.9 if ids[i] != ids[i - 1] else 0.01
         for k in (2, 3, 4):
             skip[i, k - 2] = 0.9 if i - k >= 0 and ids[i] != ids[i - k] else (0.01 if i - k >= 0 else 0.0)
-    d = np.array(diff if diff is not None else [40.0 if i and ids[i] != ids[i - 1] else 1.0 for i in range(n)],
-                 np.float32)
+    d = np.array(
+        diff if diff is not None else [40.0 if i and ids[i] != ids[i - 1] else 1.0 for i in range(n)], np.float32
+    )
     gskip = np.where(skip > 0.5, 40.0, 1.0).astype(np.float32)
     return PictureStats(fps=fps, luma=np.array(luma, np.float32), diff=d, hist=hist, skip=skip, gskip=gskip)
 

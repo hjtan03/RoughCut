@@ -1,4 +1,5 @@
 """An in or out point a few hundredths of a second inside a word's edge never cuts into the word."""
+
 from __future__ import annotations
 
 import pytest
@@ -9,10 +10,10 @@ WORDS = [(1.0, 1.98, "alpha"), (2.0, 2.8, "bravo"), (2.82, 3.4, "charlie"), (3.4
 
 
 def _clip(fake):
-    fake.add("C001", 8.0, words_from(WORDS), speech_spans=[(1.0, 4.0)])      # continuous talking
+    fake.add("C001", 8.0, words_from(WORDS), speech_spans=[(1.0, 4.0)])  # continuous talking
     voice = fake.audio["C001"].voice_db
-    voice[220:226] = -45.0           # the "v" of "bravo": a dip in the voice band, 0.2 s into the word
-    voice[318:324] = -45.0           # and one inside "charlie"
+    voice[220:226] = -45.0  # the "v" of "bravo": a dip in the voice band, 0.2 s into the word
+    voice[318:324] = -45.0  # and one inside "charlie"
     return fake
 
 

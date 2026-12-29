@@ -9,6 +9,7 @@ Cache layout (workspace/.cache/<source key>/):
     quality.npz      sharpness / exposure / global motion at 15 fps (b-roll scoring)
     analysis.json    summary: shots, speech, loud events, parameters used
 """
+
 from __future__ import annotations
 
 import json
@@ -41,13 +42,13 @@ HUM_WORD_OVERLAP = 0.05
 class Analysis:
     duration: float
     transcript: tr.Transcript = field(default_factory=tr.Transcript)
-    speech: list[tuple[float, float]] = field(default_factory=list)   # VAD speech runs
+    speech: list[tuple[float, float]] = field(default_factory=list)  # VAD speech runs
     loud: list[tuple[float, float, float]] = field(default_factory=list)
     shots: list[Shot] = field(default_factory=list)
     speech_level: float = -30.0
-    hums: list[tuple[float, float, float]] = field(default_factory=list)   # steady voiced stretches (start, end, Hz)
-    speech_lufs: float | None = None     # BS.1770 integrated loudness of the talking; None = no speech to measure
-    true_peak: float | None = None       # dBTP of the whole clip's audio; None = unknown or silent
+    hums: list[tuple[float, float, float]] = field(default_factory=list)  # steady voiced stretches (start, end, Hz)
+    speech_lufs: float | None = None  # BS.1770 integrated loudness of the talking; None = no speech to measure
+    true_peak: float | None = None  # dBTP of the whole clip's audio; None = unknown or silent
     params: dict = field(default_factory=dict)
 
     @property
@@ -82,8 +83,11 @@ class Analysis:
 
     def words_under_hum(self, hs: float, he: float, fillers: set[str]) -> list[tr.Word]:
         """The ordinary (non-filler) words a steady voiced stretch lies under."""
-        return [w for w in self.words if min(he, w.end) - max(hs, w.start) > HUM_WORD_OVERLAP
-                and tr.normalize(w.text) not in fillers]
+        return [
+            w
+            for w in self.words
+            if min(he, w.end) - max(hs, w.start) > HUM_WORD_OVERLAP and tr.normalize(w.text) not in fillers
+        ]
 
     def free_hums(self, fillers: set[str]) -> list[tuple[float, float]]:
         """Steady voiced stretches no word accounts for: "ummm"s the recogniser left out. Not the
@@ -94,18 +98,26 @@ class Analysis:
         for hs, he, _hz in self.hums:
             if self.words_under_hum(hs, he, fillers):
                 continue
-            said = any(min(he, w.end + 0.3) - max(hs, w.start - 0.3) > HUM_WORD_OVERLAP
-                       and tr.normalize(w.text) in fillers for w in self.words)
+            said = any(
+                min(he, w.end + 0.3) - max(hs, w.start - 0.3) > HUM_WORD_OVERLAP and tr.normalize(w.text) in fillers
+                for w in self.words
+            )
             if not said:
                 free.append((hs, he))
         return free
 
     def to_dict(self) -> dict:
         return {
-            "version": ANALYSIS_VERSION, "duration": self.duration, "speech": self.speech,
-            "loud": self.loud, "shots": [s.to_list() for s in self.shots],
-            "speech_level": self.speech_level, "hums": self.hums, "speech_lufs": self.speech_lufs,
-            "true_peak": self.true_peak, "params": self.params,
+            "version": ANALYSIS_VERSION,
+            "duration": self.duration,
+            "speech": self.speech,
+            "loud": self.loud,
+            "shots": [s.to_list() for s in self.shots],
+            "speech_level": self.speech_level,
+            "hums": self.hums,
+            "speech_lufs": self.speech_lufs,
+            "true_peak": self.true_peak,
+            "params": self.params,
         }
 
 
@@ -130,7 +142,7 @@ def one_line(exc: BaseException, limit: int = 160) -> str:
     """The useful last line of an error (ffmpeg puts the reason at the end of a long stderr dump)."""
     lines = [ln.strip() for ln in str(exc).splitlines() if ln.strip()]
     text = lines[-1] if lines else type(exc).__name__
-    return text if len(text) <= limit else text[:limit - 1] + "…"
+    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 def record_error(project: Project, src: Source, reason: str | None) -> None:
@@ -153,8 +165,12 @@ def _transcript_params(s: Settings, src: Source | None = None) -> dict:
     """What a cached transcript depends on. For sidecar transcripts that includes the sidecar file
     itself (size and modified time, or None when there is none): one added or edited after the
     first ingest must be read on the next."""
-    params = {"transcriber": tr.pick_backend(s), "model": s.whisper_model, "lang": s.whisper_language,
-              "disfluency": s.keep_disfluencies}
+    params = {
+        "transcriber": tr.pick_backend(s),
+        "model": s.whisper_model,
+        "lang": s.whisper_language,
+        "disfluency": s.keep_disfluencies,
+    }
     if src is not None and params["transcriber"] == "sidecar":
         try:
             st = tr.sidecar_path(Path(src.path)).stat()
@@ -206,10 +222,17 @@ def stage_audio(project: Project, src: Source, force: bool = False) -> audio_mod
     return feat
 
 
-def stage_transcript(project: Project, src: Source, feat: audio_mod.AudioFeatures, old_params: dict,
-                     force: bool = False, transcribe: bool = True) -> tuple[tr.Transcript, dict | None]:
+def stage_transcript(
+    project: Project,
+    src: Source,
+    feat: audio_mod.AudioFeatures,
+    old_params: dict,
+    force: bool = False,
+    transcribe: bool = True,
+) -> tuple[tr.Transcript, dict | None]:
     """Returns the transcript and the params to record (None = nothing new computed)."""
     from . import micsync
+
     s = project.workspace.settings
     cache = SourceCache(project, src)
     tjson = cache.p("transcript.json")
@@ -223,7 +246,7 @@ def stage_transcript(project: Project, src: Source, feat: audio_mod.AudioFeature
     link = micsync.link_source(project, src, feat, force)
     wav, feat, heard = micsync.transcription_audio(project, src, feat, link)
     if heard != "camera":
-        want["audio"] = heard          # a different source (or a different offset) is a different transcript
+        want["audio"] = heard  # a different source (or a different offset) is a different transcript
     vad_speech = audio_mod.intervals(feat.vad, min_len_s=0.2, merge_gap_s=0.3)
     speech_seconds = sum(e - b for b, e in vad_speech)
     cached = _read_transcript(tjson) if not force else None
@@ -259,8 +282,16 @@ def stage_transcript(project: Project, src: Source, feat: audio_mod.AudioFeature
 
 def _refit(src: Source, transcript: tr.Transcript, feat: audio_mod.AudioFeatures) -> None:
     for w, start, end in tr.refit_words(transcript, feat):
-        log.info("  %s: \"%s\" %.2f–%.2f s held %.1f s of silence; now %.2f–%.2f s", src.id, w.text, start, end,
-                 (end - start) - (w.end - w.start), w.start, w.end)
+        log.info(
+            '  %s: "%s" %.2f–%.2f s held %.1f s of silence; now %.2f–%.2f s',
+            src.id,
+            w.text,
+            start,
+            end,
+            (end - start) - (w.end - w.start),
+            w.start,
+            w.end,
+        )
 
 
 def _proxy_height(cache: "SourceCache") -> int | None:
@@ -290,8 +321,9 @@ def _read_transcript(tjson: Path) -> tuple[tr.Transcript, dict | None] | None:
         return None
 
 
-def stage_picture(project: Project, src: Source, old: dict, force: bool = False,
-                  proxy: bool = True) -> tuple[list[Shot], dict | None]:
+def stage_picture(
+    project: Project, src: Source, old: dict, force: bool = False, proxy: bool = True
+) -> tuple[list[Shot], dict | None]:
     s = project.workspace.settings
     cache = SourceCache(project, src)
     info = src.info
@@ -339,8 +371,9 @@ def measure_hums(project: Project, src: Source, feat: audio_mod.AudioFeatures) -
     return audio_mod.find_hums(audio_mod.read_wav(wav), feat)
 
 
-def measure_speech_lufs(project: Project, src: Source, transcript: tr.Transcript,
-                        vad_speech: list[tuple[float, float]]) -> float | None:
+def measure_speech_lufs(
+    project: Project, src: Source, transcript: tr.Transcript, vad_speech: list[tuple[float, float]]
+) -> float | None:
     """Loudness of the talking in a source, from its cached analysis audio. None if nobody talks
     (or the audio is gone from the cache)."""
     wav = SourceCache(project, src).p("audio16k.wav")
@@ -354,18 +387,29 @@ def measure_true_peak(src: Source) -> float | None:
     return media.true_peak(Path(src.path)) if src.info.has_audio else None
 
 
-def finalize(project: Project, src: Source, feat: audio_mod.AudioFeatures, transcript: tr.Transcript,
-             shots: list[Shot], params: dict) -> Analysis:
+def finalize(
+    project: Project,
+    src: Source,
+    feat: audio_mod.AudioFeatures,
+    transcript: tr.Transcript,
+    shots: list[Shot],
+    params: dict,
+) -> Analysis:
     speech = audio_mod.intervals(feat.vad, min_len_s=0.2, merge_gap_s=0.3)
     # Shots kept from an earlier run may reach past a length that has since been read more exactly.
     end = src.info.duration
     shots = [replace(s, end=min(s.end, end)) for s in shots if s.start < end] or shots
     analysis = Analysis(
-        duration=src.info.duration, transcript=transcript, speech=speech,
+        duration=src.info.duration,
+        transcript=transcript,
+        speech=speech,
         loud=audio_mod.loud_events(feat, transcript.spans) if src.info.has_audio else [],
-        shots=shots, speech_level=round(feat.speech_level(), 1), hums=measure_hums(project, src, feat),
+        shots=shots,
+        speech_level=round(feat.speech_level(), 1),
+        hums=measure_hums(project, src, feat),
         speech_lufs=measure_speech_lufs(project, src, transcript, speech),
-        true_peak=measure_true_peak(src), params=params,
+        true_peak=measure_true_peak(src),
+        params=params,
     )
     cachefile.write_json(SourceCache(project, src).p("analysis.json"), analysis.to_dict())
     return analysis
@@ -389,8 +433,9 @@ def up_to_date(project: Project, src: Source, old: dict) -> bool:
     return all(p.stat().st_mtime_ns <= done for p in parts if p.is_file())
 
 
-def ingest_source(project: Project, src: Source, *, force: bool = False, transcribe: bool = True,
-                  proxy: bool = True) -> Analysis:
+def ingest_source(
+    project: Project, src: Source, *, force: bool = False, transcribe: bool = True, proxy: bool = True
+) -> Analysis:
     """All stages for one source, in order (see pipeline.ingest for the parallel version)."""
     old = _old_meta(SourceCache(project, src), force)
     params = dict(old.get("params", {}))
@@ -406,16 +451,21 @@ def ingest_source(project: Project, src: Source, *, force: bool = False, transcr
 
 def load_analysis(project: Project, src: Source) -> Analysis:
     if src.changed:
-        raise FileNotFoundError(f"{src.id} ({src.name}) was replaced on disk after it was analysed. "
-                                f"Run `roughcut ingest {project.name}` to analyse the new file.")
+        raise FileNotFoundError(
+            f"{src.id} ({src.name}) was replaced on disk after it was analysed. "
+            f"Run `roughcut ingest {project.name}` to analyse the new file."
+        )
     cache = SourceCache(project, src)
     meta = cache.p("analysis.json")
     if not meta.is_file():
-        raise FileNotFoundError(f"{src.id} ({src.name}) has not been analysed yet. Run `roughcut ingest {project.name}`.")
+        raise FileNotFoundError(
+            f"{src.id} ({src.name}) has not been analysed yet. Run `roughcut ingest {project.name}`."
+        )
     d = cachefile.read_json(meta)
     if not isinstance(d, dict):
-        raise FileNotFoundError(f"{src.id} ({src.name}): its analysis in the cache is damaged. "
-                                f"Run `roughcut ingest {project.name}`.")
+        raise FileNotFoundError(
+            f"{src.id} ({src.name}): its analysis in the cache is damaged. Run `roughcut ingest {project.name}`."
+        )
     if d.get("version") != ANALYSIS_VERSION:
         raise FileNotFoundError(f"{src.id}: analysis is from an older RoughCut. Run `roughcut ingest {project.name}`.")
     tjson = cache.p("transcript.json")
@@ -434,10 +484,15 @@ def load_analysis(project: Project, src: Source) -> Analysis:
         d["hums"] = measure_hums(project, src, load_audio(project, src))
         cachefile.write_json(meta, d)
     return Analysis(
-        duration=d["duration"], transcript=transcript,
-        speech=speech, loud=[tuple(x) for x in d.get("loud", [])],
-        shots=[Shot.from_list(v) for v in d.get("shots", [])], speech_level=d.get("speech_level", -30.0),
-        hums=[tuple(x) for x in d.get("hums", [])], speech_lufs=d.get("speech_lufs"), true_peak=d.get("true_peak"),
+        duration=d["duration"],
+        transcript=transcript,
+        speech=speech,
+        loud=[tuple(x) for x in d.get("loud", [])],
+        shots=[Shot.from_list(v) for v in d.get("shots", [])],
+        speech_level=d.get("speech_level", -30.0),
+        hums=[tuple(x) for x in d.get("hums", [])],
+        speech_lufs=d.get("speech_lufs"),
+        true_peak=d.get("true_peak"),
         params=d.get("params", {}),
     )
 
@@ -455,7 +510,7 @@ def load_quality(project: Project, src: Source, force: bool = False) -> "quality
     height = _proxy_height(cache) if cache.proxy else None
     basis = "original" if not cache.proxy else (f"proxy {height}" if height else "")
     if q is not None and not q.basis and basis:
-        q.basis = basis                 # measured before this was recorded: taken to be today's picture
+        q.basis = basis  # measured before this was recorded: taken to be today's picture
         quality_mod.save(q, f)
     if q is not None and (q.basis == basis or not basis):
         return q
@@ -479,6 +534,8 @@ def load_audio(project: Project, src: Source) -> audio_mod.AudioFeatures:
         try:
             return audio_mod.load(npz)
         except cachefile.DAMAGED:
-            raise FileNotFoundError(f"{src.id} ({src.name}): its audio analysis in the cache is damaged. "
-                                    f"Run `roughcut ingest {project.name}`.") from None
+            raise FileNotFoundError(
+                f"{src.id} ({src.name}): its audio analysis in the cache is damaged. "
+                f"Run `roughcut ingest {project.name}`."
+            ) from None
     return audio_mod.silent_features(src.info.duration)

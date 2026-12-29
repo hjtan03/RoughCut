@@ -12,6 +12,7 @@ This is where the craft rules live, so a plan never has to get them right by han
   can never appear before the words they belong to;
 - everything is quantised to whole frames once, without drift.
 """
+
 from __future__ import annotations
 
 import logging
@@ -33,7 +34,7 @@ from .transcribe import Word, join_words, normalize
 
 log = logging.getLogger("roughcut")
 
-MUTE_DB = -90.0   # plan volume at or below this is a mute
+MUTE_DB = -90.0  # plan volume at or below this is a mute
 
 # The shortest "uh" anyone says is about 0.15 s. A low-confidence filler word needs at least this
 # much unbroken voice under it (a little less, for 10 ms frame edges) to count as really said.
@@ -58,10 +59,10 @@ class Piece:
     why: str = ""
     section: str = ""
     review: str = ""
-    jump: bool = False             # continues the previous piece's shot after removed material
-    tl_start: int = 0              # timeline frames
+    jump: bool = False  # continues the previous piece's shot after removed material
+    tl_start: int = 0  # timeline frames
     tl_dur: int = 0
-    src_in_f: int = 0              # source frames from file start (not including timecode)
+    src_in_f: int = 0  # source frames from file start (not including timecode)
 
     @property
     def is_talk(self) -> bool:
@@ -94,7 +95,7 @@ class OverlayCue:
 
 @dataclass
 class CaptionCue:
-    start: float   # timeline seconds
+    start: float  # timeline seconds
     end: float
     text: str
 
@@ -114,17 +115,18 @@ class MusicCue:
 class MarkerCue:
     tl_frame: int
     note: str
-    kind: str = "review"   # review | note | warning
+    kind: str = "review"  # review | note | warning
 
 
 @dataclass
 class ClipGain:
     """Loudness levelling for one source clip."""
+
     clip: str
-    lufs: float | None     # measured speech loudness; None = no speech, left alone
+    lufs: float | None  # measured speech loudness; None = no speech, left alone
     gain_db: float
-    limit: str = ""        # "" | "gain" (the +/- dB limit) | "peak" (the true-peak ceiling)
-    peak: float | None = None   # the clip's true peak before the gain (dBTP); None = unknown
+    limit: str = ""  # "" | "gain" (the +/- dB limit) | "peak" (the true-peak ceiling)
+    peak: float | None = None  # the clip's true peak before the gain (dBTP); None = unknown
 
     @property
     def capped(self) -> bool:
@@ -142,6 +144,7 @@ class Removed:
 @dataclass
 class FillerCheck:
     """A possible filler that was left in because a word sits on it: for the editor to listen to."""
+
     clip: str
     start: float
     end: float
@@ -151,12 +154,13 @@ class FillerCheck:
 @dataclass
 class LeftOutLine:
     """A transcript line dropped as "nobody spoke here", inside a range the plan asked for."""
+
     clip: str
     start: float
     end: float
     text: str
     reason: str
-    fate: str       # what the edit did with that stretch: "kept", "partly cut" or "cut"
+    fate: str  # what the edit did with that stretch: "kept", "partly cut" or "cut"
 
 
 @dataclass
@@ -207,13 +211,16 @@ class BuildError(RuntimeError):
 
 # ----------------------------------------------------------------------------------------------
 
+
 class Builder:
-    def __init__(self, project: Project, plan: Plan, settings: Settings | None = None,
-                 punch_scale: float | None = None):
+    def __init__(
+        self, project: Project, plan: Plan, settings: Settings | None = None, punch_scale: float | None = None
+    ):
         self.p = project
         self.plan = plan
         if settings is None:
             from .taste import settings_for
+
             settings = settings_for(project)
         self.s = settings
         self.punch_scale = punch_scale or self.s.punch_scale
@@ -234,9 +241,12 @@ class Builder:
 
     # ------------------------------------------------------------------
     def build(self) -> Timeline:
-        tl = Timeline(title=self.plan.title, rate=self._timeline_rate(),
-                      width=int(self.plan.width or self.s.timeline_width),
-                      height=int(self.plan.height or self.s.timeline_height))
+        tl = Timeline(
+            title=self.plan.title,
+            rate=self._timeline_rate(),
+            width=int(self.plan.width or self.s.timeline_width),
+            height=int(self.plan.height or self.s.timeline_height),
+        )
         self.tl = tl
         for it in self.plan.items:
             if isinstance(it, BlackItem):
@@ -251,8 +261,10 @@ class Builder:
                 tl.errors.append(f"item {it.number}: {src.id} file is missing ({src.path})")
                 continue
             if src.id not in self._analysis and analysis_error(self.p, src):
-                tl.errors.append(f"item {it.number}: {src.id} could not be analysed "
-                                 f"({analysis_error(self.p, src)}); take it out of the plan")
+                tl.errors.append(
+                    f"item {it.number}: {src.id} could not be analysed "
+                    f"({analysis_error(self.p, src)}); take it out of the plan"
+                )
                 continue
             tl.elements.extend(self._clip_pieces(it, src))
         if tl.errors:
@@ -272,9 +284,11 @@ class Builder:
             raise BuildError(tl.errors)
         hdr = sorted({f"{p.clip} ({p.src.info.hdr})" for p in tl.pieces if p.src.info.hdr})
         if hdr:
-            tl.warnings.append(f"HDR footage: {', '.join(hdr)}. The preview shows it without tone mapping, so it can "
-                               "look washed out there; the timeline itself is unaffected. In Resolve, turn on colour "
-                               "management (or add a colour space transform) for these clips.")
+            tl.warnings.append(
+                f"HDR footage: {', '.join(hdr)}. The preview shows it without tone mapping, so it can "
+                "look washed out there; the timeline itself is unaffected. In Resolve, turn on colour "
+                "management (or add a colour space transform) for these clips."
+            )
         return tl
 
     def _left_out_lines(self, tl: Timeline) -> None:
@@ -290,7 +304,7 @@ class Builder:
                 if not any(d.start < b and a < d.end for a, b in ranges + kept):
                     continue
                 shown, upto = 0.0, d.start
-                for a, b in sorted(kept):           # pieces of one clip can overlap: count each moment once
+                for a, b in sorted(kept):  # pieces of one clip can overlap: count each moment once
                     a, b = max(a, upto), min(b, d.end)
                     if b > a:
                         shown, upto = shown + b - a, b
@@ -343,14 +357,25 @@ class Builder:
             kept = self._tighten(it, src, a, feat, r0, r1) if tighten else [(r0, r1)]
             for j, (k0, k1) in enumerate(kept):
                 words = [w for w in a.words if w.start >= k0 - 0.02 and w.end <= k1 + 0.02]
-                pieces.append(Piece(
-                    item=it.number, clip=src.id, src=src, src_in=k0, src_out=k1,
-                    volume_db=self._volume(it, src, a), words=words, why=it.why, section=it.section,
-                    review=it.review if (k == 0 and j == 0) else "",
-                    jump=j > 0,
-                ))
+                pieces.append(
+                    Piece(
+                        item=it.number,
+                        clip=src.id,
+                        src=src,
+                        src_in=k0,
+                        src_out=k1,
+                        volume_db=self._volume(it, src, a),
+                        words=words,
+                        why=it.why,
+                        section=it.section,
+                        review=it.review if (k == 0 and j == 0) else "",
+                        jump=j > 0,
+                    )
+                )
         if not pieces:
-            tl.warnings.append(f"item {it.number}: nothing left after removing pauses ({src.id} {it.tin:.2f}–{it.tout:.2f})")
+            tl.warnings.append(
+                f"item {it.number}: nothing left after removing pauses ({src.id} {it.tin:.2f}–{it.tout:.2f})"
+            )
         for pc in pieces:
             pc.scale = self._item_scale(it)
         return pieces
@@ -364,15 +389,20 @@ class Builder:
         gain = 0.0
         if s.normalize_loudness and src.info.has_audio:
             if src.id not in self.tl.gains:
-                g, limit = loudness.gain_for(a.speech_lufs, s.loudness_target, s.loudness_max_gain,
-                                             a.true_peak, s.loudness_peak_ceiling)
+                g, limit = loudness.gain_for(
+                    a.speech_lufs, s.loudness_target, s.loudness_max_gain, a.true_peak, s.loudness_peak_ceiling
+                )
                 self.tl.gains[src.id] = ClipGain(src.id, a.speech_lufs, g, limit, a.true_peak)
                 if limit:
-                    why = (f"the {s.loudness_max_gain:g} dB gain limit" if limit == "gain" else
-                           f"its {a.true_peak:.1f} dBTP peak (ceiling {s.loudness_peak_ceiling:g} dBTP)")
+                    why = (
+                        f"the {s.loudness_max_gain:g} dB gain limit"
+                        if limit == "gain"
+                        else f"its {a.true_peak:.1f} dBTP peak (ceiling {s.loudness_peak_ceiling:g} dBTP)"
+                    )
                     self.tl.warnings.append(
                         f"{src.id}: talking measures {a.speech_lufs:.1f} LUFS; {why} holds the gain at {g:+.1f} dB, "
-                        f"so it lands at {a.speech_lufs + g:.1f} LUFS instead of {s.loudness_target:.0f}")
+                        f"so it lands at {a.speech_lufs + g:.1f} LUFS instead of {s.loudness_target:.0f}"
+                    )
             gain = self.tl.gains[src.id].gain_db
         if it.volume_db is None and abs(gain) < 0.05:
             return None
@@ -383,8 +413,9 @@ class Builder:
             return float(it.punch)
         return 1.0  # "auto" decided in _assign_punch, "none" stays 1.0
 
-    def _snap_edges(self, it: ClipItem, src: Source, a: Analysis, feat: AudioFeatures,
-                    tin: float, tout: float) -> tuple[float, float]:
+    def _snap_edges(
+        self, it: ClipItem, src: Source, a: Analysis, feat: AudioFeatures, tin: float, tout: float
+    ) -> tuple[float, float]:
         """Move in/out to the quietest nearby frame, inside the same shot and never inside a word.
         Edges with no speech nearby (b-roll) are left exactly where the plan put them."""
         win = self.s.snap_window
@@ -420,19 +451,22 @@ class Builder:
                 lo, hi = max(lo, lo_shot), min(hi, hi_shot)
                 new = feat.quietest(lo, hi) if hi > lo else anchor
                 self.tl.warnings.append(
-                    f"item {it.number}: {edge} point {t:.2f}s was inside \"{w.text}\"; moved to {new:.2f}s "
-                    f"({'before' if before else 'after'} the word)")
+                    f'item {it.number}: {edge} point {t:.2f}s was inside "{w.text}"; moved to {new:.2f}s '
+                    f"({'before' if before else 'after'} the word)"
+                )
                 return new
             # A point within 30 ms inside a word's edge is on that edge (word times are no finer),
             # and must be looked at from there: from just inside, the word it sits in is neither
             # the one before nor the one after, and the search would run into it.
-            t = next((w.start for w in words if w.start < t <= w.start + 0.03),
-                     next((w.end for w in words if w.end - 0.03 <= t < w.end), t))
+            t = next(
+                (w.start for w in words if w.start < t <= w.start + 0.03),
+                next((w.end for w in words if w.end - 0.03 <= t < w.end), t),
+            )
             prv, nxt = gap_around(t)
             lo, hi = max(prv, t - win), min(nxt, t + win)
-            if edge == "in" and nxt - t < win + self.s.lead_in:      # keep a breath before the first word
+            if edge == "in" and nxt - t < win + self.s.lead_in:  # keep a breath before the first word
                 hi = min(hi, nxt - min(self.s.lead_in, max(0.0, nxt - lo) / 2))
-            if edge == "out" and t - prv < win + self.s.tail_out:    # and after the last one
+            if edge == "out" and t - prv < win + self.s.tail_out:  # and after the last one
                 lo = max(lo, prv + min(self.s.tail_out, max(0.0, hi - prv) / 2))
             lo, hi = max(lo, lo_shot), min(hi, hi_shot)
             return feat.quietest(lo, hi) if hi > lo else t
@@ -457,18 +491,21 @@ class Builder:
         for r0, r1 in zip(bounds, bounds[1:]):
             if r1 - r0 < max(sliver, 0.2):
                 self.tl.warnings.append(
-                    f"item {it.number}: dropped a {r1 - r0:.2f}s sliver at {r0:.2f}s (camera cut inside the range)")
+                    f"item {it.number}: dropped a {r1 - r0:.2f}s sliver at {r0:.2f}s (camera cut inside the range)"
+                )
                 continue
             ranges.append((r0, r1))
         if inner and ranges:
             self.tl.warnings.append(
                 f"item {it.number}: range crosses {len(inner)} camera cut(s) at "
-                f"{', '.join(f'{c:.2f}s' for c in inner)}; split into {len(ranges)} shots")
+                f"{', '.join(f'{c:.2f}s' for c in inner)}; split into {len(ranges)} shots"
+            )
         return ranges
 
     # ------------------------------------------------------------------
-    def _tighten(self, it: ClipItem, src: Source, a: Analysis, feat: AudioFeatures,
-                 r0: float, r1: float) -> list[tuple[float, float]]:
+    def _tighten(
+        self, it: ClipItem, src: Source, a: Analysis, feat: AudioFeatures, r0: float, r1: float
+    ) -> list[tuple[float, float]]:
         s = self.s
         words = [w for w in a.words if w.end > r0 + 0.02 and w.start < r1 - 0.02]
         content = [w for w in words if not self._is_filler(w, feat)]
@@ -495,11 +532,15 @@ class Builder:
 
         # Leading / trailing dead air.
         first, last = content[0], content[-1]
+
         # A filler before the first word or after the last ("Um, so today…") goes with the dead air
         # around it. Without one, anything loud there is a reaction and the stretch is kept.
         def fillers_between(lo: float, hi: float) -> list[tuple[float, float, str]]:
-            said = [(w.start, w.end, w.text) for w in words
-                    if self._is_filler(w, feat) and w.start >= lo - 0.05 and w.end <= hi + 0.05]
+            said = [
+                (w.start, w.end, w.text)
+                for w in words
+                if self._is_filler(w, feat) and w.start >= lo - 0.05 and w.end <= hi + 0.05
+            ]
             return sorted(said + [(hs, he, "") for hs, he in heard if hs >= lo - 0.05 and he <= hi + 0.05])
 
         def quiet_apart_from(lo: float, hi: float, spans: list[tuple[float, float, str]]) -> bool:
@@ -511,7 +552,10 @@ class Builder:
 
         lead_end = self._speech_start(feat, first.start, thr) - s.lead_in
         tail_start = self._speech_end(feat, last.end, thr) + s.tail_out
-        for lo, hi, plain in ((r0, lead_end, "dead air before first word"), (tail_start, r1, "dead air after last word")):
+        for lo, hi, plain in (
+            (r0, lead_end, "dead air before first word"),
+            (tail_start, r1, "dead air after last word"),
+        ):
             if hi - lo <= 0.25:
                 continue
             found = fillers_between(lo, hi)
@@ -526,10 +570,16 @@ class Builder:
             g1 = self._speech_start(feat, w1.start, thr)
             if g1 <= g0:
                 continue
-            fillers_in_gap = [(w.start, w.end, w.text) for w in words
-                              if self._is_filler(w, feat) and w0.end <= w.start and w.end <= w1.start]
-            hums_in_gap = [(hs, he, "") for hs, he in heard
-                           if hs >= w0.end - HUM_WORD_OVERLAP and he <= w1.start + HUM_WORD_OVERLAP]
+            fillers_in_gap = [
+                (w.start, w.end, w.text)
+                for w in words
+                if self._is_filler(w, feat) and w0.end <= w.start and w.end <= w1.start
+            ]
+            hums_in_gap = [
+                (hs, he, "")
+                for hs, he in heard
+                if hs >= w0.end - HUM_WORD_OVERLAP and he <= w1.start + HUM_WORD_OVERLAP
+            ]
             if hums_in_gap:
                 # The voice was followed out of the word before and back from the word after; neither
                 # walk may stop inside the filler itself.
@@ -613,6 +663,7 @@ class Builder:
     def _stretched(self, w: Word, a: Analysis) -> bool:
         def letters(word: Word) -> int:
             return max(1, sum(ch.isalnum() for ch in word.text))
+
         if w.end - w.start < STRETCHED_MIN_S:
             return False
         rates = sorted((x.end - x.start) / letters(x) for x in a.words if x.end > x.start)
@@ -718,7 +769,7 @@ class Builder:
                 # Derive the timeline length from frame-exact source edges so pieces never drift.
                 src_out_f = max(el.src_in_f + 1, src_out_f)
                 ideal = (src_out_f - el.src_in_f) / r * tl.rate
-                room = (last - el.src_in_f) / r * tl.rate        # what the file has left from the in point
+                room = (last - el.src_in_f) / r * tl.rate  # what the file has left from the in point
                 el.tl_dur = max(1, min(round(ideal), int(room + 1e-9)))
                 el.src_in = float(timebase.frames_to_seconds(el.src_in_f, r))
                 el.src_out = el.src_in + el.tl_dur / float(tl.rate)
@@ -737,7 +788,8 @@ class Builder:
                 if overlap > 0.25 and not repeat_ok:
                     tl.warnings.append(
                         f"item {pc.item}: {pc.clip} {pc.src_in:.2f}–{pc.src_out:.2f}s plays footage already used in "
-                        f"item {other.item} ({overlap:.1f}s overlap). Set \"allow_repeat\": true if intended.")
+                        f'item {other.item} ({overlap:.1f}s overlap). Set "allow_repeat": true if intended.'
+                    )
                     tl.markers.append(MarkerCue(pc.tl_start, f"REPEAT: same footage as item {other.item}", "warning"))
                     break
             if not repeat_ok:
@@ -756,8 +808,10 @@ class Builder:
         the FCPXML writer would hang on the last clip)."""
         f = self._resolve(tl, at, what)
         if f is not None and f < 0:
-            tl.errors.append(f"{what}: {at.describe()} lands {tl.secs(-f):.2f}s before the start of the "
-                             f"timeline (offset {at.offset:+.2f}s)")
+            tl.errors.append(
+                f"{what}: {at.describe()} lands {tl.secs(-f):.2f}s before the start of the "
+                f"timeline (offset {at.offset:+.2f}s)"
+            )
             return None
         return f
 
@@ -783,8 +837,11 @@ class Builder:
                     return None
             else:
                 t = at.t
-            return hit.tl_start + min(hit.tl_dur - 1, timebase.seconds_to_frames(t - hit.src_in, tl.rate)) \
+            return (
+                hit.tl_start
+                + min(hit.tl_dur - 1, timebase.seconds_to_frames(t - hit.src_in, tl.rate))
                 + timebase.seconds_to_frames(at.offset, tl.rate)
+            )
         first = next((e for e in tl.elements if e.item == at.item), None)
         if first is None:
             tl.errors.append(f"{what}: item {at.item} does not exist or was removed entirely")
@@ -802,8 +859,9 @@ class Builder:
                 if dur <= 0:
                     tl.errors.append(f"labels[{lb.number}]: starts at the very end of the timeline")
                     continue
-            tl.overlays.append(OverlayCue(number=lb.number, text=lb.text, style=lb.style, tl_start=f, tl_dur=dur,
-                                          chapter=lb.chapter))
+            tl.overlays.append(
+                OverlayCue(number=lb.number, text=lb.text, style=lb.style, tl_start=f, tl_dur=dur, chapter=lb.chapter)
+            )
         self._check_label_overlap(tl)
 
     def _check_label_overlap(self, tl: Timeline) -> None:
@@ -815,15 +873,18 @@ class Builder:
             except ValueError as e:
                 tl.errors.append(f"labels[{ov.number}]: {e}")
                 return None
+
         cues = sorted(tl.overlays, key=lambda o: o.tl_start)
         for i, a in enumerate(cues):
-            for b in cues[i + 1:]:
+            for b in cues[i + 1 :]:
                 if b.tl_start >= a.tl_start + a.tl_dur:
                     break
                 pa, pb = pos(a), pos(b)
                 if pa and pa == pb:
-                    tl.warnings.append(f"labels {a.number} and {b.number} are on screen together in the same "
-                                       f"position ({pa}); move one or change its timing")
+                    tl.warnings.append(
+                        f"labels {a.number} and {b.number} are on screen together in the same "
+                        f"position ({pa}); move one or change its timing"
+                    )
 
     def _markers(self, tl: Timeline) -> None:
         for pc in tl.pieces:
@@ -833,8 +894,14 @@ class Builder:
             for pc in tl.pieces:
                 if pc.clip == chk.clip and pc.src_in <= chk.start < pc.src_out:
                     f = pc.tl_start + min(pc.tl_dur - 1, timebase.seconds_to_frames(chk.start - pc.src_in, tl.rate))
-                    tl.markers.append(MarkerCue(f, f"REVIEW: possible filler inside “{chk.word}” "
-                                                   f"({chk.clip} {chk.start:.2f}–{chk.end:.2f}s), left in", "review"))
+                    tl.markers.append(
+                        MarkerCue(
+                            f,
+                            f"REVIEW: possible filler inside “{chk.word}” "
+                            f"({chk.clip} {chk.start:.2f}–{chk.end:.2f}s), left in",
+                            "review",
+                        )
+                    )
         for mk in self.plan.markers:
             f = self.resolve(tl, mk.at, f"markers[{mk.number}]")
             if f is not None:
@@ -853,7 +920,7 @@ class Builder:
             return
         rate = float(tl.rate)
         words: list[tuple[float, float, str]] = []
-        items: list[int] = []               # the plan item each word belongs to
+        items: list[int] = []  # the plan item each word belongs to
         for pc in tl.pieces:
             base = pc.tl_start / rate
             for w in pc.words:
@@ -869,11 +936,13 @@ class Builder:
         for mu in self.plan.music:
             path = find_music(mu.file, self.s.music_dirs, self.p.workspace.root)
             if path is None:
-                tl.errors.append(f"music[{mu.number}]: file {mu.file!r} not found (searched music_dirs in roughcut.toml)")
+                tl.errors.append(
+                    f"music[{mu.number}]: file {mu.file!r} not found (searched music_dirs in roughcut.toml)"
+                )
                 continue
             try:
                 info = probe(path)
-            except RuntimeError as e:      # ProbeError: not audio, damaged, zero-length
+            except RuntimeError as e:  # ProbeError: not audio, damaged, zero-length
                 reason = (str(e).strip().splitlines() or ["unreadable"])[-1]
                 tl.errors.append(f"music[{mu.number}]: {path.name} cannot be read as audio ({reason[:160]})")
                 continue
@@ -889,13 +958,16 @@ class Builder:
                 tl.errors.append(f"music[{mu.number}]: ends before it starts")
                 continue
             if f1 - f0 > avail:
-                tl.warnings.append(f"music[{mu.number}]: {path.name} is shorter than its span; it stops "
-                                   f"{tl.secs(f1 - f0 - avail):.1f}s early")
+                tl.warnings.append(
+                    f"music[{mu.number}]: {path.name} is shorter than its span; it stops "
+                    f"{tl.secs(f1 - f0 - avail):.1f}s early"
+                )
             tl.music.append(MusicCue(mu.number, path, info, f0, dur, mu.file_in, mu.gain_db))
 
 
-def chunk_captions(words: list[tuple[float, float, str]], max_words: int, max_seconds: float,
-                   items: list[int] | None = None) -> list[CaptionCue]:
+def chunk_captions(
+    words: list[tuple[float, float, str]], max_words: int, max_seconds: float, items: list[int] | None = None
+) -> list[CaptionCue]:
     """Group words into caption lines: break at sentence ends, pauses and between plan items (`items`
     names each word's; two items cut tightly together are still two thoughts, often from two clips),
     then split each run into evenly sized lines (no one-word orphans), each at most `max_words`
@@ -903,8 +975,13 @@ def chunk_captions(words: list[tuple[float, float, str]], max_words: int, max_se
     runs: list[list[tuple[float, float, str]]] = []
     for i, w in enumerate(words):
         same_item = items is None or i == 0 or items[i] == items[i - 1]
-        if runs and runs[-1] and same_item and w[0] - runs[-1][-1][1] <= 0.5 \
-                and not runs[-1][-1][2].endswith((".", "?", "!")):
+        if (
+            runs
+            and runs[-1]
+            and same_item
+            and w[0] - runs[-1][-1][1] <= 0.5
+            and not runs[-1][-1][2].endswith((".", "?", "!"))
+        ):
             runs[-1].append(w)
         else:
             runs.append([w])
@@ -918,7 +995,7 @@ def chunk_captions(words: list[tuple[float, float, str]], max_words: int, max_se
         i = 0
         for j in range(k):
             m = size + (1 if j < extra else 0)
-            part = run[i:i + m]
+            part = run[i : i + m]
             i += m
             cues.append(CaptionCue(part[0][0], part[-1][1], join_words(x[2] for x in part)))
     # No overlaps, and give very short lines a readable minimum.

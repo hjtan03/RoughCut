@@ -5,6 +5,7 @@ at known source frames: a plain cut, a punch-in, a muted piece, a black gap, a l
 at exact frames. The report is a checklist of what Resolve should show at each timecode, with the
 expected first frame of every cut saved as a still to compare against.
 """
+
 from __future__ import annotations
 
 import json
@@ -74,13 +75,30 @@ def make_plan(clips: list[Source]) -> dict:
         er = extra.info.fps
         f0 = round(extra.info.duration * 0.2 * float(er))
         f1 = f0 + round(min(2.0, extra.info.duration * 0.3) * float(er))
-        items.append({"clip": extra.id, "in": float(Fraction(f0) / er), "out": float(Fraction(f1) / er),
-                      "why": "6 second clip", "punch": "none", **exact})
+        items.append(
+            {
+                "clip": extra.id,
+                "in": float(Fraction(f0) / er),
+                "out": float(Fraction(f1) / er),
+                "why": "6 second clip",
+                "punch": "none",
+                **exact,
+            }
+        )
     half = round(0.5 * float(r)) / float(r)
     return {
-        "schema": "roughcut.plan/1", "title": "RoughCut selftest", "captions": "none", "items": items,
-        "labels": [{"text": "SELFTEST LABEL", "at": {"clip": main.id, "t": a[0] + half, "item": 1}, "dur": 1.0,
-                    "style": "note"}],
+        "schema": "roughcut.plan/1",
+        "title": "RoughCut selftest",
+        "captions": "none",
+        "items": items,
+        "labels": [
+            {
+                "text": "SELFTEST LABEL",
+                "at": {"clip": main.id, "t": a[0] + half, "item": 1},
+                "dur": 1.0,
+                "style": "note",
+            }
+        ],
         "markers": [{"at": {"clip": main.id, "t": b[0] + 2 * half, "item": 2}, "note": "SELFTEST marker"}],
     }
 
@@ -95,10 +113,29 @@ def _source_tc(src: Source, frame: int) -> str | None:
 def _still(src: Source, frame: int, out: Path, width: int = 640) -> Path | None:
     """The source frame `frame`, straight from the original file."""
     r = src.info.fps
-    t = float(Fraction(2 * frame - 1, 2) / r) if frame else 0.0   # half a frame early: lands on `frame`
+    t = float(Fraction(2 * frame - 1, 2) / r) if frame else 0.0  # half a frame early: lands on `frame`
     try:
-        run(["ffmpeg", "-y", "-v", "error", "-ss", f"{t:.6f}", "-i", src.path, "-map", "0:v:0", "-frames:v", "1",
-             "-vf", f"scale={width}:-2", "-q:v", "3", str(out)])
+        run(
+            [
+                "ffmpeg",
+                "-y",
+                "-v",
+                "error",
+                "-ss",
+                f"{t:.6f}",
+                "-i",
+                src.path,
+                "-map",
+                "0:v:0",
+                "-frames:v",
+                "1",
+                "-vf",
+                f"scale={width}:-2",
+                "-q:v",
+                "3",
+                str(out),
+            ]
+        )
     except RuntimeError as e:
         log.warning("could not save %s: %s", out.name, str(e).splitlines()[-1])
         return None
@@ -112,14 +149,20 @@ def checklist(tl: Timeline, clips: list[Source], out: Path, fcpxml_name: str, st
     def tc(frame: int) -> str:
         return f"`{frames_to_timecode(frame + hour, rate)}` (`{frames_to_timecode(frame, rate)}` from zero)"
 
-    L = ["# RoughCut selftest: Resolve import check", "",
-         f"Timeline: {tl.total_frames} frames, {tl.duration:.2f} s at {float(rate):.3f} fps. Should take two minutes.",
-         "", "## Import", "",
-         f"1. **File → Import → Timeline…**, pick `{fcpxml_name}`, keep *Automatically import source clips* ticked.",
-         "2. In the viewer, turn on the source timecode overlay (viewer **⋯ → Show Timecode Overlay**, or the Data",
-         "   Burn-In *Source Timecode*), so you can read which source frame is showing.",
-         "3. Park on the first frame and note the timeline timecode: `01:00:00:00` or `00:00:00:00`. Times below",
-         "   give both.", ""]
+    L = [
+        "# RoughCut selftest: Resolve import check",
+        "",
+        f"Timeline: {tl.total_frames} frames, {tl.duration:.2f} s at {float(rate):.3f} fps. Should take two minutes.",
+        "",
+        "## Import",
+        "",
+        f"1. **File → Import → Timeline…**, pick `{fcpxml_name}`, keep *Automatically import source clips* ticked.",
+        "2. In the viewer, turn on the source timecode overlay (viewer **⋯ → Show Timecode Overlay**, or the Data",
+        "   Burn-In *Source Timecode*), so you can read which source frame is showing.",
+        "3. Park on the first frame and note the timeline timecode: `01:00:00:00` or `00:00:00:00`. Times below",
+        "   give both.",
+        "",
+    ]
 
     L += ["## Media pool", ""]
     for s in clips:
@@ -130,9 +173,11 @@ def checklist(tl: Timeline, clips: list[Source], out: Path, fcpxml_name: str, st
             if _is_high_rate(s):
                 base = nominal_fps(info.fps)
                 ff = int(info.timecode[-2:])
-                line += (f". If Resolve shows a different frame number (for example `{info.timecode[:-2]}{min(base - 1, ff * 2):02d}`), "
-                         f"the camera's timecode track counts {base // 2} frames per second and every cut from this clip "
-                         f"will be {ff} frames early: tell Claude")
+                line += (
+                    f". If Resolve shows a different frame number (for example `{info.timecode[:-2]}{min(base - 1, ff * 2):02d}`), "
+                    f"the camera's timecode track counts {base // 2} frames per second and every cut from this clip "
+                    f"will be {ff} frames early: tell Claude"
+                )
         else:
             line += ", no embedded timecode (Start TC `00:00:00:00`)"
         L.append(line)
@@ -142,50 +187,71 @@ def checklist(tl: Timeline, clips: list[Source], out: Path, fcpxml_name: str, st
     n = 0
     for el in tl.elements:
         if isinstance(el, Black):
-            L += [f"- [ ] {tc(el.tl_start)} **black gap**, {el.tl_dur} frames ({el.tl_dur / float(rate):.2f} s). "
-                  "Picture black, no sound.", ""]
+            L += [
+                f"- [ ] {tc(el.tl_start)} **black gap**, {el.tl_dur} frames ({el.tl_dur / float(rate):.2f} s). "
+                "Picture black, no sound.",
+                "",
+            ]
             continue
         pc: Piece = el
         n += 1
         last = pc.src_in_f + round(Fraction(pc.tl_dur) / rate * pc.src.info.fps) - 1
         src_tc = _source_tc(pc.src, pc.src_in_f)
         L.append(f"- [ ] {tc(pc.tl_start)} **{pc.why}**, {pc.tl_dur} frames")
-        L.append(f"  - source `{pc.src.name}` frame {pc.src_in_f} (last frame shown: {last})"
-                 + (f", source timecode **`{src_tc}`**" if src_tc else f", {pc.src_in:.3f} s into the file"))
+        L.append(
+            f"  - source `{pc.src.name}` frame {pc.src_in_f} (last frame shown: {last})"
+            + (f", source timecode **`{src_tc}`**" if src_tc else f", {pc.src_in:.3f} s into the file")
+        )
         if stills:
             still = _still(pc.src, pc.src_in_f, out / "frames" / f"cut_{n:02d}_frame_{pc.src_in_f}.jpg")
             if still:
-                L.append(f"  - should look exactly like `frames/{still.name}`"
-                         + (" (before the zoom)" if pc.scale > 1.001 else ""))
+                L.append(
+                    f"  - should look exactly like `frames/{still.name}`"
+                    + (" (before the zoom)" if pc.scale > 1.001 else "")
+                )
         if pc.scale > 1.001:
-            L.append(f"  - Inspector → Transform → Zoom **{pc.scale:.3f}** on both axes; the picture is visibly punched in")
+            L.append(
+                f"  - Inspector → Transform → Zoom **{pc.scale:.3f}** on both axes; the picture is visibly punched in"
+            )
         if pc.volume_db is not None and pc.volume_db <= -90:
-            L.append("  - **silent**: Inspector → Volume at the bottom (-96 dB or lower); the clip before and after have sound")
+            L.append(
+                "  - **silent**: Inspector → Volume at the bottom (-96 dB or lower); the clip before and after have sound"
+            )
         elif pc.volume_db is not None:
             L.append(f"  - Inspector → Volume **{pc.volume_db:+.1f} dB** (dialogue levelling)")
         L.append("")
 
     L += ["## Label and marker", ""]
     for ov in tl.overlays:
-        L.append(f"- [ ] Label “{ov.text}” on V2 from {tc(ov.tl_start)} for {ov.tl_dur} frames "
-                 f"(ends before {tc(ov.tl_start + ov.tl_dur)}). It is a separate clip you can move.")
+        L.append(
+            f"- [ ] Label “{ov.text}” on V2 from {tc(ov.tl_start)} for {ov.tl_dur} frames "
+            f"(ends before {tc(ov.tl_start + ov.tl_dur)}). It is a separate clip you can move."
+        )
     for mk in tl.markers:
         L.append(f"- [ ] Marker “{mk.note}” at {tc(mk.tl_frame)} (Markers index, or the flag on the clip).")
-    L += ["", "## Whole timeline", "",
-          f"- [ ] Ends at {tc(tl.total_frames)}; {len(tl.pieces)} video clips and 1 gap on V1, no gaps you didn't expect.",
-          "- [ ] No *Media Offline* frames.",
-          f"- [ ] `{out.name}/RoughCut_selftest_preview.mp4` plays the same edit (it is rendered by ffmpeg from the same numbers).",
-          "", "If anything is off, tell Claude which line and what you saw instead (timecode or frame count).", ""]
+    L += [
+        "",
+        "## Whole timeline",
+        "",
+        f"- [ ] Ends at {tc(tl.total_frames)}; {len(tl.pieces)} video clips and 1 gap on V1, no gaps you didn't expect.",
+        "- [ ] No *Media Offline* frames.",
+        f"- [ ] `{out.name}/RoughCut_selftest_preview.mp4` plays the same edit (it is rendered by ffmpeg from the same numbers).",
+        "",
+        "If anything is off, tell Claude which line and what you saw instead (timecode or frame count).",
+        "",
+    ]
     return "\n".join(L)
 
 
-def run_selftest(ws: Workspace, footage: list[Path] | None = None, from_project: str | None = None,
-                 stills: bool = True) -> dict[str, Path | None]:
+def run_selftest(
+    ws: Workspace, footage: list[Path] | None = None, from_project: str | None = None, stills: bool = True
+) -> dict[str, Path | None]:
     """Build the selftest timeline. Clips come from `footage` (files or folders) or an existing project."""
     if from_project:
         pool = [s for s in Project.load(ws, from_project).sources]
     else:
         from . import media
+
         pool = []
         for f in media.discover(list(footage or [])):
             try:

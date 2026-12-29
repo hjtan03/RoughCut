@@ -1,5 +1,6 @@
 """Edit metrics, computed the same way for a reference vlog and for your edit,
 so "does my cut feel like theirs" becomes a side-by-side comparison."""
+
 from __future__ import annotations
 
 import statistics
@@ -90,12 +91,16 @@ def audio_notes(target: dict) -> list[str]:
     notes = []
     lufs = target.get("audio.integrated_lufs")
     if isinstance(lufs, (int, float)):
-        notes.append(f"Master the final mix to about {lufs:.0f} LUFS integrated like your references (YouTube plays "
-                     "everything at -14): watch Fairlight's loudness meter and put a limiter at -1 dBTP on the main bus.")
+        notes.append(
+            f"Master the final mix to about {lufs:.0f} LUFS integrated like your references (YouTube plays "
+            "everything at -14): watch Fairlight's loudness meter and put a limiter at -1 dBTP on the main bus."
+        )
     bed = target.get("audio.music_bed")
     if isinstance(bed, (int, float)):
-        notes.append(f"Your references have sound/music under {bed:.0f}% of the moments nobody talks: "
-                     + ("keep a music bed under b-roll and montages." if bed >= 50 else "leave quiet moments natural."))
+        notes.append(
+            f"Your references have sound/music under {bed:.0f}% of the moments nobody talks: "
+            + ("keep a music bed under b-roll and montages." if bed >= 50 else "leave quiet moments natural.")
+        )
     return notes
 
 
@@ -113,7 +118,12 @@ def compare(ours: dict[str, float], target: dict[str, float]) -> list[tuple[str,
             verdict = "ok" if abs(ov) < 0.5 else "higher"
         else:
             ratio = ov / tval
-            verdict = "ok" if 0.75 <= ratio <= 1.33 else ("much higher" if ratio > 1.8 else "higher") if ratio > 1 \
+            verdict = (
+                "ok"
+                if 0.75 <= ratio <= 1.33
+                else ("much higher" if ratio > 1.8 else "higher")
+                if ratio > 1
                 else ("much lower" if ratio < 0.55 else "lower")
+            )
         rows.append((label, ov, tval, verdict))
     return rows

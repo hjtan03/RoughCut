@@ -1,5 +1,6 @@
 """Anchors never resolve to a frame before the timeline, and a music file that cannot be read is a
 plan error with its number, not a bare ffprobe failure."""
+
 from __future__ import annotations
 
 import pytest
@@ -10,9 +11,15 @@ from .conftest import words_from
 
 
 def _plan(**extra):
-    return {"schema": "roughcut.plan/1", "title": "t", "items": [
-        {"clip": "C001", "in": 1.0, "out": 4.0, "why": "a", "tighten": False, "snap": False},
-        {"clip": "C001", "in": 6.0, "out": 9.0, "why": "b", "tighten": False, "snap": False}], **extra}
+    return {
+        "schema": "roughcut.plan/1",
+        "title": "t",
+        "items": [
+            {"clip": "C001", "in": 1.0, "out": 4.0, "why": "a", "tighten": False, "snap": False},
+            {"clip": "C001", "in": 6.0, "out": 9.0, "why": "b", "tighten": False, "snap": False},
+        ],
+        **extra,
+    }
 
 
 @pytest.fixture
@@ -24,8 +31,11 @@ def one(fake):
 @pytest.mark.parametrize("at", [{"item": 1, "offset": -2.0}, {"clip": "C001", "t": 1.5, "offset": -3.0}])
 @pytest.mark.parametrize("kind", ["labels", "markers", "music"])
 def test_offset_reaching_before_the_start_is_an_error(one, at, kind):
-    extra = {"labels": [{"text": "Tokyo", "at": at}], "markers": [{"at": at, "note": "n"}],
-             "music": [{"file": "song.wav", "from": at}]}[kind]
+    extra = {
+        "labels": [{"text": "Tokyo", "at": at}],
+        "markers": [{"at": at, "note": "n"}],
+        "music": [{"file": "song.wav", "from": at}],
+    }[kind]
     if kind == "music":
         (one.project.workspace.root / "song.wav").parent.mkdir(parents=True, exist_ok=True)
         _wav(one.project.workspace.root / "song.wav")
@@ -36,8 +46,12 @@ def test_offset_reaching_before_the_start_is_an_error(one, at, kind):
 
 
 def test_negative_offset_that_stays_inside_the_timeline_is_fine(one):
-    tl = one.builder(_plan(labels=[{"text": "Tokyo", "at": {"item": 2, "offset": -1.0}}],
-                           markers=[{"at": {"clip": "C001", "t": 6.5, "offset": -0.5}, "note": "n"}])).build()
+    tl = one.builder(
+        _plan(
+            labels=[{"text": "Tokyo", "at": {"item": 2, "offset": -1.0}}],
+            markers=[{"at": {"clip": "C001", "t": 6.5, "offset": -0.5}, "note": "n"}],
+        )
+    ).build()
     rate = float(tl.rate)
     second = [e for e in tl.elements if e.item == 2][0].tl_start
     assert tl.overlays[0].tl_start == second - round(1.0 * rate)
@@ -52,6 +66,7 @@ def test_offset_exactly_to_frame_zero_is_allowed(one):
 
 def _wav(path, seconds=2.0):
     import wave
+
     with wave.open(str(path), "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)
@@ -62,6 +77,7 @@ def _wav(path, seconds=2.0):
 @pytest.mark.parametrize("content", [b"", b"this is not audio at all " * 50], ids=["empty", "not-audio"])
 def test_unreadable_music_file_is_a_numbered_plan_error(one, content):
     import shutil
+
     if not shutil.which("ffprobe"):
         pytest.skip("needs ffprobe")
     root = one.project.workspace.root

@@ -1,4 +1,5 @@
 """A sidecar transcript added or edited after the first ingest is read on the next ingest."""
+
 from __future__ import annotations
 
 import json
@@ -27,9 +28,33 @@ def test_sidecar_added_then_edited_then_removed(tmp_path, monkeypatch):
     footage = tmp_path / "footage"
     footage.mkdir()
     clip = footage / "a.mp4"
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=4",
-                    "-f", "lavfi", "-i", "sine=frequency=300:duration=4", "-c:v", "libx264", "-preset", "ultrafast",
-                    "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(clip)], check=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=320x180:r=30:d=4",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=300:duration=4",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+            str(clip),
+        ],
+        check=True,
+    )
     sidecar = clip.with_name(clip.name + ".words.json")
     root = tmp_path / "ws"
     root.mkdir()
@@ -49,30 +74,31 @@ def test_sidecar_added_then_edited_then_removed(tmp_path, monkeypatch):
     toml.write_text(toml.read_text().replace('transcriber = "auto"', 'transcriber = "sidecar"'))
     rc("new", "trip", str(footage))
     rc("ingest", "trip")
-    assert _words(root) == []                                   # no sidecar yet
+    assert _words(root) == []  # no sidecar yet
 
     # From here on nothing but the transcript may be redone: no new proxy, no new cut detection.
     def no_picture_work(*a, **k):
         raise AssertionError("picture work was redone")
+
     monkeypatch.setattr(media, "make_proxy", no_picture_work)
     monkeypatch.setattr(analyze.shots_mod, "analyze_picture", no_picture_work)
 
     sidecar.write_text(json.dumps({"words": [[0.5, 0.9, "hello", 0.99], [1.0, 1.4, "there", 0.99]]}))
     rc("ingest", "trip")
-    assert _words(root) == ["hello", "there"]                   # added later: read
+    assert _words(root) == ["hello", "there"]  # added later: read
 
     sidecar.write_text(json.dumps({"words": [[0.5, 0.9, "hello", 0.99], [1.0, 1.4, "world", 0.99]]}))
     st = sidecar.stat()
     os.utime(sidecar, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
     rc("ingest", "trip")
-    assert _words(root) == ["hello", "world"]                   # edited: read again
+    assert _words(root) == ["hello", "world"]  # edited: read again
 
     reads = []
     real = analyze.tr.transcribe
     monkeypatch.setattr(analyze.tr, "transcribe", lambda *a, **k: (reads.append(1), real(*a, **k))[1])
     rc("ingest", "trip")
-    assert _words(root) == ["hello", "world"] and not reads     # untouched: served from the cache
+    assert _words(root) == ["hello", "world"] and not reads  # untouched: served from the cache
 
     sidecar.unlink()
     rc("ingest", "trip")
-    assert _words(root) == []                                   # removed: its words go too
+    assert _words(root) == []  # removed: its words go too

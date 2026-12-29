@@ -16,6 +16,7 @@ Marker names (case does not matter; anything after the first word is a free note
 Source times come from differences inside the labels file alone (marker time minus the start the
 file itself gives the clip), never from what RoughCut believes a file's timecode is.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -53,10 +54,10 @@ class LabelsError(ValueError):
 
 @dataclass
 class Label:
-    clip: str           # source id
-    kind: str           # filler | dead | cut | keep
-    start: float        # seconds from the start of the file
-    end: float          # == start for a point
+    clip: str  # source id
+    kind: str  # filler | dead | cut | keep
+    start: float  # seconds from the start of the file
+    end: float  # == start for a point
     text: str = ""
 
     @property
@@ -71,12 +72,13 @@ class Label:
 @dataclass
 class Labels:
     labels: list[Label] = field(default_factory=list)
-    ignored: list[str] = field(default_factory=list)       # markers whose name is not a label
-    unmatched: list[str] = field(default_factory=list)     # media in the file that is not in the project
+    ignored: list[str] = field(default_factory=list)  # markers whose name is not a label
+    unmatched: list[str] = field(default_factory=list)  # media in the file that is not in the project
     sha: str = ""
 
 
 # ------------------------------------------------------------------------------------- reading
+
 
 def _t(text: str | None) -> Fraction:
     if not text:
@@ -96,7 +98,7 @@ def kind_of(*texts: str | None) -> str | None:
         t = re.sub(r"\s+", " ", (text or "").strip().lower().replace("’", "'"))
         if not t:
             continue
-        for kind in ("keep", "dead", "cut", "filler"):          # "no cut" before "cut"
+        for kind in ("keep", "dead", "cut", "filler"):  # "no cut" before "cut"
             for name in sorted(_NAMES[kind], key=len, reverse=True):
                 if t == name or re.match(re.escape(name) + r"(?![a-z])", t):
                     return kind
@@ -120,16 +122,20 @@ def _match(project: Project, path: str, name: str) -> Source | None:
         try:
             real = Path(path).resolve()
             for s in project.sources:
-                if Path(s.path).resolve() == real or (real.exists() and Path(s.path).exists()
-                                                      and real.samefile(s.path)):
+                if Path(s.path).resolve() == real or (
+                    real.exists() and Path(s.path).exists() and real.samefile(s.path)
+                ):
                     return s
         except OSError:
             pass
     for want in (Path(path).name if path else "", name):
         if not want:
             continue
-        same = [s for s in project.sources if Path(s.path).name.lower() == want.lower()
-                or Path(s.path).stem.lower() == want.lower()]
+        same = [
+            s
+            for s in project.sources
+            if Path(s.path).name.lower() == want.lower() or Path(s.path).stem.lower() == want.lower()
+        ]
         if len(same) == 1:
             return same[0]
     return None
@@ -145,8 +151,10 @@ def read_labels(path: Path, project: Project) -> Labels:
     except ET.ParseError as e:
         raise LabelsError(f"{Path(path).name} is not an FCPXML file ({e})")
     if root.tag != "fcpxml":
-        raise LabelsError(f"{Path(path).name} is not an FCPXML file (it starts with <{root.tag}>). "
-                          "In Resolve: File > Export > Timeline, format FCPXML.")
+        raise LabelsError(
+            f"{Path(path).name} is not an FCPXML file (it starts with <{root.tag}>). "
+            "In Resolve: File > Export > Timeline, format FCPXML."
+        )
     out = Labels(sha=hashlib.sha1(data).hexdigest()[:16])
     assets = {a.get("id"): a for a in root.iter("asset")}
     sources: dict[str, Source | None] = {}
@@ -162,8 +170,10 @@ def read_labels(path: Path, project: Project) -> Labels:
         return sources[ref]
 
     # First pass: where each piece of media sits on the timeline, and every marker's own position.
-    spans: list[tuple[Fraction, Fraction, int, str, Fraction]] = []    # start, end, lane, asset, asset time at start
-    marks: list[tuple[ET.Element, Fraction, str | None, Fraction | None]] = []   # marker, timeline time, asset, asset time
+    spans: list[tuple[Fraction, Fraction, int, str, Fraction]] = []  # start, end, lane, asset, asset time at start
+    marks: list[
+        tuple[ET.Element, Fraction, str | None, Fraction | None]
+    ] = []  # marker, timeline time, asset, asset time
 
     def media_of(el: ET.Element) -> tuple[str, Fraction, Fraction] | None:
         """(asset id, child offset, child start) for the media an element plays."""
@@ -188,6 +198,7 @@ def read_labels(path: Path, project: Project) -> Labels:
 
             def local(t: Fraction, base=base, start=start) -> Fraction:
                 return base + (t - start)
+
             media = media_of(child)
             if media and child.tag != "audio":
                 ref, m_off, m_start = media
@@ -206,7 +217,7 @@ def read_labels(path: Path, project: Project) -> Labels:
     for seq in root.iter("sequence"):
         tc0 = _t(seq.get("tcStart"))
         walk(seq, lambda t, tc0=tc0: t - tc0)
-        for mk in seq:                          # markers on the timeline itself
+        for mk in seq:  # markers on the timeline itself
             if mk.tag in _MARKER_TAGS:
                 marks.append((mk, _t(mk.get("start")) - tc0, None, None))
 
@@ -230,9 +241,9 @@ def read_labels(path: Path, project: Project) -> Labels:
         start = float(asset_time - _t(assets[ref].get("start")))
         dur = float(_t(mk.get("duration")))
         frame = 1 / float(src.info.fps)
-        end = start + dur if dur > 1.5 * frame else start          # a one-frame marker is a point
+        end = start + dur if dur > 1.5 * frame else start  # a one-frame marker is a point
         lab = Label(src.id, kind, round(start, 4), round(end, 4), (name or note or "").strip())
-        if lab.key not in seen:                                    # the same clip used twice on the timeline
+        if lab.key not in seen:  # the same clip used twice on the timeline
             seen.add(lab.key)
             out.labels.append(lab)
     out.labels.sort(key=lambda lab: (lab.clip, lab.start, lab.kind))
@@ -242,14 +253,15 @@ def read_labels(path: Path, project: Project) -> Labels:
 
 # ------------------------------------------------------------------------------------- scoring
 
+
 @dataclass
 class Removal:
     clip: str
     start: float
     end: float
     reason: str
-    kind: str               # filler | dead
-    verdict: str = ""       # right | unlabelled | bad
+    kind: str  # filler | dead
+    verdict: str = ""  # right | unlabelled | bad
     label: str = ""
 
     @property
@@ -259,18 +271,24 @@ class Removal:
 
 @dataclass
 class Result:
-    labels: list[tuple[Label, bool, str]] = field(default_factory=list)     # label, good outcome, detail
+    labels: list[tuple[Label, bool, str]] = field(default_factory=list)  # label, good outcome, detail
     removals: list[Removal] = field(default_factory=list)
-    edges: list[tuple[str, float, bool]] = field(default_factory=list)      # clip, time, on a "cut" label
+    edges: list[tuple[str, float, bool]] = field(default_factory=list)  # clip, time, on a "cut" label
     metrics: dict = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
 
 
 def tighten_whole(project: Project, clips: list[str]) -> Timeline:
     """Every labelled clip, start to end, tightened: what the labels are scored against."""
-    plan = Plan.from_dict({"title": "eval", "items": [
-        {"clip": cid, "in": 0, "out": project.source(cid).info.duration, "tighten": True, "punch": "none"}
-        for cid in clips]})
+    plan = Plan.from_dict(
+        {
+            "title": "eval",
+            "items": [
+                {"clip": cid, "in": 0, "out": project.source(cid).info.duration, "tighten": True, "punch": "none"}
+                for cid in clips
+            ],
+        }
+    )
     tl = Builder(project, plan).build()
     if tl.errors:
         raise BuildError(tl.errors)
@@ -289,11 +307,15 @@ def score(project: Project, labels: Labels, tl: Timeline) -> Result:
     for cid, labs in by_clip.items():
         src = project.source(cid)
         tol = TOLERANCE_FRAMES / float(src.info.fps) + 1e-6
-        removed = [Removal(r.clip, r.start, r.end, r.reason, "filler" if r.reason.startswith("filler") else "dead")
-                   for r in tl.removed if r.clip == cid]
+        removed = [
+            Removal(r.clip, r.start, r.end, r.reason, "filler" if r.reason.startswith("filler") else "dead")
+            for r in tl.removed
+            if r.clip == cid
+        ]
         pieces = [p for p in tl.pieces if p.clip == cid]
-        edges = sorted({round(t, 4) for p in pieces for t in (p.src_in, p.src_out)
-                        if 0.02 < t < src.info.duration - 0.02})
+        edges = sorted(
+            {round(t, 4) for p in pieces for t in (p.src_in, p.src_out) if 0.02 < t < src.info.duration - 0.02}
+        )
 
         def covering(lab: Label) -> Removal | None:
             for r in removed:
@@ -308,26 +330,49 @@ def score(project: Project, labels: Labels, tl: Timeline) -> Result:
         for lab in labs:
             if lab.kind in ("filler", "dead"):
                 r = covering(lab)
-                res.labels.append((lab, r is not None,
-                                   f"removed {r.start:.2f}–{r.end:.2f}s ({r.reason})" if r else "left in"))
+                res.labels.append(
+                    (lab, r is not None, f"removed {r.start:.2f}–{r.end:.2f}s ({r.reason})" if r else "left in")
+                )
             elif lab.kind == "cut":
                 near = min(edges, key=lambda t: abs(t - lab.start), default=None)
                 ok = near is not None and abs(near - lab.start) <= tol
                 frames = None if near is None else round(abs(near - lab.start) * float(src.info.fps))
-                res.labels.append((lab, ok, "cut on it" if ok else
-                                   ("no cut in this clip" if near is None else f"nearest cut {frames} frames away, at {near:.2f}s")))
-            else:   # keep
+                res.labels.append(
+                    (
+                        lab,
+                        ok,
+                        "cut on it"
+                        if ok
+                        else (
+                            "no cut in this clip"
+                            if near is None
+                            else f"nearest cut {frames} frames away, at {near:.2f}s"
+                        ),
+                    )
+                )
+            else:  # keep
                 hit = next((r for r in removed if r.start < lab.end + tol and r.end > lab.start - tol), None)
-                res.labels.append((lab, hit is None, "untouched" if hit is None else
-                                   f"BAD CUT: {hit.start:.2f}–{hit.end:.2f}s removed ({hit.reason})"))
+                res.labels.append(
+                    (
+                        lab,
+                        hit is None,
+                        "untouched"
+                        if hit is None
+                        else f"BAD CUT: {hit.start:.2f}–{hit.end:.2f}s removed ({hit.reason})",
+                    )
+                )
         for r in removed:
-            keep = next((lab for lab in labs if lab.kind == "keep"
-                         and r.start < lab.end + tol and r.end > lab.start - tol), None)
-            inside = [lab for lab in labs if lab.kind in ("filler", "dead")
-                      and r.start - tol <= lab.mid <= r.end + tol]
+            keep = next(
+                (lab for lab in labs if lab.kind == "keep" and r.start < lab.end + tol and r.end > lab.start - tol),
+                None,
+            )
+            inside = [lab for lab in labs if lab.kind in ("filler", "dead") and r.start - tol <= lab.mid <= r.end + tol]
             want = [lab for lab in inside if lab.kind == r.kind] or (inside if r.kind == "dead" else [])
-            at_cut = [lab for lab in labs if lab.kind == "cut"
-                      and min(abs(lab.start - r.start), abs(lab.start - r.end)) <= tol]
+            at_cut = [
+                lab
+                for lab in labs
+                if lab.kind == "cut" and min(abs(lab.start - r.start), abs(lab.start - r.end)) <= tol
+            ]
             if keep is not None:
                 r.verdict, r.label = "bad", keep.text or "keep"
             elif want or (r.kind == "dead" and at_cut):
@@ -348,14 +393,25 @@ def score(project: Project, labels: Labels, tl: Timeline) -> Result:
         hit, total = labelled(kind)
         mine = [r for r in res.removals if r.kind == kind]
         right = sum(r.verdict == "right" for r in mine)
-        m[name] = {"labelled": total, "removed": hit, "recall": _ratio(hit, total),
-                   "removals": len(mine), "right": right, "precision": _ratio(right, len(mine))}
+        m[name] = {
+            "labelled": total,
+            "removed": hit,
+            "recall": _ratio(hit, total),
+            "removals": len(mine),
+            "right": right,
+            "precision": _ratio(right, len(mine)),
+        }
     hit, total = labelled("cut")
     clips_with_cut_labels = {lab.clip for lab in labels.labels if lab.kind == "cut"}
     edges = [e for e in res.edges if e[0] in clips_with_cut_labels]
-    m["cuts"] = {"labelled": total, "found": hit, "recall": _ratio(hit, total),
-                 "made": len(edges), "right": sum(e[2] for e in edges),
-                 "precision": _ratio(sum(e[2] for e in edges), len(edges)) if total else None}
+    m["cuts"] = {
+        "labelled": total,
+        "found": hit,
+        "recall": _ratio(hit, total),
+        "made": len(edges),
+        "right": sum(e[2] for e in edges),
+        "precision": _ratio(sum(e[2] for e in edges), len(edges)) if total else None,
+    }
     ok, total = labelled("keep")
     m["bad_cuts"] = {"labelled": total, "bad": total - ok}
     res.metrics = m
@@ -364,6 +420,7 @@ def score(project: Project, labels: Labels, tl: Timeline) -> Result:
 
 # ------------------------------------------------------------------------------------- storing
 
+
 def store_dir(project: Project, labels_path: Path) -> Path:
     return project.root / "eval" / re.sub(r"[^A-Za-z0-9._-]+", "-", Path(labels_path).stem)
 
@@ -371,20 +428,25 @@ def store_dir(project: Project, labels_path: Path) -> Path:
 def _commit() -> str:
     try:
         root = Path(__file__).resolve().parent
-        r = subprocess.run(["git", "-C", str(root), "rev-parse", "--short", "HEAD"],
-                           capture_output=True, text=True, timeout=5)
+        r = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "--short", "HEAD"], capture_output=True, text=True, timeout=5
+        )
         return r.stdout.strip() if r.returncode == 0 else ""
     except (OSError, subprocess.SubprocessError):
         return ""
 
 
 def snapshot(project: Project, labels: Labels, res: Result) -> dict:
-    s = settings_for(project)          # what the tightening was really run with, taste rules included
+    s = settings_for(project)  # what the tightening was really run with, taste rules included
     return {
         "when": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "roughcut": __version__, "commit": _commit(), "labels_sha": labels.sha,
-        "settings": {k: getattr(s, k) for k in ("whisper_model", "min_pause", "pause_keep", "filler_min_confidence",
-                                                "audio_fillers", "fillers")},
+        "roughcut": __version__,
+        "commit": _commit(),
+        "labels_sha": labels.sha,
+        "settings": {
+            k: getattr(s, k)
+            for k in ("whisper_model", "min_pause", "pause_keep", "filler_min_confidence", "audio_fillers", "fillers")
+        },
         "metrics": res.metrics,
         "labels": {lab.key: ok for lab, ok, _ in res.labels},
         "wrong_removals": sorted(r.key for r in res.removals if r.verdict != "right"),
@@ -395,10 +457,12 @@ def compare(base: dict, now: dict) -> tuple[list[str], list[str]]:
     """(what got worse, what got better) against the stored baseline."""
     worse: list[str] = []
     better: list[str] = []
-    words = {"filler": ("filler no longer removed", "filler now removed"),
-             "dead": ("dead air no longer removed", "dead air now removed"),
-             "cut": ("cut no longer lands here", "cut now lands here"),
-             "keep": ("BAD CUT, was untouched", "no longer cut")}
+    words = {
+        "filler": ("filler no longer removed", "filler now removed"),
+        "dead": ("dead air no longer removed", "dead air now removed"),
+        "cut": ("cut no longer lands here", "cut now lands here"),
+        "keep": ("BAD CUT, was untouched", "no longer cut"),
+    }
     for key, was in base.get("labels", {}).items():
         ok = now["labels"].get(key)
         if ok is None or ok == was:
@@ -434,8 +498,10 @@ def run(project: Project, labels_path: Path, accept: bool = False) -> dict:
         if labels.unmatched:
             why = f" Its media ({', '.join(labels.unmatched[:3])}) is not in project {project.name}."
         elif labels.ignored:
-            why = (f" It has {len(labels.ignored)} markers, none named um, dead, cut or keep "
-                   f"(first: {labels.ignored[0]!r}).")
+            why = (
+                f" It has {len(labels.ignored)} markers, none named um, dead, cut or keep "
+                f"(first: {labels.ignored[0]!r})."
+            )
         raise LabelsError(f"{Path(labels_path).name} has no labels.{why}")
     clips = sorted({lab.clip for lab in labels.labels})
     tl = tighten_whole(project, clips)
@@ -461,14 +527,31 @@ def run(project: Project, labels_path: Path, accept: bool = False) -> dict:
     if base is None or accept:
         base_file.write_text(json.dumps(now, indent=1))
     with open(out / "history.jsonl", "a") as f:
-        f.write(json.dumps({**{k: now[k] for k in ("when", "roughcut", "commit", "labels_sha", "settings", "metrics")},
-                            "status": status, "accepted": bool(base is None or accept)}) + "\n")
+        f.write(
+            json.dumps(
+                {
+                    **{k: now[k] for k in ("when", "roughcut", "commit", "labels_sha", "settings", "metrics")},
+                    "status": status,
+                    "accepted": bool(base is None or accept),
+                }
+            )
+            + "\n"
+        )
     (out / "report.md").write_text("\n".join(report_lines(project, labels, res, base, status, worse, better)) + "\n")
-    return {"labels": labels, "result": res, "status": status, "worse": worse, "better": better,
-            "baseline": base, "dir": out, "accepted": bool(base is None or accept)}
+    return {
+        "labels": labels,
+        "result": res,
+        "status": status,
+        "worse": worse,
+        "better": better,
+        "baseline": base,
+        "dir": out,
+        "accepted": bool(base is None or accept),
+    }
 
 
 # ------------------------------------------------------------------------------------- printing
+
 
 def _pct(v: float | None) -> str:
     return "n/a" if v is None else f"{v:.0%}"
@@ -502,12 +585,20 @@ def summary_lines(res: Result, base: dict | None = None) -> list[str]:
     return lines
 
 
-def report_lines(project: Project, labels: Labels, res: Result, base: dict | None, status: str,
-                 worse: list[str], better: list[str]) -> list[str]:
-    L = [f"# Eval: {project.name}", "",
-         f"{len(labels.labels)} labels on {len({lab.clip for lab in labels.labels})} clips. Each clip is tightened "
-         f"whole, start to end. A cut counts as on a label within {TOLERANCE_FRAMES} frames.", "", "```",
-         *summary_lines(res, base if status not in ("first", "labels-changed") else None), "```", ""]
+def report_lines(
+    project: Project, labels: Labels, res: Result, base: dict | None, status: str, worse: list[str], better: list[str]
+) -> list[str]:
+    L = [
+        f"# Eval: {project.name}",
+        "",
+        f"{len(labels.labels)} labels on {len({lab.clip for lab in labels.labels})} clips. Each clip is tightened "
+        f"whole, start to end. A cut counts as on a label within {TOLERANCE_FRAMES} frames.",
+        "",
+        "```",
+        *summary_lines(res, base if status not in ("first", "labels-changed") else None),
+        "```",
+        "",
+    ]
     if status == "regression":
         L += ["## WORSE than the baseline", "", *[f"- {w}" for w in worse], ""]
     if better:
@@ -517,22 +608,33 @@ def report_lines(project: Project, labels: Labels, res: Result, base: dict | Non
     L += ["## Labels", "", "| clip | source time | label | result |", "|---|---|---|---|"]
     for lab, ok, detail in res.labels:
         when = f"{lab.start:.2f}s" if lab.end == lab.start else f"{lab.start:.2f}–{lab.end:.2f}s"
-        L.append(f"| {lab.clip} | {when} | {lab.kind}{'' if not lab.text or lab.text.lower() == lab.kind else f' ({lab.text})'} "
-                 f"| {'✓' if ok else '✗'} {detail} |")
+        L.append(
+            f"| {lab.clip} | {when} | {lab.kind}{'' if not lab.text or lab.text.lower() == lab.kind else f' ({lab.text})'} "
+            f"| {'✓' if ok else '✗'} {detail} |"
+        )
     L += ["", "## Removals", "", "| clip | source time | what | verdict |", "|---|---|---|---|"]
     for r in res.removals:
-        verdict = {"right": f"✓ on label {r.label!r}" if r.label else "✓", "bad": f"✗ BAD CUT (label {r.label!r})",
-                   "unlabelled": "✗ no label asks for it"}[r.verdict]
+        verdict = {
+            "right": f"✓ on label {r.label!r}" if r.label else "✓",
+            "bad": f"✗ BAD CUT (label {r.label!r})",
+            "unlabelled": "✗ no label asks for it",
+        }[r.verdict]
         L.append(f"| {r.clip} | {r.start:.2f}–{r.end:.2f}s | {r.reason} | {verdict} |")
     L.append("")
     if labels.ignored:
-        L += [f"Markers ignored (not named um, dead, cut or keep): {len(labels.ignored)} "
-              f"({', '.join(sorted(set(labels.ignored))[:8])})", ""]
+        L += [
+            f"Markers ignored (not named um, dead, cut or keep): {len(labels.ignored)} "
+            f"({', '.join(sorted(set(labels.ignored))[:8])})",
+            "",
+        ]
     if labels.unmatched:
         L += [f"Media in the labels file that is not in this project: {', '.join(labels.unmatched)}", ""]
     return L
 
 
 def to_dict(res: Result) -> dict:
-    return {"metrics": res.metrics, "labels": [{**asdict(lab), "ok": ok, "detail": d} for lab, ok, d in res.labels],
-            "removals": [asdict(r) for r in res.removals]}
+    return {
+        "metrics": res.metrics,
+        "labels": [{**asdict(lab), "ok": ok, "detail": d} for lab, ok, d in res.labels],
+        "removals": [asdict(r) for r in res.removals],
+    }

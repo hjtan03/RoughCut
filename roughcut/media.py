@@ -401,7 +401,6 @@ def extract_audio(src: Path, dst: Path, sample_rate: int = 16000) -> Path:
     return dst
 
 
-@lru_cache(maxsize=1)
 def true_peak(src: Path) -> float | None:
     """True peak of a file's audio in dBTP (BS.1770 oversampled peak, loudest channel), or None if
     it cannot be measured (no audio, digital silence, unreadable)."""
@@ -415,7 +414,10 @@ def true_peak(src: Path) -> float | None:
     return round(float(found[-1]), 2)
 
 
+@lru_cache(maxsize=1)
 def available_encoders() -> frozenset[str]:
+    """The encoders this ffmpeg has. Asked once per run: every proxy and every preview piece needs
+    the answer, and it cannot change while the program runs."""
     try:
         out = run(["ffmpeg", "-hide_banner", "-encoders"]).stdout
     except Exception:

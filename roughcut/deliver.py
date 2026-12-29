@@ -235,14 +235,32 @@ def _composite(tl: Timeline, base: Path, out: Path, width: int, height: int, enc
 
 # ---------------------------------------------------------------- cut reel
 
+def unusable_sources(project) -> list[tuple[object, str]]:
+    """Clips that can be in neither the edit nor the left-out reel, each with the reason: the file
+    is gone, ingest could not read it, or it was replaced on disk and not analysed since (what is
+    known about it describes the old file)."""
+    from .analyze import analysis_error
+    out = []
+    for src in project.sources:
+        if src.missing:
+            out.append((src, "the file was moved or deleted"))
+        elif analysis_error(project, src):
+            out.append((src, f"could not be analysed ({analysis_error(project, src)})"))
+        elif src.changed:
+            out.append((src, f"replaced on disk since it was analysed; run `roughcut ingest {project.name}`"))
+    return out
+
+
 def unused_ranges(project, tl: Timeline, min_len: float = 1.0) -> list[tuple[object, float, float]]:
-    """Source stretches that are not in the edit (excluding tiny pause trims)."""
+    """Source stretches that are not in the edit (excluding tiny pause trims). Clips that cannot be
+    read are not offered: see `unusable_sources`."""
     out = []
     used: dict[str, list[tuple[float, float]]] = {}
     for pc in tl.pieces:
         used.setdefault(pc.clip, []).append((pc.src_in, pc.src_out))
+    skip = {src.id for src, _why in unusable_sources(project)}
     for src in project.sources:
-        if src.missing:
+        if src.id in skip:
             continue
         spans = sorted(used.get(src.id, []))
         cur = 0.0

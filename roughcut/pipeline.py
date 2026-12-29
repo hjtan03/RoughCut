@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -141,8 +142,6 @@ def ingest(
 
     A clip that cannot be read (truncated, zero-length, not really a video) is skipped with a
     one-line reason and the rest of the project carries on. Returns {clip id: reason} for those."""
-    from concurrent.futures import ThreadPoolExecutor
-
     from . import transcribe as tr
     from .analyze import (
         SourceCache,
@@ -277,17 +276,27 @@ def build(
     outputs["srt"] = deliver.write_srt(tl, out / f"{slug}.srt", case=case if isinstance(case, str) else None)
     outputs["chapters"] = deliver.write_chapters(tl, out / "chapters.txt")
     s = ws.settings
-    if preview if preview is not None else s.preview:
-        log.info("rendering preview (%s)…", fmt_seconds(tl.duration))
-        with timed("preview"):
-            outputs["preview"] = deliver.render_preview(proj, tl, out / f"{slug}_preview.mp4", encoder=s.video_encoder)
+    want_reel = reel if reel is not None else s.cut_reel
+    reel_file = out / f"{slug}_left_out.mp4"
+    with ThreadPoolExecutor(max_workers=1) as beside:
+        joining = None
+        if want_reel:
+            log.info("rendering left-out reel…")
+            with timed("left-out reel"):
+                parts = deliver.reel_segments(proj, tl, encoder=s.video_encoder)
+            joining = beside.submit(deliver.join_reel, parts, reel_file) if parts else None
+        if preview if preview is not None else s.preview:
+            log.info("rendering preview (%s)…", fmt_seconds(tl.duration))
+            with timed("preview"):
+                outputs["preview"] = deliver.render_preview(
+                    proj, tl, out / f"{slug}_preview.mp4", encoder=s.video_encoder
+                )
+        if want_reel:
+            with timed("left-out reel"):
+                outputs["reel"] = joining.result() if joining else None
     unused = deliver.unused_ranges(proj, tl)
     for src, why in deliver.unusable_sources(proj):
         log.warning("%s (%s) is in neither the edit nor the left-out reel: %s", src.id, src.name, why)
-    if reel if reel is not None else s.cut_reel:
-        log.info("rendering left-out reel…")
-        with timed("left-out reel"):
-            outputs["reel"] = deliver.render_cut_reel(proj, tl, out / f"{slug}_left_out.mp4", encoder=s.video_encoder)
     stats = {
         "duration": round(tl.duration, 3),
         "fps": str(tl.rate),

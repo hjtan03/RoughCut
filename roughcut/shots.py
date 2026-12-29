@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .media import hw_decode
+from .media import decode_args
 
 W, H = 64, 36
 _BINS = 8  # per channel -> 512-bin histogram
@@ -70,13 +70,27 @@ def decode_stats(path: Path, rate: Fraction, max_fps: float = 60.0) -> PictureSt
     # waits forever for somebody to read them.
     errors = tempfile.TemporaryFile()
     proc = subprocess.Popen(
-        ["ffmpeg", "-v", "error", *hw_decode(), "-i", str(path), "-map", "0:v:0", "-vf", vf, "-f", "rawvideo", "-"],
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            *decode_args(path),
+            "-i",
+            str(path),
+            "-map",
+            "0:v:0",
+            "-vf",
+            vf,
+            "-f",
+            "rawvideo",
+            "-",
+        ],
         stdout=subprocess.PIPE,
         stderr=errors,
         stdin=subprocess.DEVNULL,
     )
     frame_bytes = W * H * 3
-    chunk = 2048
+    chunk = 512  # frames at a time: enough for numpy, and a tenth of a gigabyte less per clip than 2048
     luma, diff, hist, skip, gskip = [], [], [], [], []
     tail = np.zeros((0, _BINS**3), np.float32)  # last 4 histograms of the previous chunk
     gtail = np.zeros((0, H, W), np.float32)  # last 4 grey frames of the previous chunk

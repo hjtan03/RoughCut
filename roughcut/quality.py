@@ -29,7 +29,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .media import hw_decode
+from .media import decode_args
 
 VERSION = 1
 FPS = 15.0
@@ -92,7 +92,21 @@ def measure(path: Path) -> Quality:
     # waits forever for somebody to read them.
     errors = tempfile.TemporaryFile()
     proc = subprocess.Popen(
-        ["ffmpeg", "-v", "error", *hw_decode(), "-i", str(path), "-map", "0:v:0", "-vf", vf, "-f", "rawvideo", "-"],
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            *decode_args(path),
+            "-i",
+            str(path),
+            "-map",
+            "0:v:0",
+            "-vf",
+            vf,
+            "-f",
+            "rawvideo",
+            "-",
+        ],
         stdout=subprocess.PIPE,
         stderr=errors,
         stdin=subprocess.DEVNULL,

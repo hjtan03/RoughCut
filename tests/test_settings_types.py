@@ -136,3 +136,7 @@ def test_a_toml_syntax_error_names_the_file(tmp_path):
     with pytest.raises(ValueError) as e:
         Workspace.load(tmp_path)
     assert str(e.value).startswith("roughcut.toml cannot be read: ") and "Traceback" not in str(e.value)
+
+
+def test_a_retired_setting_in_an_old_workspace_is_ignored():
+    assert Settings.from_dict({"fcpxml_version": "1.9", "whisper_model": "small"}).whisper_model == "small"

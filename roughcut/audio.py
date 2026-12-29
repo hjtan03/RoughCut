@@ -90,13 +90,6 @@ class AudioFeatures:
         pick = quiet[np.argmin(np.abs(quiet - (len(seg) - 1) / 2))]
         return (a + int(pick)) * HOP_S
 
-    def is_quiet(self, lo: float, hi: float, thresh: float | None = None) -> bool:
-        a, b = self.idx(lo), self.idx(hi)
-        if b <= a:
-            return True
-        thresh = self.quiet_threshold() if thresh is None else thresh
-        return float(np.percentile(self.voice_db[a : b + 1], 80)) <= thresh
-
     def voiced_run(self, lo: float, hi: float, level: float) -> float:
         """Longest unbroken stretch (seconds) inside [lo, hi] where the voice band is above `level`."""
         a, b = self.idx(lo), self.idx(hi)

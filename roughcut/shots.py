@@ -231,15 +231,3 @@ def save_stats(stats: PictureStats, path: Path) -> None:
         skip=(stats.skip if stats.skip is not None else np.zeros((0, 3))).astype(np.float16),
         gskip=(stats.gskip if stats.gskip is not None else np.zeros((0, 3))).astype(np.float16),
     )
-
-
-def load_stats(path: Path) -> PictureStats:
-    d = np.load(path)
-    return PictureStats(
-        fps=float(d["fps"][0]),
-        luma=d["luma"].astype(np.float32),
-        diff=d["diff"].astype(np.float32),
-        hist=d["hist"].astype(np.float32),
-        skip=d["skip"].astype(np.float32) if "skip" in d else None,
-        gskip=d["gskip"].astype(np.float32) if "gskip" in d else None,
-    )

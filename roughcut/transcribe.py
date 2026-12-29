@@ -15,7 +15,7 @@ import json
 import logging
 import platform
 import re
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .config import DISFLUENCY_PROMPT, Settings
@@ -421,7 +421,3 @@ def join_words(texts) -> str:
 
 def normalize(text: str) -> str:
     return " ".join(_PUNCT.sub(" ", text).lower().split())
-
-
-def as_dict_list(words: list[Word]) -> list[dict]:
-    return [asdict(w) for w in words]

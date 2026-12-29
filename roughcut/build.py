@@ -196,12 +196,6 @@ class Timeline:
     def secs(self, frames: int) -> float:
         return frames / float(self.rate)
 
-    def element_at(self, frame: int) -> Element | None:
-        for e in self.elements:
-            if e.tl_start <= frame < e.tl_start + e.tl_dur:
-                return e
-        return self.elements[-1] if self.elements and frame >= self.total_frames else None
-
 
 class BuildError(RuntimeError):
     def __init__(self, errors: list[str]):
@@ -1028,7 +1022,3 @@ def find_music(name: str, dirs: list[str], root: Path) -> Path | None:
             if f.suffix.lower() in (".mp3", ".wav", ".m4a", ".aif", ".aiff", ".flac") and needle in f.name.lower():
                 return f
     return None
-
-
-def build_timeline(project: Project, plan: Plan, punch_scale: float | None = None) -> Timeline:
-    return Builder(project, plan, punch_scale=punch_scale).build()

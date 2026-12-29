@@ -30,7 +30,7 @@ from pathlib import Path
 import numpy as np
 
 from . import audio as audio_mod
-from . import media
+from . import cachefile, media
 from .config import AUDIO_EXTENSIONS, SKIP_DIR_NAMES
 
 log = logging.getLogger("roughcut")
@@ -404,9 +404,7 @@ def link_source(
                 )
     elif mics and not src.info.has_audio:
         link.why = "the clip has no audio to line a mic up with"
-    tmp = meta.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"signature": signature, "link": asdict(link)}))
-    tmp.replace(meta)
+    cachefile.write_json(meta, {"signature": signature, "link": asdict(link)})
     return link
 
 

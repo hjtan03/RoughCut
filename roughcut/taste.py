@@ -69,10 +69,7 @@ def load(ws: Workspace) -> dict:
 
 
 def save(ws: Workspace, data: dict) -> None:
-    ws.taste_dir.mkdir(parents=True, exist_ok=True)
-    tmp = taste_file(ws).with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False))
-    tmp.replace(taste_file(ws))
+    cachefile.write_text(taste_file(ws), json.dumps(data, indent=1, ensure_ascii=False))
 
 
 def known_keys() -> set[str]:

@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import media
+from . import cachefile, media
 from .project import Project, Source
 
 NAMES_FILE = "scenes.json"
@@ -167,10 +167,7 @@ def save_name(project: Project, scene: Scene, name: str) -> None:
     if name.strip():
         names[scene.clips[0].id] = name.strip()
     path = _names_path(project)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"names": names}, indent=1, ensure_ascii=False))
-    tmp.replace(path)
+    cachefile.write_text(path, json.dumps({"names": names}, indent=1, ensure_ascii=False))
 
 
 def scenes_for(project: Project) -> list[Scene]:

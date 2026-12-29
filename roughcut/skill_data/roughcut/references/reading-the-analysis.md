@@ -67,6 +67,7 @@ The transcript:
 | `[8.88–11.48] It was pretty relaxing.` | words, with source times |
 | `word?` | the recogniser was unsure of this word. Check before quoting it in a label or caption. The mark comes after the word's punctuation (`uh,?`). An unsure filler needs nothing: tightening removes it. |
 | a lone `you.` / `Thank you.` / `Bye.` in a stretch the sheet shows as silent, often a fraction of a second long | the recogniser guessing at noise, not speech. Leave it out, and do not caption it. The draft treats it as talking: remove those items. |
+| `✗ [48.00–48.90] left out: “you.” (no voice heard there)` | a line the recogniser wrote that is not in the transcript, because no voice was heard there (or it repeated itself). Mostly guesses at silence. If one reads like something the person would say there, tell the user the clip and time and let them listen; do not quote or caption it on your own. |
 | `‖ 1.8s` | a pause. Inside a kept range, pauses of 0.45 s or more are removed by the build. |
 | `♪ 25.0–25.6 loud, no speech (-19 dB)` | laugh, cheer, music, traffic. Kept by the build. Often worth keeping on purpose. |
 | `~ 25.2–25.5 filler?` | a steady voice with no word on it: an "ummm" the transcript left out. The build cuts it inside a tightened range. If the sheet or the context says it is something else (humming, a held note, someone singing), protect it with `"tighten": false` on that item. With `audio_fillers` off the line ends `(left in)`: the build will not cut it, trim around it by hand if it should go. |
@@ -125,6 +126,8 @@ Read it top to bottom before telling the user the build is ready.
   between them.
 - **`## Tightened`** opens with `Removed inside the kept ranges: fillers 3.6s, …`: seconds removed
   by kind (fillers, pauses, dead air before the first or after the last word of an item).
+- **`## Lines left out of the transcript`**: dropped lines (see `✗` above) inside ranges this edit uses, and
+  whether that stretch was kept, partly cut or cut. Show the user any that read like real speech.
 - **`## Not used`**: everything left out, by clip and time; it is all in the left-out reel. The list
   stops after 80 ranges (`… and 141 more`); the reel always holds all of it.
 

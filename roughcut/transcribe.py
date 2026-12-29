@@ -31,6 +31,22 @@ class Word:
 
 
 @dataclass
+class Dropped:
+    """A line (or word) the recogniser wrote that is not in the transcript, and why. Kept so that
+    real speech the voice detector missed can be found by eye: see footage.md."""
+    start: float
+    end: float
+    text: str
+    reason: str
+
+
+NO_VOICE = "no voice heard there"
+UNSURE = "low confidence and no voice heard there"
+REPEATED = "the same line three times or more"
+NOT_SPEECH = "the recogniser itself took it for non-speech"
+
+
+@dataclass
 class Transcript:
     words: list[Word] = field(default_factory=list)
     segments: list[list[int]] = field(default_factory=list)  # indices into words, per ASR segment
@@ -38,18 +54,23 @@ class Transcript:
     backend: str = "none"
     model: str = ""
     refit: int = 0     # version of refit_words() already applied to the word times (0 = not yet)
+    dropped: list[Dropped] | None = field(default_factory=list)   # None = made before this was recorded
 
     def to_dict(self) -> dict:
         return {"language": self.language, "backend": self.backend, "model": self.model, "refit": self.refit,
                 "words": [[round(w.start, 3), round(w.end, 3), w.text, round(w.prob, 3)] for w in self.words],
-                "segments": self.segments}
+                "segments": self.segments,
+                **({} if self.dropped is None else
+                   {"dropped": [[round(d.start, 3), round(d.end, 3), d.text, d.reason] for d in self.dropped]})}
 
     @classmethod
     def from_dict(cls, d: dict) -> "Transcript":
         words = [Word(text=w[2], start=float(w[0]), end=float(w[1]), prob=float(w[3]) if len(w) > 3 else 1.0)
                  for w in d.get("words", [])]
         return cls(words=words, segments=d.get("segments", []), language=d.get("language"),
-                   backend=d.get("backend", "none"), model=d.get("model", ""), refit=int(d.get("refit", 0) or 0))
+                   backend=d.get("backend", "none"), model=d.get("model", ""), refit=int(d.get("refit", 0) or 0),
+                   dropped=[Dropped(float(x[0]), float(x[1]), str(x[2]), str(x[3])) for x in d["dropped"]]
+                   if "dropped" in d else None)
 
     @property
     def spans(self) -> list[tuple[float, float]]:
@@ -130,6 +151,7 @@ def _faster_whisper(wav: Path, settings: Settings) -> Transcript:
     t = Transcript(language=info.language, backend="faster-whisper", model=settings.whisper_model)
     for seg in segments:
         if getattr(seg, "no_speech_prob", 0) > 0.7 and getattr(seg, "avg_logprob", 0) < -0.8:
+            _note_non_speech(t, [(w.word, w.start, w.end) for w in seg.words or []])
             continue
         idx = []
         for w in seg.words or []:
@@ -140,6 +162,13 @@ def _faster_whisper(wav: Path, settings: Settings) -> Transcript:
         if idx:
             t.segments.append(idx)
     return t
+
+
+def _note_non_speech(t: Transcript, words: list[tuple[str, float, float]]) -> None:
+    """Remember a segment left out because the recogniser rated it as non-speech."""
+    text = join_words(str(w).strip() for w, _s, _e in words if str(w).strip())
+    if text and t.dropped is not None:
+        t.dropped.append(Dropped(float(words[0][1]), float(words[-1][2]), text, NOT_SPEECH))
 
 
 _FW_CACHE: dict = {}
@@ -167,6 +196,7 @@ def _mlx(wav: Path, settings: Settings) -> Transcript:
     t = Transcript(language=result.get("language"), backend="mlx", model=repo)
     for seg in result.get("segments", []):
         if seg.get("no_speech_prob", 0) > 0.7 and seg.get("avg_logprob", 0) < -0.8:
+            _note_non_speech(t, [(w.get("word", ""), w["start"], w["end"]) for w in seg.get("words", []) or []])
             continue
         idx = []
         for w in seg.get("words", []) or []:
@@ -206,29 +236,65 @@ def _segments_by_gap(words: list[Word], gap: float) -> list[list[int]]:
 
 
 def clean(t: Transcript, vad_speech: list[tuple[float, float]]) -> Transcript:
-    """Drop likely hallucinations: low-confidence words with no voice activity under them,
-    and runs of an identical segment repeated 3+ times (a Whisper loop)."""
+    """Drop likely hallucinations: low-confidence words with no voice activity under them, whole
+    lines with no voice activity under any of their words, and runs of an identical segment
+    repeated 3+ times (a Whisper loop).
+
+    The second kind is the recogniser filling a silence with what silences in its training data
+    were captioned with ("you.", "Thank you.", "Bye."). It reports those with full confidence
+    (0.998 measured), so confidence cannot be the test; that nobody made a sound can.
+
+    Everything dropped is listed in `dropped` with its time, text and reason."""
     if not t.words:
         return t
 
     def has_voice(w: Word) -> bool:
         return any(s < w.end + 0.15 and w.start - 0.15 < e for s, e in vad_speech)
 
-    keep = [not (w.prob < 0.35 and not has_voice(w)) for w in t.words]
+    voiced = [has_voice(w) for w in t.words]
+    why = ["" if voiced[i] or w.prob >= 0.35 else UNSURE for i, w in enumerate(t.words)]
+    # A sidecar transcript was written by a person or another tool, not guessed by a recogniser:
+    # its lines are taken as given.
+    for seg in t.segments if t.backend != "sidecar" else []:
+        if seg and not any(voiced[i] for i in seg):
+            for i in seg:
+                why[i] = NO_VOICE
     seg_texts = [normalize(" ".join(t.words[i].text for i in seg)) for seg in t.segments]
     for k in range(2, len(seg_texts)):
         if seg_texts[k] and seg_texts[k] == seg_texts[k - 1] == seg_texts[k - 2]:
             for i in t.segments[k]:
-                keep[i] = False
+                why[i] = why[i] or REPEATED
     remap = {}
     words = []
     for i, w in enumerate(t.words):
-        if keep[i]:
+        if not why[i]:
             remap[i] = len(words)
             words.append(w)
     segments = [[remap[i] for i in seg if i in remap] for seg in t.segments]
+    dropped = sorted((t.dropped or []) + _dropped_lines(t, why), key=lambda d: (d.start, d.end))
     return Transcript(words=words, segments=[s for s in segments if s], language=t.language,
-                      backend=t.backend, model=t.model)
+                      backend=t.backend, model=t.model, dropped=dropped)
+
+
+def _dropped_lines(t: Transcript, why: list[str]) -> list[Dropped]:
+    """The words with a reason in `why`, joined into runs of the same line and the same reason."""
+    seg_of = {i: k for k, seg in enumerate(t.segments) for i in seg}
+    out: list[Dropped] = []
+    run: list[int] = []
+
+    def close() -> None:
+        if run:
+            ws = [t.words[i] for i in run]
+            out.append(Dropped(ws[0].start, ws[-1].end, join_words(w.text for w in ws), why[run[0]]))
+            run.clear()
+
+    for i in range(len(t.words)):
+        if not why[i] or (run and (why[run[-1]] != why[i] or seg_of.get(run[-1]) != seg_of.get(i))):
+            close()
+        if why[i]:
+            run.append(i)
+    close()
+    return out
 
 
 REFIT_VERSION = 1

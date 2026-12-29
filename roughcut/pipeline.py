@@ -102,7 +102,7 @@ def ingest(proj: Project, force: bool = False, transcribe: bool = True, proxy: b
     from concurrent.futures import ThreadPoolExecutor
     from . import transcribe as tr
     from .analyze import (SourceCache, _old_meta, finalize, load_quality, one_line, record_error, stage_audio,
-                          stage_picture, stage_transcript)
+                          stage_picture, stage_transcript, up_to_date)
 
     if transcribe:
         tr.check_backend(proj.workspace.settings)
@@ -140,7 +140,8 @@ def ingest(proj: Project, force: bool = False, transcribe: bool = True, proxy: b
                     params["transcript"] = tp
                 if pp is not None:
                     params["picture"] = pp
-                finalize(proj, src, feat, transcript, shots, params)
+                if not (tp is None and pp is None and up_to_date(proj, src, olds[src.id])):
+                    finalize(proj, src, feat, transcript, shots, params)
                 record_error(proj, src, None)
                 if stats is not None:
                     key = "cached" if tp is None and pp is None and olds[src.id] else "analysed"

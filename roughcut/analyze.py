@@ -16,7 +16,7 @@ import logging
 import threading
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import audio as audio_mod
@@ -213,6 +213,11 @@ def stage_transcript(project: Project, src: Source, feat: audio_mod.AudioFeature
     s = project.workspace.settings
     cache = SourceCache(project, src)
     tjson = cache.p("transcript.json")
+    if not src.info.has_audio or not transcribe or s.transcriber == "none":
+        # Nothing will be transcribed, and the transcript is all a separate mic is used for so far:
+        # do not read and line up every audio file in the footage folder for nothing.
+        cached = _read_transcript(tjson) if not force else None
+        return (cached[0], None) if cached else (tr.Transcript(), None)
     want = _transcript_params(s, src)
     # An external mic's recording of this clip, if there is one and it is the cleaner of the two.
     link = micsync.link_source(project, src, feat, force)
@@ -222,8 +227,6 @@ def stage_transcript(project: Project, src: Source, feat: audio_mod.AudioFeature
     vad_speech = audio_mod.intervals(feat.vad, min_len_s=0.2, merge_gap_s=0.3)
     speech_seconds = sum(e - b for b, e in vad_speech)
     cached = _read_transcript(tjson) if not force else None
-    if not src.info.has_audio or not transcribe or s.transcriber == "none":
-        return (cached[0], None) if cached else (tr.Transcript(), None)
     if cached:
         transcript, made_with = cached
         recorded = old_params.get("transcript") == want
@@ -354,6 +357,9 @@ def measure_true_peak(src: Source) -> float | None:
 def finalize(project: Project, src: Source, feat: audio_mod.AudioFeatures, transcript: tr.Transcript,
              shots: list[Shot], params: dict) -> Analysis:
     speech = audio_mod.intervals(feat.vad, min_len_s=0.2, merge_gap_s=0.3)
+    # Shots kept from an earlier run may reach past a length that has since been read more exactly.
+    end = src.info.duration
+    shots = [replace(s, end=min(s.end, end)) for s in shots if s.start < end] or shots
     analysis = Analysis(
         duration=src.info.duration, transcript=transcript, speech=speech,
         loud=audio_mod.loud_events(feat, transcript.spans) if src.info.has_audio else [],
@@ -442,14 +448,23 @@ def load_quality(project: Project, src: Source, force: bool = False) -> "quality
     cache = SourceCache(project, src)
     f = cache.p("quality.npz")
     q = None if force else (quality_mod.load(f) if f.is_file() else None)
-    if q is not None:
-        return q
     video = cache.proxy or Path(src.path)
+    # Sharpness depends on the size of the picture it is measured on, so scores from a 540p proxy and
+    # from a 360p one (or from the original) cannot be ranked against each other. Remember which
+    # picture was measured and measure again when that is no longer the one in use.
+    height = _proxy_height(cache) if cache.proxy else None
+    basis = "original" if not cache.proxy else (f"proxy {height}" if height else "")
+    if q is not None and not q.basis and basis:
+        q.basis = basis                 # measured before this was recorded: taken to be today's picture
+        quality_mod.save(q, f)
+    if q is not None and (q.basis == basis or not basis):
+        return q
     if not src.info.has_video or not video.is_file():
         return quality_mod.empty()
     try:
         log.info("  %s: scoring picture quality", src.id)
         q = quality_mod.measure(video)
+        q.basis = basis
     except (RuntimeError, OSError) as e:
         log.warning("  %s: picture quality not measured (%s)", src.id, str(e).strip().splitlines()[-1][:120])
         return quality_mod.empty()

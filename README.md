@@ -78,7 +78,7 @@ the start of the timeline. `report.md` in the same folder lists anything to chec
 | | |
 |---|---|
 | `roughcut init <dir>` | create a workspace |
-| `roughcut doctor` | check ffmpeg, transcription, fonts, yt-dlp, skill |
+| `roughcut doctor` | what this workspace will really use: ffmpeg, encoders, Whisper model (downloaded or not), fillers, loudness, mic sync, fonts, skill |
 | `roughcut new <project> <folders…>` | create a project (clips ordered by capture time across cameras); run again to add footage |
 | `roughcut ingest <project>` | transcribe + analyse every clip (cached per file) |
 | `roughcut pack <project>` | `analysis/footage.md` + contact sheets |

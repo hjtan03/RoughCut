@@ -16,7 +16,7 @@ import logging
 import threading
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import audio as audio_mod
@@ -31,6 +31,10 @@ from .shots import Shot
 log = logging.getLogger("roughcut")
 
 ANALYSIS_VERSION = 4
+
+
+# A steady voiced stretch and a word may share this much (word times are loose) and still be two things.
+HUM_WORD_OVERLAP = 0.05
 
 
 @dataclass
@@ -75,6 +79,26 @@ class Analysis:
 
     def words_in(self, a: float, b: float) -> list[tr.Word]:
         return [w for w in self.words if w.end > a and w.start < b]
+
+    def words_under_hum(self, hs: float, he: float, fillers: set[str]) -> list[tr.Word]:
+        """The ordinary (non-filler) words a steady voiced stretch lies under."""
+        return [w for w in self.words if min(he, w.end) - max(hs, w.start) > HUM_WORD_OVERLAP
+                and tr.normalize(w.text) not in fillers]
+
+    def free_hums(self, fillers: set[str]) -> list[tuple[float, float]]:
+        """Steady voiced stretches no word accounts for: "ummm"s the recogniser left out. Not the
+        ones under an ordinary word (that is its vowel), and not the ones under or right next to a
+        transcribed "um" (that is the um, already a word). The one test for what footage.md marks
+        `~ filler?` and what the build cuts."""
+        free = []
+        for hs, he, _hz in self.hums:
+            if self.words_under_hum(hs, he, fillers):
+                continue
+            said = any(min(he, w.end + 0.3) - max(hs, w.start - 0.3) > HUM_WORD_OVERLAP
+                       and tr.normalize(w.text) in fillers for w in self.words)
+            if not said:
+                free.append((hs, he))
+        return free
 
     def to_dict(self) -> dict:
         return {
@@ -189,6 +213,11 @@ def stage_transcript(project: Project, src: Source, feat: audio_mod.AudioFeature
     s = project.workspace.settings
     cache = SourceCache(project, src)
     tjson = cache.p("transcript.json")
+    if not src.info.has_audio or not transcribe or s.transcriber == "none":
+        # Nothing will be transcribed, and the transcript is all a separate mic is used for so far:
+        # do not read and line up every audio file in the footage folder for nothing.
+        cached = _read_transcript(tjson) if not force else None
+        return (cached[0], None) if cached else (tr.Transcript(), None)
     want = _transcript_params(s, src)
     # An external mic's recording of this clip, if there is one and it is the cleaner of the two.
     link = micsync.link_source(project, src, feat, force)
@@ -198,12 +227,13 @@ def stage_transcript(project: Project, src: Source, feat: audio_mod.AudioFeature
     vad_speech = audio_mod.intervals(feat.vad, min_len_s=0.2, merge_gap_s=0.3)
     speech_seconds = sum(e - b for b, e in vad_speech)
     cached = _read_transcript(tjson) if not force else None
-    if not src.info.has_audio or not transcribe or s.transcriber == "none":
-        return (cached[0], None) if cached else (tr.Transcript(), None)
     if cached:
         transcript, made_with = cached
         recorded = old_params.get("transcript") == want
-        if recorded or made_with == want:
+        # What the transcript says it was made with decides. analysis.json only speaks for transcripts
+        # written before they carried that: it can be a run behind (see below), and then it would
+        # vouch for a transcript made with other settings by a run that stopped half way.
+        if made_with == want if made_with is not None else recorded:
             if transcript.refit < tr.REFIT_VERSION:
                 # Transcribed before word times were re-fitted to the audio: do that now, no re-transcription.
                 _refit(src, transcript, feat)
@@ -327,6 +357,9 @@ def measure_true_peak(src: Source) -> float | None:
 def finalize(project: Project, src: Source, feat: audio_mod.AudioFeatures, transcript: tr.Transcript,
              shots: list[Shot], params: dict) -> Analysis:
     speech = audio_mod.intervals(feat.vad, min_len_s=0.2, merge_gap_s=0.3)
+    # Shots kept from an earlier run may reach past a length that has since been read more exactly.
+    end = src.info.duration
+    shots = [replace(s, end=min(s.end, end)) for s in shots if s.start < end] or shots
     analysis = Analysis(
         duration=src.info.duration, transcript=transcript, speech=speech,
         loud=audio_mod.loud_events(feat, transcript.spans) if src.info.has_audio else [],
@@ -336,6 +369,24 @@ def finalize(project: Project, src: Source, feat: audio_mod.AudioFeatures, trans
     )
     cachefile.write_json(SourceCache(project, src).p("analysis.json"), analysis.to_dict())
     return analysis
+
+
+def up_to_date(project: Project, src: Source, old: dict) -> bool:
+    """True when the clip's analysis.json already says everything finalize() would work out again:
+    it has every measurement, it is for the clip's current length, and nothing it was put together
+    from (audio, transcript, shots) has been written since. Then a re-run has nothing to do for this
+    clip, and must not read its audio three more times to find that out."""
+    if not old or any(k not in old for k in ("hums", "speech_lufs", "true_peak")):
+        return False
+    if abs(float(old.get("duration", -1.0)) - src.info.duration) > 1e-6:
+        return False
+    cache = SourceCache(project, src)
+    try:
+        done = cache.p("analysis.json").stat().st_mtime_ns
+    except OSError:
+        return False
+    parts = [cache.p(n) for n in ("audio16k.wav", "audio.npz", "transcript.json", "shots.json", "picture.npz")]
+    return all(p.stat().st_mtime_ns <= done for p in parts if p.is_file())
 
 
 def ingest_source(project: Project, src: Source, *, force: bool = False, transcribe: bool = True,
@@ -397,14 +448,23 @@ def load_quality(project: Project, src: Source, force: bool = False) -> "quality
     cache = SourceCache(project, src)
     f = cache.p("quality.npz")
     q = None if force else (quality_mod.load(f) if f.is_file() else None)
-    if q is not None:
-        return q
     video = cache.proxy or Path(src.path)
+    # Sharpness depends on the size of the picture it is measured on, so scores from a 540p proxy and
+    # from a 360p one (or from the original) cannot be ranked against each other. Remember which
+    # picture was measured and measure again when that is no longer the one in use.
+    height = _proxy_height(cache) if cache.proxy else None
+    basis = "original" if not cache.proxy else (f"proxy {height}" if height else "")
+    if q is not None and not q.basis and basis:
+        q.basis = basis                 # measured before this was recorded: taken to be today's picture
+        quality_mod.save(q, f)
+    if q is not None and (q.basis == basis or not basis):
+        return q
     if not src.info.has_video or not video.is_file():
         return quality_mod.empty()
     try:
         log.info("  %s: scoring picture quality", src.id)
         q = quality_mod.measure(video)
+        q.basis = basis
     except (RuntimeError, OSError) as e:
         log.warning("  %s: picture quality not measured (%s)", src.id, str(e).strip().splitlines()[-1][:120])
         return quality_mod.empty()

@@ -99,7 +99,7 @@ def init(folder: Path) -> None:
 
 @main.command()
 def doctor() -> None:
-    """Check ffmpeg, transcription, fonts and optional tools."""
+    """Check what is installed and say what this workspace's settings will really use."""
     from .doctor import run_checks
     ok = run_checks(Workspace.find() if _has_ws() else None)
     if not ok:
@@ -187,6 +187,10 @@ def ingest(name: str, force: bool, no_transcribe: bool, no_proxy: bool) -> None:
     failed = do_ingest(proj, force=force, transcribe=not no_transcribe, proxy=not no_proxy, stats=stats)
     for sid, reason in failed.items():
         click.echo(f"skipped {sid} ({proj.source(sid).name}): {reason}")
+    done = stats.get("analysed", 0) + stats.get("cached", 0)
+    if failed and not done:
+        raise click.ClickException(f"None of the {len(failed)} clip(s) could be analysed (reasons above). "
+                                   "Nothing is ready to pack.")
     if failed:
         click.echo(f"{len(failed)} clip(s) could not be analysed and are left out; the rest are ready.")
     took = time.perf_counter() - t0
@@ -390,13 +394,17 @@ def where(name: str, time: str, version: str | None) -> None:
 
 @main.command()
 @click.argument("name")
-@click.option("--at", help="Comma-separated edit times in seconds instead of every cut.")
+@click.option("--at", help="These edit times instead of every cut, comma-separated: 47, 0:47 or a Resolve "
+                           "timecode, as `roughcut where` takes them. Written as qa/at_NN.jpg.")
+@click.option("--labels", is_flag=True, help="The middle of every label instead of every cut (qa/labels_NN.jpg).")
 @click.option("--version")
-def frames(name: str, at: str | None, version: str | None) -> None:
+def frames(name: str, at: str | None, labels: bool, version: str | None) -> None:
     """Contact sheets of the frames around every cut (from the preview), for checking by eye."""
     from .pipeline import cut_frames
-    times = [float(x) for x in at.split(",")] if at else None
-    for p in cut_frames(_proj(name), version, times):
+    if at and labels:
+        raise click.UsageError("use --at or --labels, not both")
+    times = [x.strip() for x in at.split(",") if x.strip()] if at else None
+    for p in cut_frames(_proj(name), version, times, labels=labels):
         click.echo(p)
 
 
@@ -425,6 +433,7 @@ def selftest(footage: tuple[Path, ...], from_project: str | None) -> None:
 def clean(everything: bool, show: bool) -> None:
     """Free disk space: preview/reel render caches (and with --all, unused analysis)."""
     import shutil
+    from . import micsync
     from .project import Project
     ws = _ws()
     if show:
@@ -446,7 +455,8 @@ def clean(everything: bool, show: bool) -> None:
         used = set()
         for d in ws.projects_dir.iterdir() if ws.projects_dir.is_dir() else []:
             if (d / "project.json").is_file():
-                used |= {s.key for s in Project.load(ws, d.name).sources}
+                proj = Project.load(ws, d.name)
+                used |= {s.key for s in proj.sources} | micsync.cache_names(proj)
         for d in ws.cache_dir.iterdir():
             if d.is_dir() and d.name not in ("preview_segments", "reel_segments") and d.name not in used:
                 rm(d)
@@ -464,7 +474,12 @@ def process(folder: Path, name: str | None, no_transcribe: bool) -> None:
     ws = _ws()
     pname = name or folder.resolve().name.replace(" ", "-").lower()
     proj = new_project(ws, pname, [folder])
-    do_ingest(proj, transcribe=not no_transcribe)
+    stats: dict = {}
+    failed = do_ingest(proj, transcribe=not no_transcribe, stats=stats)
+    for sid, reason in failed.items():
+        click.echo(f"skipped {sid} ({proj.source(sid).name}): {reason}")
+    if failed and not stats:
+        raise click.ClickException(f"None of the {len(failed)} clip(s) could be analysed (reasons above).")
     proj.plan_file.write_text(json.dumps(do_draft(proj), indent=1, ensure_ascii=False))
     outputs = do_build(proj)
     click.echo(f"done: {outputs['fcpxml']}")

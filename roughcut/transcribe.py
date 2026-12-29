@@ -435,13 +435,15 @@ def _unspaced(ch: str) -> bool:
 
 def join_words(texts) -> str:
     """Words as a line of text: a space between them, except inside Japanese / Chinese / Thai,
-    where the recogniser's pieces are parts of words and the script has no spaces."""
+    where the recogniser's pieces are parts of words and the script has no spaces, and inside a
+    number it wrote in two pieces ("20" ",000")."""
     out = ""
     for text in texts:
         text = text.strip()
         if not text:
             continue
-        if out and not (_unspaced(out[-1]) and _unspaced(text[0])):
+        number = out[-1:].isdigit() and len(text) > 1 and text[0] in ",." and text[1].isdigit()
+        if out and not number and not (_unspaced(out[-1]) and _unspaced(text[0])):
             out += " "
         out += text
     return out

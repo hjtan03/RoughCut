@@ -68,7 +68,7 @@ Styles: presets `place`, `day`, `title`, `note`, `caption`, `time`, `reaction`, 
 `font` (family name), `variation` ("Bold"), `size` (fraction of frame height), `color` (#RRGGBB or
 #RRGGBBAA), `pos` (center, top, bottom, left, right, top-left, top-right, bottom-left, bottom-right),
 `x`/`y` (0–1 centre position, overrides pos), `margin`, `shadow` (0–1), `stroke`, `stroke_color`,
-`bg` (pill colour), `pad`, `radius`, `case` (lower/upper/title), `align`, `line_spacing`,
+`bg` (pill colour), `pad`, `radius`, `case` (lower/upper/title, or none = as you typed it), `align`, `line_spacing`,
 `animation` (fade, type, pop, none), `fade` (s).
 Labels become transparent ProRes clips on V2+ in Resolve (editable, movable).
 

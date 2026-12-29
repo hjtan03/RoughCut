@@ -21,6 +21,10 @@ This file explains every signal in both. Times are always seconds in the source 
   transcript was made from. It changes the transcript only: **the timeline and preview still play the
   camera's audio.** If the user expects the mic's sound in Resolve, tell them it is not placed there yet.
 
+- **`## Said in more than one clip`** (only when there are any): lines of five words or more that come
+  back (nearly) the same in another clip, with every place as `clip second`. Compare the takes and use
+  one; the draft only compares takes inside one clip and would keep them all.
+
 ## footage.md, one section per clip
 
 Header line, in order: capture time (camera clock, UTC) · length · frame rate · size · share of
@@ -108,7 +112,8 @@ Read it top to bottom before telling the user the build is ready.
   removed pause or filler, or a camera cut). The last column: `1.12x` = punch-in, `+3.5 dB` = the
   loudness gain (plus your `volume_db`), `muted`, and `⚑ text` = your `review` note on that item.
   An item with `"tighten": false` is not marked; it simply has no rows under "Tightened".
-- **`## Labels`** (timecode, length, text, style) and **`## Markers`** (your `markers` as written, and
+- **`## Labels`** (timecode, length, text, style; `place (changed: size)` is a preset with your own
+  `size`) and **`## Markers`** (your `markers` as written, and
   every REVIEW marker with the `REVIEW:` prefix).
 
 - **`## Check these`**: things the build could not decide for you. Read every line. `fonts not

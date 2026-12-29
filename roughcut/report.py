@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from pathlib import Path
+from typing import Any
 
 from .build import Black, Timeline
 from .metrics import compare
@@ -145,6 +146,17 @@ def loudness_lines(tl: Timeline) -> list[str]:
     return L
 
 
+def _style_name(style: str | dict[str, Any]) -> str:
+    if isinstance(style, str):
+        return style
+    changed = ", ".join(k for k in style if k != "preset")
+    return (
+        f"{style['preset']} (changed: {changed})"
+        if style.get("preset") and changed
+        else style.get("preset", "own style")
+    )
+
+
 def write_report(
     project,
     tl: Timeline,
@@ -245,8 +257,10 @@ def write_report(
         L += [""] + [f"- {n}" for n in audio_notes(targets)] + [""]
 
     L += ["## Timeline", "", "| # | at | len | clip | source | why | |", "|---|---|---|---|---|---|---|"]
+    above = 0  # item number of the row above: only a later piece of the same item goes without its why
     for el in tl.elements:
         at = _tc(tl, el.tl_start)
+        same_item, above = el.item == above, el.item
         ln = f"{el.tl_dur / float(tl.rate):.1f}s"
         if isinstance(el, Black):
             L.append(f"| {el.item} | {at} | {ln} | — | black | {_cell(el.why)} | |")
@@ -258,7 +272,7 @@ def write_report(
             flags.append("muted" if el.volume_db <= -90 else f"{el.volume_db:+.1f} dB")
         if el.review:
             flags.append("⚑ " + _cell(el.review))
-        why = "" if el.jump else _cell(el.why)
+        why = "" if same_item else _cell(el.why)
         L.append(
             f"| {el.item} | {at} | {ln} | {el.clip} | {el.src_in:.2f}–{el.src_out:.2f} | {why} | {' · '.join(flags)} |"
         )
@@ -270,8 +284,7 @@ def write_report(
         L += (
             ["## Labels", ""]
             + [
-                f"- {_tc(tl, ov.tl_start)} ({ov.tl_dur / float(tl.rate):.1f}s) “{ov.text}” · "
-                f"{ov.style if isinstance(ov.style, str) else 'custom style'}"
+                f"- {_tc(tl, ov.tl_start)} ({ov.tl_dur / float(tl.rate):.1f}s) “{ov.text}” · {_style_name(ov.style)}"
                 for ov in tl.overlays
             ]
             + [""]

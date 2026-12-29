@@ -7,7 +7,8 @@ on:
 
 concurrency:
   group: tests-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer push replaces a pull request's run. On main every run finishes: it is the only macOS check.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   pytest:
@@ -16,11 +17,11 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      # Pull requests: Ubuntu on both Pythons and one macOS job. macOS runners are scarce, and a job
-      # that never gets one fails the check. Pushes to main run every combination.
+      # Pull requests: Ubuntu on both Pythons. macOS runners are scarce, and waiting for one held up
+      # every pull request. Pushes to main run every combination, macOS included.
       matrix:
         include: ${{ fromJSON(github.event_name == 'pull_request'
-          && '[{"os":"ubuntu-latest","python":"3.11"},{"os":"ubuntu-latest","python":"3.12"},{"os":"macos-latest","python":"3.12"}]'
+          && '[{"os":"ubuntu-latest","python":"3.11"},{"os":"ubuntu-latest","python":"3.12"}]'
           || '[{"os":"ubuntu-latest","python":"3.11"},{"os":"ubuntu-latest","python":"3.12"},{"os":"macos-latest","python":"3.11"},{"os":"macos-latest","python":"3.12"}]') }}
     env:
       # Apple's FCPXML 1.9 DTD, fetched from a pinned commit (it is not ours to vendor).

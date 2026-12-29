@@ -36,7 +36,7 @@ in Resolve and the report). Optional:
 
 | key | default | meaning |
 |---|---|---|
-| `tighten` | on if the range has speech | remove pauses ≥ `min_pause` and "um/uh" inside the range (also ones the transcript missed, shown as `~ filler?` in footage.md); dead air before the first / after the last word. Laughs and loud reactions are kept. Set `false` to keep a range exactly (a moment that needs its silence). |
+| `tighten` | on if the range has speech (a range without speech is never trimmed) | remove pauses ≥ `min_pause` and "um/uh" inside the range (also ones the transcript missed, shown as `~ filler?` in footage.md); dead air before the first / after the last word. Laughs and loud reactions are kept. Set `false` to keep a range exactly (a moment that needs its silence). |
 | `punch` | `"auto"` | `"auto"`: jump cuts inside talking alternate 100% / punch scale (taste `punch.scale`, default 1.12). A number (1.0–2.0) scales the whole item. `"none"`: never. |
 | `volume_db` | unchanged | a dB change, or `"mute"` (copyrighted music in the room, wind). Clips with talking are already levelled to the dialogue target automatically; a dB change here is added on top of that. |
 | `review` | | becomes a REVIEW marker: anything you're unsure about. |
@@ -72,10 +72,28 @@ Styles: presets `place`, `day`, `title`, `note`, `caption`, `time`, `reaction`, 
 `animation` (fade, type, pop, none), `fade` (s).
 Labels become transparent ProRes clips on V2+ in Resolve (editable, movable).
 
+| preset | where | size (of frame height) | look |
+|---|---|---|---|
+| `place` | bottom-left | 5% | serif italic, fades in |
+| `day` | centre | 11% | rounded, typed on |
+| `title` | centre | 9% | serif, fades in; keeps your capitals |
+| `note` | top-left | 6.5% | handwriting, pops in |
+| `caption` | bottom centre | 3.6% | small sans, fades in |
+| `time` | top-right | 7% | condensed, typed on |
+| `reaction` | centre | 10% | serif italic, pops in |
+
+Every preset except `title` shows the text in **lower case** (`"Nakameguro"` is drawn `nakameguro`);
+for a proper name the user wants capitalised use `{"preset": "place", "case": "title"}`. Labels may
+overlap in time; each is drawn at its own position, so two that share a position (`day`, `title` and
+`reaction` are all centred) sit on top of each other: stagger them or move one with `pos`. `place` is
+small on a QA sheet: zoom in before judging it.
+
 ## captions
 
 `"spoken"`: every spoken word (fillers dropped) as an .srt for Resolve's subtitle track, split into
-balanced lines (`captions.max_words`). `"none"`. Or a list of hand-written lines
+balanced lines (`captions.max_words`). The words are the transcript's, mistakes included (`20 ,000`),
+and there is no per-word correction: fix them in the .srt or in Resolve, and leave a `review` note.
+`"none"` (what the draft writes). Or a list of hand-written lines
 `[{"text": "we got lost again", "at": {...}, "dur": 2.0}]` (diary-style notes).
 
 ## markers / music
@@ -87,5 +105,7 @@ Music goes on its own audio track; ducking and the final mix happen in Resolve.
 
 ## other keys
 
-`title`, `notes` (free text), `rejected` (list of what you or the draft left out and why: ignored by
-the build, useful to the user), `storyboard`, `style` (free-form notes).
+`title`, `notes` (free text), `rejected` (list of what you or the draft left out and why, as
+`{"clip", "in", "out", "reason"}`: ignored by the build and not checked, useful to the user),
+`storyboard`, `style` (free-form notes, not read by the build). `timeline` may be left out: the frame
+rate then follows the footage and the size comes from `roughcut.toml` (1920x1080 unless changed).

@@ -1,6 +1,7 @@
 """High-level operations shared by the CLI and tests."""
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import os
@@ -132,14 +133,10 @@ def ingest(proj: Project, force: bool = False, transcribe: bool = True, proxy: b
     from concurrent.futures import ThreadPoolExecutor
     from . import transcribe as tr
     from .analyze import (SourceCache, _old_meta, finalize, load_quality, one_line, record_error, stage_audio,
-                          stage_picture, stage_transcript)
+                          stage_picture, stage_transcript, up_to_date)
 
-    if transcribe and proj.workspace.settings.transcriber != "none":
-        backend = tr.pick_backend(proj.workspace.settings)
-        if backend == "missing":
-            raise tr.TranscriberUnavailable(
-                "No transcription backend installed. On Apple Silicon: `pip install 'roughcut[mlx]'`; "
-                "otherwise `pip install 'roughcut[whisper]'`. Or run with --no-transcribe.")
+    if transcribe:
+        tr.check_backend(proj.workspace.settings)
     failed: dict[str, str] = {}
     refresh_changed(proj, failed)
     refresh_probes(proj)
@@ -175,12 +172,19 @@ def ingest(proj: Project, force: bool = False, transcribe: bool = True, proxy: b
                     params["transcript"] = tp
                 if pp is not None:
                     params["picture"] = pp
-                finalize(proj, src, feat, transcript, shots, params)
+                if not (tp is None and pp is None and up_to_date(proj, src, olds[src.id])):
+                    finalize(proj, src, feat, transcript, shots, params)
                 record_error(proj, src, None)
                 if stats is not None:
                     key = "cached" if tp is None and pp is None and olds[src.id] else "analysed"
                     stats[key] = stats.get(key, 0) + 1
+            except tr.TranscriberUnavailable:
+                raise                           # not this clip's fault, and the same for every clip after it
             except Exception as e:  # noqa: BLE001 - one bad clip must not take down the project
+                if isinstance(e, OSError) and e.errno == errno.ENOSPC:
+                    raise RuntimeError(f"The disk is full ({e.filename or proj.workspace.cache_dir}). Free some space "
+                                       f"(`roughcut clean --cache` shows what the cache holds) and run ingest again; "
+                                       "finished clips are kept.") from e
                 failed[src.id] = one_line(e)
                 record_error(proj, src, failed[src.id])
                 log.warning("  %s %s: skipped, could not be analysed (%s)", src.id, src.name, failed[src.id])
@@ -195,8 +199,7 @@ def check(proj: Project, plan_path: Path | None = None) -> tuple[Timeline, dict,
     """Build the timeline in memory (no files) and compute metrics vs taste."""
     ws = proj.workspace
     plan = Plan.load(plan_path or proj.plan_file)
-    settings = taste.apply_to_settings(ws, ws.settings)
-    b = Builder(proj, plan, settings=settings)
+    b = Builder(proj, plan, settings=taste.settings_for(proj))
     b.label_styles = taste.load(ws).get("label_styles", {})
     tl = b.build()
     old = stale_probes(proj)
@@ -238,6 +241,8 @@ def build(proj: Project, plan_path: Path | None = None, preview: bool | None = N
         log.info("rendering preview (%s)…", fmt_seconds(tl.duration))
         outputs["preview"] = deliver.render_preview(proj, tl, out / f"{slug}_preview.mp4", encoder=s.video_encoder)
     unused = deliver.unused_ranges(proj, tl)
+    for src, why in deliver.unusable_sources(proj):
+        log.warning("%s (%s) is in neither the edit nor the left-out reel: %s", src.id, src.name, why)
     if reel if reel is not None else s.cut_reel:
         log.info("rendering left-out reel…")
         outputs["reel"] = deliver.render_cut_reel(proj, tl, out / f"{slug}_left_out.mp4", encoder=s.video_encoder)
@@ -324,7 +329,7 @@ def where(proj: Project, when: str, version: str | None = None) -> str:
             for lb in near:
                 line += f"\n   label {lb['n']} on screen: “{lb['text']}”"
             return line
-    return f"{when} is past the end of the edit ({fmt_seconds(data['duration'])})"
+    raise ValueError(f"{when} is past the end of the edit ({fmt_seconds(data['duration'])})")
 
 
 def edit_frame(when: str, rate, total_frames: int) -> tuple[int, str]:
@@ -354,10 +359,13 @@ def edit_frame(when: str, rate, total_frames: int) -> tuple[int, str]:
     return frame, ""
 
 
-def cut_frames(proj: Project, version: str | None = None, at: list[float] | None = None,
-               width: int = 320) -> list[Path]:
-    """Contact sheets of the frames just before/after every cut (or given times), taken from the
-    preview, so cut points, flashes, labels and punch-ins can be checked by eye."""
+def cut_frames(proj: Project, version: str | None = None, at: list | None = None,
+               width: int = 320, labels: bool = False) -> list[Path]:
+    """Contact sheets taken from the preview, for checking by eye. By default the frames just
+    before/after every cut (`cuts_NN.jpg`). With `at`, those times (`at_NN.jpg`): seconds, or text
+    in any form `roughcut where` takes ("0:47", a Resolve timecode). With `labels`, the middle of
+    every label (`labels_NN.jpg`), which the cut sheets never show because a label starts after its
+    cut. Each kind replaces only its own earlier sheets."""
     out = proj.out_dir / version if version else latest_out(proj)
     previews = sorted(out.glob("*_preview.mp4"))
     if not previews:
@@ -367,9 +375,25 @@ def cut_frames(proj: Project, version: str | None = None, at: list[float] | None
     from fractions import Fraction
     fd = 1 / float(Fraction(data["fps"]))
     pairs: list[tuple[str, float]] = []
+    rate = Fraction(data["fps"])
+    total = round(data["duration"] * float(rate))
+    kind = "at" if at else ("labels" if labels else "cuts")
     if at:
-        for t in at:
+        for when in at:
+            if isinstance(when, str):
+                frame, _note = edit_frame(when, rate, total)
+                if not 0 <= frame < total:
+                    raise ValueError(f"{when} is past the end of the edit ({fmt_seconds(data['duration'])})")
+                t = frame / float(rate)
+            else:
+                t = float(when)
             pairs += [(f"{t:.2f}s", t)]
+    elif labels:
+        if not data.get("labels"):
+            raise ValueError("this edit has no labels")
+        for lb in data["labels"]:
+            text = lb["text"] if len(lb["text"]) <= 18 else lb["text"][:17] + "…"
+            pairs += [(f"label {lb['n']} {text}", min(lb["at"] + lb["dur"] / 2, data["duration"] - fd))]
     else:
         for prev, cur in zip(data["elements"], data["elements"][1:]):
             c = cur["at"]
@@ -380,7 +404,7 @@ def cut_frames(proj: Project, version: str | None = None, at: list[float] | None
     sheets = []
     qa = out / "qa"
     qa.mkdir(exist_ok=True)
-    for old in qa.glob("cuts_*.jpg"):
+    for old in qa.glob(f"{kind}_*.jpg"):
         old.unlink()
     per = cols * 5
     for k in range(0, len(frames), per):
@@ -393,7 +417,7 @@ def cut_frames(proj: Project, version: str | None = None, at: list[float] | None
             sheet.paste(img, (x, y))
             tc = frames_to_timecode(int(round(t / fd)), Fraction(data["fps"]))
             d.text((x + 2, y + th + 4), f"{tc} {label}", fill=(255, 220, 0), font=font)
-        p = qa / f"cuts_{k // per + 1:02d}.jpg"
+        p = qa / f"{kind}_{k // per + 1:02d}.jpg"
         sheet.save(p, quality=85)
         sheets.append(p)
     return sheets

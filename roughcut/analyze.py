@@ -133,7 +133,7 @@ class SourceCache:
 
     @property
     def proxy(self) -> Path | None:
-        p = self.p("proxy.mp4")
+        p = self.p(media.PROXY)
         return p if p.is_file() else None
 
 
@@ -331,7 +331,7 @@ def stage_picture(
     if proxy and (cache.proxy is None or force or _proxy_height(cache) not in (None, s.proxy_height)):
         log.info("  %s: making %dp proxy", src.id, s.proxy_height)
         with timed("proxies"):
-            media.make_proxy(Path(src.path), cache.p("proxy.mp4"), s.proxy_height, s.video_encoder)
+            media.make_proxy(Path(src.path), cache.p(media.PROXY), s.proxy_height, s.video_encoder)
         _note_proxy_height(cache, s.proxy_height)
     elif proxy and cache.proxy is not None and _proxy_height(cache) is None:
         # A proxy from before the height was recorded. Assume it was made with today's setting, so a

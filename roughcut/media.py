@@ -532,11 +532,25 @@ def h264_args(preference: str = "auto", quality: int = 24) -> list[str]:
     return ["-c:v", "libx264", "-preset", "veryfast", "-crf", str(quality), "-bf", "0", "-pix_fmt", "yuv420p"]
 
 
+PROXY = "proxy.mp4"  # the name of every proxy in the cache
+
+
 def hw_decode() -> list[str]:
-    """Hardware video decoding on macOS (VideoToolbox); falls back to software automatically."""
+    """Hardware video decoding on macOS (VideoToolbox); falls back to software automatically.
+
+    For camera files. A proxy is decoded faster without it: the Mac has one hardware decoder, and a
+    small picture spends its time waiting in line behind the 4K ones. The pictures are the same.
+
+    Four threads: ffmpeg otherwise takes one per core and each holds full-size frames, 1 GB for one
+    4K clip instead of 0.35 GB, for no gain in speed."""
     import platform
 
-    return ["-hwaccel", "videotoolbox"] if platform.system() == "Darwin" else []
+    return ["-hwaccel", "videotoolbox", "-threads", "4"] if platform.system() == "Darwin" else []
+
+
+def decode_args(path: Path) -> list[str]:
+    """How to decode this file for analysis: a camera file in hardware, one of our proxies in software."""
+    return [] if path.name == PROXY else hw_decode()
 
 
 def make_proxy(src: Path, dst: Path, height: int, encoder: str = "auto") -> Path:

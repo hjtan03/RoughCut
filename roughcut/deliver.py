@@ -86,10 +86,11 @@ def _workers(project) -> int:
 
 
 def _piece_encoder(encoder: str) -> str:
-    """The encoder for preview / reel pieces. Left on "auto", that is x264 in software: pieces are
-    small (540p and under) and many are made at once, which software does across every core, while a
-    hardware encoder takes them one at a time. (Measured on 150 clips: 78 s against 196 s.) A
-    specific `video_encoder` in roughcut.toml is respected."""
+    """The encoder for the preview and the reel. Left on "auto", that is x264 in software: the
+    picture is small (540p and under), which software spreads over every core, while a hardware
+    encoder takes one frame after another. (Measured: 150 clips in 78 s against 196 s; the labels
+    of a 5:50 preview in 2.6 s against 13.1 s.) A specific `video_encoder` in roughcut.toml is
+    respected."""
     return "libx264" if encoder == "auto" else encoder
 
 
@@ -249,7 +250,9 @@ def _composite(tl: Timeline, base: Path, out: Path, width: int, height: int, enc
             cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(current)]
             filters, last = [], "[0:v]"
             for j, ov in enumerate(chunk, start=1):
-                cmd += ["-itsoffset", f"{ov.tl_start / rate:.4f}", "-i", str(ov.file)]
+                # One thread each: left alone, every label's decoder starts one per core and holds that many
+                # full-size frames, 3 GB for 16 labels of which one is on screen.
+                cmd += ["-threads", "1", "-itsoffset", f"{ov.tl_start / rate:.4f}", "-i", str(ov.file)]
                 filters.append(f"[{j}:v]scale={width}:{height},format=yuva420p[o{j}]")
                 filters.append(f"{last}[o{j}]overlay=0:0:eof_action=pass:format=auto[v{j}]")
                 last = f"[v{j}]"
@@ -261,7 +264,7 @@ def _composite(tl: Timeline, base: Path, out: Path, width: int, height: int, enc
                 last,
                 "-map",
                 "0:a",
-                *h264_args(encoder, 22),
+                *h264_args(_piece_encoder(encoder), 22),
                 "-c:a",
                 "copy",
                 str(nxt),
@@ -430,9 +433,15 @@ def render_cut_reel(
 ) -> Path | None:
     """Everything left out, back to back. Each part shows `C003 · 12.4s–20.1s` at the top and the running
     source time at the bottom, so you can ask for any moment back by clip + time."""
+    segs = reel_segments(project, tl, height, encoder, max_total)
+    return join_reel(segs, out) if segs else None
+
+
+def reel_segments(
+    project, tl: Timeline, height: int = 360, encoder: str = "auto", max_total: float = 3600.0
+) -> list[Path]:
+    """The parts of the left-out reel, in order, rendered or taken from the cache."""
     ranges = unused_ranges(project, tl)
-    if not ranges:
-        return None
     seg_dir = project.workspace.cache_dir / "reel_segments"
     seg_dir.mkdir(parents=True, exist_ok=True)
     width = int(round(height * 16 / 9 / 2) * 2)
@@ -453,6 +462,13 @@ def render_cut_reel(
         segs.append(f)
         total += b - a
     render_segments(jobs, _workers(project))
+    return segs
+
+
+def join_reel(segs: list[Path], out: Path) -> Path:
+    """Put the parts together. The picture is copied; the hour of sound is encoded on one core, so
+    this can run beside other work. ("fast" is ffmpeg's quicker AAC search, for a file that is only
+    for listening back: 13 s against 20 s for an hour.)"""
     with tempfile.TemporaryDirectory(prefix="roughcut_reel_") as tmp:
         lst = Path(tmp) / "list.txt"
         lst.write_text("\n".join(concat_line(p) for p in segs))
@@ -473,6 +489,8 @@ def render_cut_reel(
                 "copy",
                 "-c:a",
                 "aac",
+                "-aac_coder",
+                "fast",
                 "-b:a",
                 "96k",
                 "-movflags",

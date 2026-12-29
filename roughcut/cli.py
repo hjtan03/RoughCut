@@ -99,7 +99,7 @@ def init(folder: Path) -> None:
 
 @main.command()
 def doctor() -> None:
-    """Check ffmpeg, transcription, fonts and optional tools."""
+    """Check what is installed and say what this workspace's settings will really use."""
     from .doctor import run_checks
     ok = run_checks(Workspace.find() if _has_ws() else None)
     if not ok:

@@ -11,13 +11,14 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from . import deliver, fcpxml, media, overlays, report, taste
+from . import cachefile, deliver, fcpxml, media, overlays, report, taste
 from .build import Builder, Timeline
 from .config import Workspace
 from .fonts import add_font_dirs, load_font
 from .metrics import timeline_metrics
 from .plan import Plan
 from .project import Project, Source, next_id, sort_key
+from .safety import own_folder, plain_name
 from .timebase import fmt_seconds, frames_to_timecode, parse_time
 from .transcribe import join_words
 
@@ -42,7 +43,8 @@ def new_project(ws: Workspace, name: str, footage: list[Path], order: str = "cap
 
 def add_sources(proj: Project) -> list[Source]:
     """(Re)scan the project's footage folders; new files get new ids, existing ids never change."""
-    files = media.discover([Path(p) for p in proj.footage])
+    ws = proj.workspace
+    files = media.discover([Path(p) for p in proj.footage], skip=[ws.projects_dir, ws.taste_dir, ws.cache_dir])
     # Known by what the path points at, not by how it is spelled: a project made before paths were
     # canonical may hold `Footage/A.MP4` for what is now found as `footage/a.mp4`.
     known = {s.path for s in proj.sources} | {media.file_identity(s.path) for s in proj.sources}
@@ -246,8 +248,12 @@ def build(
     if not plan_path.is_file():
         raise FileNotFoundError(f"No plan at {plan_path}. Write one, or run `roughcut draft {proj.name}`.")
     tl, metrics, eff = check(proj, plan_path)
-    out = proj.out_dir / (version or _next_version(proj))
-    out.mkdir(parents=True, exist_ok=True)
+    out = proj.out_dir / plain_name(version or _next_version(proj), "version")
+    if (out / "timeline.json").exists():  # the last file a build writes: a build that failed can be retried
+        raise ValueError(
+            f"{out.name} is already built, and builds are never overwritten: leave out --version, or pick another name"
+        )
+    own_folder(out)
     shutil.copy2(plan_path, out / "plan.json")
     tdata = taste.load(ws)
     styles = tdata.get("label_styles", {})
@@ -346,14 +352,14 @@ def _next_version(proj: Project) -> str:
 
 
 def _latest(proj: Project, out: Path) -> None:
-    (proj.out_dir / "LATEST").write_text(out.name + "\n")
+    cachefile.write_text(proj.out_dir / "LATEST", out.name + "\n")
 
 
 def latest_out(proj: Project) -> Path:
     f = proj.out_dir / "LATEST"
     if not f.is_file():
         raise FileNotFoundError(f"No build yet for {proj.name}. Run `roughcut build {proj.name}`.")
-    return proj.out_dir / f.read_text().strip()
+    return proj.out_dir / plain_name(f.read_text().strip(), "the version in out/LATEST")
 
 
 def _slug(title: str) -> str:
@@ -367,7 +373,7 @@ def _slug(title: str) -> str:
 
 def where(proj: Project, when: str, version: str | None = None) -> str:
     """Map a time in the built edit (as you see it in Resolve or the preview) back to the plan and source."""
-    out = proj.out_dir / version if version else latest_out(proj)
+    out = proj.out_dir / plain_name(version, "version") if version else latest_out(proj)
     data = json.loads((out / "timeline.json").read_text())
     from fractions import Fraction
 
@@ -430,7 +436,7 @@ def cut_frames(
     in any form `roughcut where` takes ("0:47", a Resolve timecode). With `labels`, the middle of
     every label (`labels_NN.jpg`), which the cut sheets never show because a label starts after its
     cut. Each kind replaces only its own earlier sheets."""
-    out = proj.out_dir / version if version else latest_out(proj)
+    out = proj.out_dir / plain_name(version, "version") if version else latest_out(proj)
     previews = sorted(out.glob("*_preview.mp4"))
     if not previews:
         raise FileNotFoundError(f"{out.name} has no preview. Rebuild with --preview.")
@@ -468,7 +474,7 @@ def cut_frames(
     cols = 6
     sheets = []
     qa = out / "qa"
-    qa.mkdir(exist_ok=True)
+    own_folder(qa)
     for old in qa.glob(f"{kind}_*.jpg"):
         old.unlink()
     per = cols * 5

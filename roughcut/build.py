@@ -851,7 +851,14 @@ class Builder:
         return first.tl_start + timebase.seconds_to_frames(at.offset, tl.rate)
 
     def _overlays(self, tl: Timeline) -> None:
+        from .overlays import resolve_style
+
         for lb in self.plan.labels:
+            try:
+                resolve_style(lb.style, self.label_styles)
+            except ValueError as e:
+                tl.errors.append(f"labels[{lb.number}]: {e}")
+                continue
             f = self.resolve(tl, lb.at, f"labels[{lb.number}]")
             if f is None:
                 continue
@@ -870,11 +877,7 @@ class Builder:
         from .overlays import resolve_style
 
         def pos(ov: OverlayCue) -> Any:
-            try:
-                return resolve_style(ov.style, self.label_styles)["pos"]
-            except ValueError as e:
-                tl.errors.append(f"labels[{ov.number}]: {e}")
-                return None
+            return resolve_style(ov.style, self.label_styles)["pos"]
 
         cues = sorted(tl.overlays, key=lambda o: o.tl_start)
         for i, a in enumerate(cues):

@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sys
 from pathlib import Path
 
 import click
 
-from . import __version__
+from . import __version__, cachefile
 from .config import Workspace, WorkspaceNotFound
 
 log = logging.getLogger("roughcut")
@@ -136,11 +137,18 @@ def skill_install(dest: Path, copy: bool) -> None:
     src = Path(__file__).parent / "skill_data" / "roughcut"
     dest = dest.expanduser() / "roughcut"
     dest.parent.mkdir(parents=True, exist_ok=True)
-    if dest.is_symlink() or dest.exists():
-        if dest.is_symlink() or dest.is_file():
-            dest.unlink()
-        else:
-            shutil.rmtree(dest)
+    if dest.is_symlink():
+        dest.unlink()
+    elif dest.exists():
+        # Only an earlier copy of the skill is replaced. `--dest ~/code` must not delete a git clone
+        # that happens to be called RoughCut (and on a Mac, `roughcut` is the same name).
+        ours = {p.name for p in src.iterdir()} | {".DS_Store"}
+        if not (dest / "SKILL.md").is_file() or {p.name for p in dest.iterdir()} - ours:
+            raise click.ClickException(
+                f"{dest} already exists and is not an installed skill, so it was left alone. "
+                "Move it, or give another --dest (default: ~/.claude/skills)."
+            )
+        shutil.rmtree(dest)
     if copy:
         shutil.copytree(src, dest)
     else:
@@ -516,20 +524,22 @@ def clean(everything: bool, show: bool) -> None:
 
     def rm(p: Path) -> None:
         nonlocal freed
-        if p.is_dir():
+        if p.is_dir() and not p.is_symlink():
             freed += sum(f.stat().st_size for f in p.rglob("*") if f.is_file())
             shutil.rmtree(p)
 
+    if everything:
+        # What clips are in use must be known before anything goes: an unreadable project stops here.
+        projects = [Project.read(ws, f) for f in ws.project_files()]
     rm(ws.cache_dir / "preview_segments")
     rm(ws.cache_dir / "reel_segments")
     if everything:
         used = set()
-        for d in ws.projects_dir.iterdir() if ws.projects_dir.is_dir() else []:
-            if (d / "project.json").is_file():
-                proj = Project.load(ws, d.name)
-                used |= {s.key for s in proj.sources} | micsync.cache_names(proj)
-        for d in ws.cache_dir.iterdir():
-            if d.is_dir() and d.name not in ("preview_segments", "reel_segments") and d.name not in used:
+        for proj in projects:
+            used |= {s.key for s in proj.sources} | micsync.cache_names(proj)
+        for d in ws.cache_dir.iterdir() if ws.cache_dir.is_dir() else []:
+            # Only folders named the way RoughCut names them: .cache may be a link to a shared disk.
+            if re.fullmatch(r"(mic-)?[0-9a-f]{16}", d.name) and d.name not in used:
                 rm(d)
     click.echo(f"freed {freed / 1e9:.2f} GB")
 
@@ -538,7 +548,8 @@ def clean(everything: bool, show: bool) -> None:
 @click.argument("folder", type=click.Path(exists=True, path_type=Path))
 @click.option("--name", default=None, help="Project name (default: folder name).")
 @click.option("--no-transcribe", is_flag=True)
-def process(folder: Path, name: str | None, no_transcribe: bool) -> None:
+@click.option("--force", is_flag=True, help="Replace the project's plan.json if it already has one.")
+def process(folder: Path, name: str | None, no_transcribe: bool, force: bool) -> None:
     """One shot, no AI: new + ingest + draft + build. Run inside a workspace."""
     from .draft import draft as do_draft
     from .pipeline import build as do_build
@@ -547,6 +558,12 @@ def process(folder: Path, name: str | None, no_transcribe: bool) -> None:
 
     ws = _ws()
     pname = name or folder.resolve().name.replace(" ", "-").lower()
+    plan_file = ws.project_dir(pname) / "plan.json"
+    if plan_file.exists() and not force:
+        raise click.ClickException(
+            f"project {pname} already has a plan.json, which this would replace. Run `roughcut build {pname}` "
+            "to build it, or add --force to draft a new one."
+        )
     proj = new_project(ws, pname, [folder])
     stats: dict = {}
     failed = do_ingest(proj, transcribe=not no_transcribe, stats=stats)
@@ -554,7 +571,7 @@ def process(folder: Path, name: str | None, no_transcribe: bool) -> None:
         click.echo(f"skipped {sid} ({proj.source(sid).name}): {reason}")
     if failed and not stats:
         raise click.ClickException(f"None of the {len(failed)} clip(s) could be analysed (reasons above).")
-    proj.plan_file.write_text(json.dumps(do_draft(proj), indent=1, ensure_ascii=False))
+    cachefile.write_text(proj.plan_file, json.dumps(do_draft(proj), indent=1, ensure_ascii=False))
     outputs = do_build(proj)
     click.echo(f"done: {outputs['fcpxml']}")
 
@@ -605,12 +622,9 @@ def style_rm(slug: str) -> None:
     """Remove a reference."""
     import shutil
 
-    from .style import refs_dir
+    from .style import ref_dir
 
-    d = refs_dir(_ws()) / slug
-    if not d.is_dir():
-        raise click.ClickException(f"no reference {slug}")
-    shutil.rmtree(d)
+    shutil.rmtree(ref_dir(_ws(), slug))
     click.echo(f"removed {slug}; run `roughcut style build` to update the profile")
 
 
@@ -619,11 +633,9 @@ def style_rm(slug: str) -> None:
 @click.argument("weight", type=float)
 def style_weight(slug: str, weight: float) -> None:
     """Change how much a reference counts in the blend."""
-    from .style import refs_dir
+    from .style import ref_dir
 
-    f = refs_dir(_ws()) / slug / "meta.json"
-    if not f.is_file():
-        raise click.ClickException(f"no reference {slug}")
+    f = ref_dir(_ws(), slug) / "meta.json"
     meta = json.loads(f.read_text())
     meta["weight"] = weight
     f.write_text(json.dumps(meta, indent=1))

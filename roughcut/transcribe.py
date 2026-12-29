@@ -251,7 +251,14 @@ def _sidecar(video: Path) -> Transcript:
     p = sidecar_path(video)
     if not p.is_file():
         return Transcript(backend="sidecar")
-    t = Transcript.from_dict(json.loads(p.read_text()))
+    try:
+        t = Transcript.from_dict(json.loads(p.read_text()))
+        assert all(isinstance(w.text, str) for w in t.words)
+    except (OSError, ValueError, TypeError, IndexError, KeyError, AttributeError, AssertionError) as e:
+        raise ValueError(
+            f"{p.name} is not a transcript RoughCut can read ({type(e).__name__}: {e}). It needs "
+            '{"words": [[start, end, "text"], ...]} with times in seconds'
+        ) from e
     t.backend = "sidecar"
     if not t.segments and t.words:
         t.segments = _segments_by_gap(t.words, 0.8)

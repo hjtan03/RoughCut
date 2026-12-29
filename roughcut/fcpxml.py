@@ -15,6 +15,8 @@ frame grid, and every clip start on its own source frame grid.
 
 from __future__ import annotations
 
+import os
+import re
 import xml.etree.ElementTree as ET
 from fractions import Fraction
 from pathlib import Path
@@ -46,6 +48,10 @@ def _format_name(w: int, h: int, rate: Fraction) -> str | None:
         Fraction(60): "60",
     }.get(rate)
     return f"FFVideoFormat{base}{code}" if code else None
+
+
+# What XML 1.0 has no way to write, not even escaped: control characters, half surrogate pairs.
+_NOT_XML = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
 
 
 class _Resources:
@@ -286,10 +292,18 @@ def write(tl: Timeline, path: Path, event_name: str = "RoughCut") -> Path:
             local = local0 + (mk.tl_frame - el.tl_start) * fd
             ET.SubElement(node, "marker", {"start": fcp_time(local), "duration": fcp_time(fd), "value": mk.note[:250]})
 
+    for xml in root.iter():
+        for key, value in xml.attrib.items():
+            xml.set(key, _NOT_XML.sub("", value))
     ET.indent(root, space="  ")
     body = ET.tostring(root, encoding="unicode")
-    path.write_text('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE fcpxml>\n' + body + "\n", encoding="utf-8")
-    verify(path, tl)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.part")
+    try:
+        tmp.write_text('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE fcpxml>\n' + body + "\n", encoding="utf-8")
+        verify(tmp, tl)
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
     return path
 
 

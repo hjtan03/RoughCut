@@ -13,11 +13,13 @@ analysis cache. Footage can live anywhere; projects point at it.
 
 from __future__ import annotations
 
+import os
 import sys
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
 
+from .safety import plain_name
 from .timebase import parse_rate
 
 if sys.version_info >= (3, 11):
@@ -57,9 +59,10 @@ DISFLUENCY_PROMPT = "Umm, so, uh, I was like, hmm... okay, um, let's go. Uh, yea
 
 # Values a number may take: (lowest, highest), None = no limit on that side. Only what would crash,
 # divide by zero or mean nothing is shut out; these are not recommendations.
+MIN_SIZE, MAX_SIZE = 16, 16384  # a side of the timeline, in pixels
 LIMITS: dict[str, tuple[float | None, float | None]] = {
-    "timeline_width": (16, 16384),
-    "timeline_height": (16, 16384),
+    "timeline_width": (MIN_SIZE, MAX_SIZE),
+    "timeline_height": (MIN_SIZE, MAX_SIZE),
     "min_pause": (0.05, None),
     "pause_keep": (0, None),
     "lead_in": (0, None),
@@ -309,7 +312,16 @@ class Workspace:
         return self.root / ".cache"
 
     def project_dir(self, name: str) -> Path:
-        return self.projects_dir / name
+        return self.projects_dir / plain_name(name, "project name")
+
+    def project_files(self) -> list[Path]:
+        """Every project.json under projects/, at any depth (names with a slash were allowed once)."""
+        found = []
+        for dirpath, dirnames, files in os.walk(self.projects_dir):
+            if "project.json" in files:
+                found.append(Path(dirpath, "project.json"))
+                dirnames.clear()
+        return sorted(found)
 
     @classmethod
     def find(cls, start: Path | None = None) -> Workspace:

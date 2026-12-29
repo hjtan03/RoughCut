@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -13,6 +14,25 @@ import click
 
 from . import __version__
 from .config import Settings, Workspace
+
+YTDLP_SAFE = "2026.6.9"  # CVE-2026-50023
+
+
+def ytdlp_version() -> str | None:
+    """The version `style add` would run, or None if there is none."""
+    from .style import _ytdlp
+
+    try:
+        out = subprocess.run(
+            [*_ytdlp(), "--version"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=20
+        )
+    except (RuntimeError, OSError, subprocess.TimeoutExpired):
+        return None
+    return out.stdout.strip() or None
+
+
+def _date(version: str) -> tuple[int, ...]:
+    return tuple(int(n) for n in re.findall(r"\d+", version)[:3])
 
 
 def _line(ok: bool | None, what: str, detail: str = "") -> None:
@@ -96,7 +116,9 @@ def run_checks(ws: Workspace | None) -> bool:
     for tool in ("ffmpeg", "ffprobe"):
         path = shutil.which(tool)
         if path:
-            ver = subprocess.run([tool, "-version"], capture_output=True, text=True).stdout.split("\n")[0]
+            ver = subprocess.run(
+                [tool, "-version"], capture_output=True, text=True, stdin=subprocess.DEVNULL
+            ).stdout.split("\n")[0]
             _line(True, tool, ver[:60])
         else:
             _line(False, tool, "missing: brew install ffmpeg")
@@ -124,7 +146,9 @@ def run_checks(ws: Workspace | None) -> bool:
                 f"proxies: {proxy} · preview and left-out reel: {pieces} "
                 f'(video_encoder = "{settings.video_encoder}")' + (f". {warn}" if warn else ""),
             )
-        filters = subprocess.run(["ffmpeg", "-hide_banner", "-filters"], capture_output=True, text=True).stdout
+        filters = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-filters"], capture_output=True, text=True, stdin=subprocess.DEVNULL
+        ).stdout
         if not settings.normalize_loudness:
             _line(None, "dialogue loudness", "off (normalize_loudness = false): clips keep their recorded level")
         elif " ebur128 " in filters:
@@ -211,19 +235,16 @@ def run_checks(ws: Workspace | None) -> bool:
         _line(True, "opencv (punch-in detection in references)")
     except ImportError:
         _line(None, "opencv", "optional: pip install opencv-python-headless")
-    ytdlp = shutil.which("yt-dlp")
-    if not ytdlp:
-        try:
-            import yt_dlp  # noqa: F401
-
-            ytdlp = "python module"
-        except ImportError:
-            pass
-    _line(
-        bool(ytdlp) or None,
-        "yt-dlp (style references from YouTube links)",
-        "" if ytdlp else "optional: brew install yt-dlp",
-    )
+    ytdlp = ytdlp_version()
+    if ytdlp and _date(ytdlp) < _date(YTDLP_SAFE):
+        note = f"update it: before {YTDLP_SAFE} a web page could make it write files of its choosing"
+        _line(None, f"yt-dlp {ytdlp} (style references from YouTube links)", note)
+    else:
+        _line(
+            bool(ytdlp) or None,
+            f"yt-dlp{f' {ytdlp}' if ytdlp else ''} (style references from YouTube links)",
+            "" if ytdlp else "optional: brew install yt-dlp",
+        )
 
     from .fonts import emoji_font_path, find_font
     from .overlays import PRESETS

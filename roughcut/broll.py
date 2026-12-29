@@ -12,6 +12,7 @@ from . import media, quality
 from .analyze import Analysis, SourceCache, load_analysis, load_quality
 from .fonts import load_font
 from .project import Project, Source
+from .safety import own_file
 from .shots import Shot
 from .taste import settings_for
 from .transcribe import Word
@@ -138,5 +139,5 @@ def picks_sheet(project: Project, count: int = 10) -> tuple[Path, list[Candidate
             sheet.paste(im, (x + (tw - im.width) // 2, y + 44 + (th - im.height) // 2))
     path = project.analysis_dir / "broll_picks.jpg"
     path.parent.mkdir(parents=True, exist_ok=True)
-    sheet.save(path, quality=85)
+    sheet.save(own_file(path), quality=85)
     return path, top, bottom

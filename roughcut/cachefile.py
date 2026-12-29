@@ -45,6 +45,18 @@ def read_json(path: Path) -> Any | None:
         return None
 
 
+def load_object(path: Path, fix: str) -> dict[str, Any]:
+    """A JSON file a person or a program may have edited. Unreadable or not an object: ValueError
+    naming the file and what to do (`fix`)."""
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError) as e:
+        raise ValueError(f"{path} cannot be read ({e}). {fix}") from e
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} is not what RoughCut writes there. {fix}")
+    return data
+
+
 def write_npz(path: Path, **arrays) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = _tmp(path)

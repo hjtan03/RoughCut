@@ -14,6 +14,7 @@ returns to the previous picture within 3 frames is a camera flash, not a cut.
 from __future__ import annotations
 
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -65,10 +66,14 @@ def decode_stats(path: Path, rate: Fraction, max_fps: float = 60.0) -> PictureSt
         rate = Fraction(max_fps).limit_denominator(1001)
     fps = float(rate)
     vf = f"fps={rate.numerator}/{rate.denominator},scale={W}:{H}:flags=area,format=rgb24"
+    # A file, not a pipe: a damaged clip can produce more messages than a pipe holds, and ffmpeg then
+    # waits forever for somebody to read them.
+    errors = tempfile.TemporaryFile()
     proc = subprocess.Popen(
         ["ffmpeg", "-v", "error", *hw_decode(), "-i", str(path), "-map", "0:v:0", "-vf", vf, "-f", "rawvideo", "-"],
         stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        stderr=errors,
+        stdin=subprocess.DEVNULL,
     )
     frame_bytes = W * H * 3
     chunk = 2048
@@ -111,8 +116,10 @@ def decode_stats(path: Path, rate: Fraction, max_fps: float = 60.0) -> PictureSt
         gskip.append(np.stack([gdist(2), gdist(3), gdist(4)], axis=1))
         tail = ext[-4:]
         gtail = gext[-4:]
-    err = proc.stderr.read().decode(errors="replace") if proc.stderr else ""
     proc.wait()
+    errors.seek(0)
+    err = errors.read().decode(errors="replace")
+    errors.close()
     if proc.returncode != 0 and not luma:
         raise RuntimeError(f"ffmpeg could not decode {path.name}: {err.strip()[-300:]}")
 

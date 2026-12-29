@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TypeGuard, overload
 
+from .config import MAX_SIZE, MIN_SIZE
+
 SCHEMA = "roughcut.plan/1"
 
 
@@ -317,8 +319,8 @@ class Plan:
         size = {}
         for key in ("width", "height"):
             v = tl.get(key)
-            if v is not None and not (_is_number(v) and v == int(v) and v > 0):
-                errs.append(f"timeline.{key}: a whole number of pixels")
+            if v is not None and not (_is_number(v) and v == int(v) and MIN_SIZE <= v <= MAX_SIZE):
+                errs.append(f"timeline.{key}: a whole number of pixels from {MIN_SIZE} to {MAX_SIZE}")
                 v = None
             size[key] = int(v) if v is not None else None
         title = _text(d, "title", "plan", errs) or "RoughCut"
@@ -372,7 +374,7 @@ def _text(obj: dict[str, Any], key: str, where: str, errs: list[str]) -> str:
     if v is None:
         return ""
     if isinstance(v, str):
-        return v
+        return v.encode("utf-8", "replace").decode()  # JSON can hold half a surrogate pair; no file can
     if _is_number(v):
         return str(v)
     errs.append(f"{where}.{key}: must be text")

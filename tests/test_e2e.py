@@ -167,6 +167,32 @@ def test_where_and_frames(built):
     assert "cuts_01.jpg" in out["frames"]
 
 
+def test_frames_at_takes_the_times_where_takes_and_keeps_the_cut_sheets(built):
+    """`--at 0:02` was "could not convert string to float", and any `--at` run deleted every
+    cuts_NN.jpg sheet and reused the name for its own."""
+    ws, _ = built
+    qa = ws / "projects" / "trip" / "out" / "v1" / "qa"
+    cuts = sorted(p.name for p in qa.glob("cuts_*.jpg"))
+    assert cuts
+    cwd = os.getcwd()
+    os.chdir(ws)
+    try:
+        run = lambda *a: CliRunner().invoke(main, list(a))            # noqa: E731
+        res = run("frames", "trip", "--at", "0:02, 3.5,00:00:04:00")
+        assert res.exit_code == 0 and "at_01.jpg" in res.output, res.output
+        assert sorted(p.name for p in qa.glob("cuts_*.jpg")) == cuts and (qa / "at_01.jpg").is_file()
+        res = run("frames", "trip", "--labels")
+        assert res.exit_code == 0 and (qa / "labels_01.jpg").is_file(), res.output
+        assert sorted(p.name for p in qa.glob("cuts_*.jpg")) == cuts and (qa / "at_01.jpg").is_file()
+        res = run("frames", "trip", "--at", "soon")
+        assert res.exit_code == 1 and "Traceback" not in res.output and "soon" in res.output
+        for cmd in (("frames", "trip", "--at", "59:00"), ("where", "trip", "59:00")):
+            res = run(*cmd)
+            assert res.exit_code == 1 and "past the end of the edit" in res.output, res.output
+    finally:
+        os.chdir(cwd)
+
+
 def test_report(built):
     ws, out = built
     rep = (ws / "projects" / "trip" / "out" / "v1" / "report.md").read_text()

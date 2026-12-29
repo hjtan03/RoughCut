@@ -26,7 +26,8 @@ from pathlib import Path
 import numpy as np
 
 from . import audio as audio_mod
-from . import media, shots as shots_mod
+from . import media
+from . import shots as shots_mod
 from .config import Workspace
 from .fonts import load_font
 from .metrics import METRICS, ShotList, shot_metrics
@@ -118,15 +119,16 @@ def _ytdlp() -> list[str]:
     if shutil.which("yt-dlp"):
         return ["yt-dlp"]
     try:
-        import yt_dlp  # noqa: F401
         import sys
+
+        import yt_dlp  # noqa: F401
 
         return [sys.executable, "-m", "yt_dlp"]
     except ImportError:
         raise RuntimeError(
             "yt-dlp is needed to analyse YouTube links: `brew install yt-dlp` or `pip install yt-dlp`. "
             "You can also pass a downloaded video file instead of a link."
-        )
+        ) from None
 
 
 def _ytdlp_info(url: str) -> dict:
@@ -183,13 +185,16 @@ def analyze_reference(d: Path) -> dict:
     log.info("  checking %d cuts for punch-ins", len(cuts))
     punches = _punch_ins(video, shot_list)
     picture = [s for s in shot_list if s.luma >= 14]  # black beats are counted separately
-    m = shot_metrics(
-        ShotList(
-            [s.duration for s in picture],
-            [s.start for s in picture],
-            [p for p, _ in punches if p > 1.0],
-            len(blacks),
-            info.duration,
+    m: dict[str, float | None] = {}
+    m.update(
+        shot_metrics(
+            ShotList(
+                [s.duration for s in picture],
+                [s.start for s in picture],
+                [p for p, _ in punches if p > 1.0],
+                len(blacks),
+                info.duration,
+            )
         )
     )
     if punches:  # a punch-out (0.87x) is the same zoom step seen from the other side
@@ -201,7 +206,7 @@ def analyze_reference(d: Path) -> dict:
         if not wav.is_file():
             media.extract_audio(video, wav)
         feat = audio_mod.analyze_wav(wav)
-        m["audio.integrated_lufs"] = _lufs(video)
+        m["audio.integrated_lufs"] = _lufs(video)  # None when ffmpeg gives no reading
         speech_mask = feat.vad.copy()
         subs = _subtitle_spans(d)
         if subs:
@@ -251,7 +256,7 @@ def _punch_ins(video: Path, shot_list) -> list[tuple[float, float]]:
         log.warning("opencv not installed; skipping punch-in detection")
         return []
     out = []
-    orb = cv2.ORB_create(800)
+    orb = cv2.ORB.create(800)
     matcher = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=True)
     pairs = []
     for a, b in zip(shot_list, shot_list[1:]):
@@ -269,8 +274,8 @@ def _punch_ins(video: Path, shot_list) -> list[tuple[float, float]]:
         matches = matcher.match(da, db)
         if len(matches) < 30:
             continue
-        src = np.float32([ka[m.queryIdx].pt for m in matches])
-        dst = np.float32([kb[m.trainIdx].pt for m in matches])
+        src = np.array([ka[m.queryIdx].pt for m in matches], dtype=np.float32)
+        dst = np.array([kb[m.trainIdx].pt for m in matches], dtype=np.float32)
         M, inliers = cv2.estimateAffinePartial2D(src, dst, method=cv2.RANSAC, ransacReprojThreshold=4.0)
         if M is None or inliers is None:
             continue

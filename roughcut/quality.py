@@ -21,6 +21,7 @@ more edges than sky), so treat cross-shot ranking as a guide, not a verdict.
 from __future__ import annotations
 
 import subprocess
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -105,7 +106,8 @@ def measure(path: Path) -> Quality:
         bad.append(float(np.count_nonzero((frame >= CLIPPED) | (frame <= CRUSHED))) / size)
         small = cv2.resize(frame, (MW, MH), interpolation=cv2.INTER_AREA).astype(np.float32)
         if prev is None:
-            move, resp = (0.0, 0.0), 0.0
+            move: Sequence[float] = (0.0, 0.0)
+            resp = 0.0
         else:
             move, resp = cv2.phaseCorrelate(prev, small, window)
         prev = small
@@ -116,7 +118,10 @@ def measure(path: Path) -> Quality:
     proc.wait()
     if proc.returncode != 0 and not sharp:
         raise RuntimeError(f"ffmpeg could not decode {path.name}: {err.strip()[-300:]}")
-    arr = lambda v: np.asarray(v, np.float32)
+
+    def arr(v: list[float]) -> np.ndarray:
+        return np.asarray(v, np.float32)
+
     return Quality(FPS, arr(sharp), arr(bad), arr(dx), arr(dy), arr(sure))
 
 

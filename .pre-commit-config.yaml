@@ -1,0 +1,17 @@
+# The same checks as the "lint and types" job in .github/workflows/tests.yml.
+# Set up once: pip install pre-commit && pre-commit install
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.8
+    hooks:
+      - id: ruff-check
+      - id: ruff-format
+  # mypy runs from your environment, because it needs RoughCut's own dependencies (numpy, Pillow, ...).
+  - repo: local
+    hooks:
+      - id: mypy
+        name: mypy
+        entry: mypy
+        language: system
+        types: [python]
+        pass_filenames: false

@@ -119,7 +119,9 @@ def test_ingest_refits_new_and_already_cached_transcripts(tmp_path, monkeypatch)
     import os
     import shutil
     import subprocess
+
     from click.testing import CliRunner
+
     from roughcut import analyze
     from roughcut.cli import main
 

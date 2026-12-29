@@ -222,12 +222,12 @@ class Settings:
     font_dirs: list[str] = field(default_factory=list)
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "Settings":
+    def from_dict(cls, data: dict[str, Any]) -> Settings:
         valid = {f.name for f in fields(cls)}
         unknown = sorted(set(data) - valid)
         if unknown:
             raise ValueError(f"Unknown setting(s) in {CONFIG_NAME}: {', '.join(unknown)}")
-        kinds = {f.name: f.type for f in fields(cls)}
+        kinds = {f.name: str(f.type) for f in fields(cls)}
         clean: dict[str, Any] = {}
         problems: list[str] = []
         for name, value in data.items():
@@ -240,7 +240,7 @@ class Settings:
             raise ValueError(f"{CONFIG_NAME}: " + "; ".join(problems))
         return cls(**clean)
 
-    def merged(self, overrides: dict[str, Any]) -> "Settings":
+    def merged(self, overrides: dict[str, Any]) -> Settings:
         return replace(self, **{k: v for k, v in overrides.items() if v is not None})
 
 
@@ -312,7 +312,7 @@ class Workspace:
         return self.projects_dir / name
 
     @classmethod
-    def find(cls, start: Path | None = None) -> "Workspace":
+    def find(cls, start: Path | None = None) -> Workspace:
         here = (start or Path.cwd()).resolve()
         for candidate in (here, *here.parents):
             cfg = candidate / CONFIG_NAME
@@ -324,7 +324,7 @@ class Workspace:
         )
 
     @classmethod
-    def load(cls, root: Path) -> "Workspace":
+    def load(cls, root: Path) -> Workspace:
         cfg = root / CONFIG_NAME
         data: dict[str, Any] = {}
         if cfg.is_file():
@@ -341,7 +341,7 @@ class Workspace:
         return cls(root=root.resolve(), settings=Settings.from_dict(data))
 
     @classmethod
-    def init(cls, root: Path) -> "Workspace":
+    def init(cls, root: Path) -> Workspace:
         root.mkdir(parents=True, exist_ok=True)
         cfg = root / CONFIG_NAME
         if not cfg.exists():

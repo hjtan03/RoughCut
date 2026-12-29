@@ -16,15 +16,17 @@ import json
 import logging
 import threading
 import time
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Any
 
 from . import audio as audio_mod
-from . import cachefile
-from . import loudness
+from . import cachefile, loudness, media
 from . import quality as quality_mod
-from . import media, shots as shots_mod, transcribe as tr
+from . import shots as shots_mod
+from . import transcribe as tr
 from .config import Settings
 from .project import Project, Source
 from .shots import Shot
@@ -49,7 +51,7 @@ class Analysis:
     hums: list[tuple[float, float, float]] = field(default_factory=list)  # steady voiced stretches (start, end, Hz)
     speech_lufs: float | None = None  # BS.1770 integrated loudness of the talking; None = no speech to measure
     true_peak: float | None = None  # dBTP of the whole clip's audio; None = unknown or silent
-    params: dict = field(default_factory=dict)
+    params: dict[str, Any] = field(default_factory=dict)
 
     @property
     def words(self) -> list[tr.Word]:
@@ -106,7 +108,7 @@ class Analysis:
                 free.append((hs, he))
         return free
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "version": ANALYSIS_VERSION,
             "duration": self.duration,
@@ -161,11 +163,11 @@ def analysis_error(project: Project, src: Source) -> str | None:
     return f.read_text().strip() if f.is_file() else None
 
 
-def _transcript_params(s: Settings, src: Source | None = None) -> dict:
+def _transcript_params(s: Settings, src: Source | None = None) -> dict[str, Any]:
     """What a cached transcript depends on. For sidecar transcripts that includes the sidecar file
     itself (size and modified time, or None when there is none): one added or edited after the
     first ingest must be read on the next."""
-    params = {
+    params: dict[str, Any] = {
         "transcriber": tr.pick_backend(s),
         "model": s.whisper_model,
         "lang": s.whisper_language,
@@ -187,7 +189,7 @@ _stage_lock = threading.Lock()
 
 
 @contextmanager
-def timed(stage: str):
+def timed(stage: str) -> Iterator[None]:
     t0 = time.perf_counter()
     try:
         yield
@@ -196,7 +198,7 @@ def timed(stage: str):
             STAGE_SECONDS[stage] = STAGE_SECONDS.get(stage, 0.0) + time.perf_counter() - t0
 
 
-def _old_meta(cache: "SourceCache", force: bool) -> dict:
+def _old_meta(cache: SourceCache, force: bool) -> dict[str, Any]:
     old = cachefile.read_json(cache.p("analysis.json")) if not force else None
     return old if isinstance(old, dict) and old.get("version") == ANALYSIS_VERSION else {}
 
@@ -226,10 +228,10 @@ def stage_transcript(
     project: Project,
     src: Source,
     feat: audio_mod.AudioFeatures,
-    old_params: dict,
+    old_params: dict[str, Any],
     force: bool = False,
     transcribe: bool = True,
-) -> tuple[tr.Transcript, dict | None]:
+) -> tuple[tr.Transcript, dict[str, Any] | None]:
     """Returns the transcript and the params to record (None = nothing new computed)."""
     from . import micsync
 
@@ -294,7 +296,7 @@ def _refit(src: Source, transcript: tr.Transcript, feat: audio_mod.AudioFeatures
         )
 
 
-def _proxy_height(cache: "SourceCache") -> int | None:
+def _proxy_height(cache: SourceCache) -> int | None:
     """The height the cached proxy was made at, or None if that was never recorded (a proxy from
     before this was tracked: it is not made again on a guess, that is the slowest picture step)."""
     try:
@@ -303,14 +305,14 @@ def _proxy_height(cache: "SourceCache") -> int | None:
         return None
 
 
-def _note_proxy_height(cache: "SourceCache", height: int) -> None:
+def _note_proxy_height(cache: SourceCache, height: int) -> None:
     note = cache.p("proxy.json")
     tmp = note.with_suffix(".part")
     tmp.write_text(json.dumps({"height": height}))
     tmp.replace(note)
 
 
-def _read_transcript(tjson: Path) -> tuple[tr.Transcript, dict | None] | None:
+def _read_transcript(tjson: Path) -> tuple[tr.Transcript, dict[str, Any] | None] | None:
     """(transcript, the params it was made with if recorded), or None if missing or damaged."""
     d = cachefile.read_json(tjson)
     if not isinstance(d, dict):
@@ -322,8 +324,8 @@ def _read_transcript(tjson: Path) -> tuple[tr.Transcript, dict | None] | None:
 
 
 def stage_picture(
-    project: Project, src: Source, old: dict, force: bool = False, proxy: bool = True
-) -> tuple[list[Shot], dict | None]:
+    project: Project, src: Source, old: dict[str, Any], force: bool = False, proxy: bool = True
+) -> tuple[list[Shot], dict[str, Any] | None]:
     s = project.workspace.settings
     cache = SourceCache(project, src)
     info = src.info
@@ -393,7 +395,7 @@ def finalize(
     feat: audio_mod.AudioFeatures,
     transcript: tr.Transcript,
     shots: list[Shot],
-    params: dict,
+    params: dict[str, Any],
 ) -> Analysis:
     speech = audio_mod.intervals(feat.vad, min_len_s=0.2, merge_gap_s=0.3)
     # Shots kept from an earlier run may reach past a length that has since been read more exactly.
@@ -415,7 +417,7 @@ def finalize(
     return analysis
 
 
-def up_to_date(project: Project, src: Source, old: dict) -> bool:
+def up_to_date(project: Project, src: Source, old: dict[str, Any]) -> bool:
     """True when the clip's analysis.json already says everything finalize() would work out again:
     it has every measurement, it is for the clip's current length, and nothing it was put together
     from (audio, transcript, shots) has been written since. Then a re-run has nothing to do for this
@@ -497,7 +499,7 @@ def load_analysis(project: Project, src: Source) -> Analysis:
     )
 
 
-def load_quality(project: Project, src: Source, force: bool = False) -> "quality_mod.Quality":
+def load_quality(project: Project, src: Source, force: bool = False) -> quality_mod.Quality:
     """Per-frame picture quality for a source, measured once and cached (see quality.py). Empty when
     the file has no picture or cannot be decoded: scoring is an extra, never a reason to stop."""
     cache = SourceCache(project, src)

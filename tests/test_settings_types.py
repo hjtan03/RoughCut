@@ -117,6 +117,7 @@ def test_values_that_cannot_work_are_named(data, says):
 
 def test_every_default_and_every_limit_name_is_valid():
     from dataclasses import fields
+
     from roughcut.config import CHOICES, LIMITS
 
     names = {f.name for f in fields(Settings)}

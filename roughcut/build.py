@@ -17,18 +17,18 @@ from __future__ import annotations
 
 import logging
 import math
-from collections import Counter
+from collections import defaultdict
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
+from typing import Any
 
-from . import timebase
+from . import loudness, timebase
 from .analyze import HUM_WORD_OVERLAP, Analysis, analysis_error, load_analysis, load_audio
 from .audio import AudioFeatures
 from .config import Settings
 from .media import MediaInfo, probe
 from .plan import Anchor, BlackItem, ClipItem, Plan
-from . import loudness
 from .project import Project, Source
 from .transcribe import Word, join_words, normalize
 
@@ -86,7 +86,7 @@ Element = Piece | Black
 class OverlayCue:
     number: int
     text: str
-    style: str | dict
+    style: str | dict[str, Any]
     tl_start: int
     tl_dur: int
     chapter: bool = False
@@ -227,7 +227,7 @@ class Builder:
         self._analysis: dict[str, Analysis] = {}
         self._audio: dict[str, AudioFeatures] = {}
         self.fillers = {normalize(f) for f in self.s.fillers}
-        self.label_styles: dict = {}
+        self.label_styles: dict[str, Any] = {}
 
     def analysis(self, src: Source) -> Analysis:
         if src.id not in self._analysis:
@@ -318,7 +318,7 @@ class Builder:
             if r is None:
                 raise BuildError([f"timeline fps {want!r} is not a frame rate"])
             return timebase.snap_rate(r)
-        weights: Counter = Counter()
+        weights: defaultdict[str, float] = defaultdict(float)
         for it in self.plan.items:
             if isinstance(it, ClipItem):
                 try:
@@ -326,8 +326,9 @@ class Builder:
                 except KeyError:
                     pass
         if not weights:
-            weights.update(s.info.rate for s in self.p.sources)
-        return Fraction(weights.most_common(1)[0][0]) if weights else Fraction(30)
+            for src in self.p.sources:
+                weights[src.info.rate] += 1
+        return Fraction(max(weights, key=lambda rate: weights[rate])) if weights else Fraction(30)
 
     # ------------------------------------------------------------------
     def _clip_pieces(self, it: ClipItem, src: Source) -> list[Piece]:
@@ -393,7 +394,7 @@ class Builder:
                     a.speech_lufs, s.loudness_target, s.loudness_max_gain, a.true_peak, s.loudness_peak_ceiling
                 )
                 self.tl.gains[src.id] = ClipGain(src.id, a.speech_lufs, g, limit, a.true_peak)
-                if limit:
+                if limit and a.speech_lufs is not None:  # nothing limits a clip nobody talks in
                     why = (
                         f"the {s.loudness_max_gain:g} dB gain limit"
                         if limit == "gain"
@@ -822,12 +823,13 @@ class Builder:
                 tl.errors.append(f"{what}: timeline time {at.tl:.2f}s is past the end ({tl.duration:.2f}s)")
                 return None
             return f
-        if at.clip is not None:
+        if at.clip is not None and at.t is not None:
+            want = at.t
             cands = [p for p in tl.pieces if p.clip == at.clip and (at.item is None or p.item == at.item)]
-            hit = next((p for p in cands if p.src_in - 1e-3 <= at.t < p.src_out), None)
+            hit = next((p for p in cands if p.src_in - 1e-3 <= want < p.src_out), None)
             if hit is None:
                 # Inside a removed pause? Snap forward to the next kept frame of the same item.
-                later = [p for p in cands if p.src_in > at.t and p.src_in - at.t <= 1.5]
+                later = [p for p in cands if p.src_in > want and p.src_in - want <= 1.5]
                 if later:
                     hit = min(later, key=lambda p: p.src_in)
                     t = hit.src_in
@@ -836,7 +838,7 @@ class Builder:
                     tl.errors.append(f"{what}: {at.describe()} is not in the edit (kept ranges of {at.clip}: {used})")
                     return None
             else:
-                t = at.t
+                t = want
             return (
                 hit.tl_start
                 + min(hit.tl_dur - 1, timebase.seconds_to_frames(t - hit.src_in, tl.rate))
@@ -867,7 +869,7 @@ class Builder:
     def _check_label_overlap(self, tl: Timeline) -> None:
         from .overlays import resolve_style
 
-        def pos(ov):
+        def pos(ov: OverlayCue) -> Any:
             try:
                 return resolve_style(ov.style, self.label_styles)["pos"]
             except ValueError as e:
@@ -903,9 +905,9 @@ class Builder:
                         )
                     )
         for mk in self.plan.markers:
-            f = self.resolve(tl, mk.at, f"markers[{mk.number}]")
-            if f is not None:
-                tl.markers.append(MarkerCue(min(f, tl.total_frames - 1), mk.note, "note"))
+            frame = self.resolve(tl, mk.at, f"markers[{mk.number}]")
+            if frame is not None:
+                tl.markers.append(MarkerCue(min(frame, tl.total_frames - 1), mk.note, "note"))
         tl.markers.sort(key=lambda m: m.tl_frame)
 
     def _captions(self, tl: Timeline) -> None:

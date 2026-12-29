@@ -139,7 +139,7 @@ def effective(ws: Workspace) -> dict:
     """Targets from references, overridden by keyed rules (newest wins)."""
     prof = profile(ws)
     targets: dict[str, Any] = dict(prof.get("targets", {}))
-    origin = {k: "references" for k in targets}
+    origin = dict.fromkeys(targets, "references")
     for r in active_rules(load(ws)):
         if r.get("key"):
             targets[r["key"]] = r["value"]

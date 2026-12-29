@@ -173,19 +173,20 @@ def write_report(
             L.append(f"- `{p.name}` — {names.get(k, k)}")
     L.append("")
 
+    fcp, srt = outputs.get("fcpxml"), outputs.get("srt")
     L += [
         "## Import into DaVinci Resolve",
         "",
-        f"1. **File → Import → Timeline…** and pick `{outputs['fcpxml'].name if outputs.get('fcpxml') else 'timeline.fcpxml'}`.",
+        f"1. **File → Import → Timeline…** and pick `{fcp.name if fcp else 'timeline.fcpxml'}`.",
         "   Keep *Automatically import source clips into media pool* ticked. If Resolve asks, set the timeline",
         f"   frame rate to {float(tl.rate):.3f} fps.",
         "2. Clips link to your original files (full quality, nothing re-encoded). Labels sit on V2 as normal",
         "   clips you can move, trim or delete; music (if any) is on its own audio track.",
         "3. Yellow-flag notes from the plan are clip markers (open the Markers index to jump between them).",
     ]
-    if outputs.get("srt"):
+    if srt:
         L += [
-            f"4. Captions: **File → Import → Subtitle…**, pick `{outputs['srt'].name}`, drag it onto the timeline at",
+            f"4. Captions: **File → Import → Subtitle…**, pick `{srt.name}`, drag it onto the timeline at",
             "   the very start. Restyle on the subtitle track (free version included).",
         ]
     L += [

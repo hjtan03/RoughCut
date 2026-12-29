@@ -96,7 +96,7 @@ class MediaInfo:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, d: dict) -> "MediaInfo":
+    def from_dict(cls, d: dict) -> MediaInfo:
         known = {f.name for f in fields(cls)}
         return cls(**{k: v for k, v in d.items() if k in known})
 
@@ -152,7 +152,7 @@ def probe(path: Path, need_video: bool = False) -> MediaInfo:
     try:
         size = path.stat().st_size
     except OSError as e:
-        raise ProbeError(f"{path.name}: {e.strerror or e}")
+        raise ProbeError(f"{path.name}: {e.strerror or e}") from e
     if size == 0:
         raise ProbeError(f"{path.name}: empty file (0 bytes)")
     proc = subprocess.run(
@@ -165,7 +165,7 @@ def probe(path: Path, need_video: bool = False) -> MediaInfo:
     try:
         data = json.loads(proc.stdout)
     except json.JSONDecodeError:
-        raise ProbeError(f"{path.name}: ffprobe gave no readable description of it")
+        raise ProbeError(f"{path.name}: ffprobe gave no readable description of it") from None
 
     fmt = data.get("format", {})
     streams = data.get("streams", [])
@@ -568,8 +568,9 @@ def make_proxy(src: Path, dst: Path, height: int, encoder: str = "auto") -> Path
 
 def grab_frames(src: Path, times: list[float], width: int) -> list:
     """Grab one frame per timestamp (accurate seek), scaled to `width`."""
-    from PIL import Image
     import io
+
+    from PIL import Image
 
     images = []
     for t in times:

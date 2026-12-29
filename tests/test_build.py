@@ -2,7 +2,7 @@ from fractions import Fraction
 
 import pytest
 
-from roughcut.build import Black, BuildError, Piece, chunk_captions
+from roughcut.build import Black, BuildError, chunk_captions
 from roughcut.plan import PlanError
 
 from .conftest import words_from

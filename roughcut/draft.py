@@ -14,7 +14,6 @@ from dataclasses import dataclass
 
 from rapidfuzz import fuzz
 
-from .taste import settings_for
 from .analyze import Analysis, analysis_error, load_analysis
 from .broll import candidates
 from .config import Settings
@@ -22,6 +21,7 @@ from .pack import utterances
 from .plan import SCHEMA
 from .project import Project
 from .scenes import scene_of, scenes_for
+from .taste import settings_for
 from .transcribe import Word, join_words, normalize
 
 

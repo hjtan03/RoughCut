@@ -245,6 +245,7 @@ def test_sizes_read_naturally(n, text):
 
 def test_pieces_are_rendered_several_at_a_time(tmp_path):
     import threading
+
     from roughcut import deliver
 
     together = threading.Barrier(3, timeout=10)  # passes only if three jobs are running at once
@@ -295,6 +296,7 @@ def test_worker_counts_and_piece_encoder(fake):
 
 def test_a_second_build_renders_no_piece_again_and_a_changed_plan_only_the_changed_ones(ws, monkeypatch):
     import json
+
     from roughcut import deliver
 
     assert rc(ws, "ingest", "p").exit_code == 0

@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
@@ -155,7 +156,13 @@ def scene_section(project: Project, all_scenes: list) -> list[str]:
 
 
 def clip_section(
-    src: Source, a: Analysis, sheets: list[str], broll: list[str] = (), scene: str = "", mic: str = "", settings=None
+    src: Source,
+    a: Analysis,
+    sheets: list[str],
+    broll: Sequence[str] = (),
+    scene: str = "",
+    mic: str = "",
+    settings=None,
 ) -> list[str]:
     info = src.info
     when = ""

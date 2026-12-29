@@ -41,7 +41,7 @@ class Shot:
         return [round(self.start, 3), round(self.end, 3), round(self.luma, 1), round(self.motion, 2)]
 
     @classmethod
-    def from_list(cls, v: list) -> "Shot":
+    def from_list(cls, v: list) -> Shot:
         return cls(float(v[0]), float(v[1]), float(v[2]), float(v[3]))
 
 
@@ -115,7 +115,10 @@ def decode_stats(path: Path, rate: Fraction, max_fps: float = 60.0) -> PictureSt
     proc.wait()
     if proc.returncode != 0 and not luma:
         raise RuntimeError(f"ffmpeg could not decode {path.name}: {err.strip()[-300:]}")
-    cat = lambda xs: np.concatenate(xs).astype(np.float32) if xs else np.zeros(0, np.float32)
+
+    def cat(xs: list[np.ndarray]) -> np.ndarray:
+        return np.concatenate(xs).astype(np.float32) if xs else np.zeros(0, np.float32)
+
     sk = np.concatenate(skip).astype(np.float32) if skip else np.zeros((0, 3), np.float32)
     gsk = np.concatenate(gskip).astype(np.float32) if gskip else np.zeros((0, 3), np.float32)
     return PictureStats(fps=fps, luma=cat(luma), diff=cat(diff), hist=cat(hist), skip=sk, gskip=gsk)

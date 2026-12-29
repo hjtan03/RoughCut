@@ -8,12 +8,12 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from .taste import settings_for
 from . import media, quality
 from .analyze import Analysis, SourceCache, load_analysis, load_quality
 from .fonts import load_font
 from .project import Project, Source
 from .shots import Shot
+from .taste import settings_for
 from .transcribe import Word
 
 
@@ -29,6 +29,12 @@ class Candidate:
     @property
     def length(self) -> float:
         return self.end - self.start
+
+    @property
+    def pick(self) -> quality.Score:
+        """`best`, where it is known to be there (only scored candidates are ranked)."""
+        assert self.best is not None
+        return self.best
 
     def line(self) -> str:
         if self.best is None:
@@ -94,7 +100,7 @@ def picks_sheet(project: Project, count: int = 10) -> tuple[Path, list[Candidate
             f"Project {project.name} has no b-roll candidates: every shot has speech over it, "
             "is very dark, or is shorter than broll_min."
         )
-    scored.sort(key=lambda c: (-c.best.total, c.clip, c.start))
+    scored.sort(key=lambda c: (-c.pick.total, c.clip, c.start))
     top = scored[:count]
     bottom = [c for c in scored[::-1][:count] if c not in top]
     tw, th = 300, 169
@@ -104,7 +110,7 @@ def picks_sheet(project: Project, count: int = 10) -> tuple[Path, list[Candidate
     def frames(c: Candidate):
         src = project.source(c.clip)
         video = SourceCache(project, src).proxy or Path(src.path)
-        b = c.best
+        b = c.pick
         imgs = media.grab_frames(video, [b.start + 0.05, (b.start + b.end) / 2, b.end - 0.1], tw)
         for im in imgs:
             im.thumbnail((tw, th))
@@ -121,12 +127,12 @@ def picks_sheet(project: Project, count: int = 10) -> tuple[Path, list[Candidate
         colour = (120, 220, 120) if kind == "BEST" else (240, 130, 110)
         draw.text(
             (8, y),
-            f"{kind} #{rank} of {len(scored)}   {c.clip} {c.best.start:.1f}–{c.best.end:.1f}s   "
+            f"{kind} #{rank} of {len(scored)}   {c.clip} {c.pick.start:.1f}–{c.pick.end:.1f}s   "
             f"(free {c.start:.1f}–{c.end:.1f}s)",
             fill=colour,
             font=font,
         )
-        draw.text((8, y + 23), c.best.text(), fill=(215, 215, 215), font=small)
+        draw.text((8, y + 23), c.pick.text(), fill=(215, 215, 215), font=small)
         for j, im in enumerate(imgs):
             x = 6 + j * (tw + 6)
             sheet.paste(im, (x + (tw - im.width) // 2, y + 44 + (th - im.height) // 2))

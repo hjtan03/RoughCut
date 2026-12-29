@@ -32,9 +32,9 @@ from urllib.parse import unquote, urlparse
 
 from . import __version__
 from .build import Builder, BuildError, Timeline
-from .taste import settings_for
 from .plan import Plan
 from .project import Project, Source
+from .taste import settings_for
 
 TOLERANCE_FRAMES = 3
 KINDS = ("filler", "dead", "cut", "keep")
@@ -89,7 +89,7 @@ def _t(text: str | None) -> Fraction:
     try:
         return Fraction(text)
     except (ValueError, ZeroDivisionError):
-        raise LabelsError(f"not a time: {text!r}")
+        raise LabelsError(f"not a time: {text!r}") from None
 
 
 def kind_of(*texts: str | None) -> str | None:
@@ -109,7 +109,7 @@ def _asset_file(asset: ET.Element) -> str:
     src = asset.get("src") or ""
     if not src:
         rep = asset.find("media-rep")
-        src = rep.get("src") if rep is not None else ""
+        src = (rep.get("src") if rep is not None else None) or ""
     if not src:
         return ""
     u = urlparse(src)
@@ -145,22 +145,22 @@ def read_labels(path: Path, project: Project) -> Labels:
     try:
         data = Path(path).read_bytes()
     except OSError as e:
-        raise LabelsError(f"{path}: cannot be read ({e.strerror or e})")
+        raise LabelsError(f"{path}: cannot be read ({e.strerror or e})") from e
     try:
         root = ET.fromstring(data)
     except ET.ParseError as e:
-        raise LabelsError(f"{Path(path).name} is not an FCPXML file ({e})")
+        raise LabelsError(f"{Path(path).name} is not an FCPXML file ({e})") from e
     if root.tag != "fcpxml":
         raise LabelsError(
             f"{Path(path).name} is not an FCPXML file (it starts with <{root.tag}>). "
             "In Resolve: File > Export > Timeline, format FCPXML."
         )
     out = Labels(sha=hashlib.sha1(data).hexdigest()[:16])
-    assets = {a.get("id"): a for a in root.iter("asset")}
+    assets = {a.get("id", ""): a for a in root.iter("asset")}
     sources: dict[str, Source | None] = {}
 
     def source_for(ref: str | None) -> Source | None:
-        if ref not in assets:
+        if ref is None or ref not in assets:
             return None
         if ref not in sources:
             a = assets[ref]
@@ -177,12 +177,12 @@ def read_labels(path: Path, project: Project) -> Labels:
 
     def media_of(el: ET.Element) -> tuple[str, Fraction, Fraction] | None:
         """(asset id, child offset, child start) for the media an element plays."""
-        if el.get("ref") in assets:
-            return el.get("ref"), _t(el.get("start")), _t(el.get("start"))
+        if (ref := el.get("ref", "")) in assets:
+            return ref, _t(el.get("start")), _t(el.get("start"))
         if el.tag == "clip":
             for child in el:
-                if child.tag in ("video", "audio", "asset-clip") and child.get("ref") in assets:
-                    return child.get("ref"), _t(child.get("offset")), _t(child.get("start"))
+                if child.tag in ("video", "audio", "asset-clip") and (ref := child.get("ref", "")) in assets:
+                    return ref, _t(child.get("offset")), _t(child.get("start"))
         return None
 
     def walk(el: ET.Element, to_timeline) -> None:
@@ -228,7 +228,7 @@ def read_labels(path: Path, project: Project) -> Labels:
         if kind is None:
             out.ignored.append((name or note or "(unnamed)").strip())
             continue
-        if ref is None:
+        if ref is None or asset_time is None:
             # A marker on a gap or on the timeline: it labels the media under it (lowest lane first).
             under = sorted((s for s in spans if s[0] <= at < s[1]), key=lambda s: (abs(s[2]), s[0]))
             if not under:
@@ -351,14 +351,14 @@ def score(project: Project, labels: Labels, tl: Timeline) -> Result:
                     )
                 )
             else:  # keep
-                hit = next((r for r in removed if r.start < lab.end + tol and r.end > lab.start - tol), None)
+                bad = next((r for r in removed if r.start < lab.end + tol and r.end > lab.start - tol), None)
                 res.labels.append(
                     (
                         lab,
-                        hit is None,
+                        bad is None,
                         "untouched"
-                        if hit is None
-                        else f"BAD CUT: {hit.start:.2f}–{hit.end:.2f}s removed ({hit.reason})",
+                        if bad is None
+                        else f"BAD CUT: {bad.start:.2f}–{bad.end:.2f}s removed ({bad.reason})",
                     )
                 )
         for r in removed:
@@ -403,17 +403,17 @@ def score(project: Project, labels: Labels, tl: Timeline) -> Result:
         }
     hit, total = labelled("cut")
     clips_with_cut_labels = {lab.clip for lab in labels.labels if lab.kind == "cut"}
-    edges = [e for e in res.edges if e[0] in clips_with_cut_labels]
+    made = [e for e in res.edges if e[0] in clips_with_cut_labels]
     m["cuts"] = {
         "labelled": total,
         "found": hit,
         "recall": _ratio(hit, total),
-        "made": len(edges),
-        "right": sum(e[2] for e in edges),
-        "precision": _ratio(sum(e[2] for e in edges), len(edges)) if total else None,
+        "made": len(made),
+        "right": sum(e[2] for e in made),
+        "precision": _ratio(sum(e[2] for e in made), len(made)) if total else None,
     }
-    ok, total = labelled("keep")
-    m["bad_cuts"] = {"labelled": total, "bad": total - ok}
+    kept, total = labelled("keep")
+    m["bad_cuts"] = {"labelled": total, "bad": total - kept}
     res.metrics = m
     return res
 
@@ -517,7 +517,9 @@ def run(project: Project, labels_path: Path, accept: bool = False) -> dict:
             base = json.loads(base_file.read_text())
         except (OSError, json.JSONDecodeError):
             base = None
-    status, worse, better = "first", [], []
+    status = "first"
+    worse: list[str] = []
+    better: list[str] = []
     if base is not None:
         if base.get("labels_sha") != labels.sha:
             status = "labels-changed"

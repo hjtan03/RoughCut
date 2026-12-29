@@ -8,14 +8,15 @@ import json
 import logging
 import os
 import tempfile
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
-from typing import Callable
 
 from .analyze import SourceCache
 from .build import Black, Piece, Timeline
 from .media import concat_line, h264_args, run
+from .project import Source
 from .timebase import fmt_seconds
 
 log = logging.getLogger("roughcut")
@@ -45,7 +46,7 @@ def write_srt(tl: Timeline, path: Path, case: str | None = None) -> Path | None:
 
 def write_chapters(tl: Timeline, path: Path) -> Path | None:
     """YouTube chapters from labels marked "chapter": true. YouTube needs 0:00 first and >= 10 s apart."""
-    chapters = sorted(((ov.tl_start / float(tl.rate), ov.text) for ov in tl.overlays if ov.chapter))
+    chapters = sorted((ov.tl_start / float(tl.rate), ov.text) for ov in tl.overlays if ov.chapter)
     if not chapters:
         return None
     if chapters[0][0] < 10:
@@ -94,7 +95,11 @@ def _piece_encoder(encoder: str) -> str:
 
 def _ffmpeg_job(cmd: list[str]) -> Callable[[Path], None]:
     """A job that runs `cmd` with the output file appended."""
-    return lambda out: run([*cmd, str(out)])
+
+    def job(out: Path) -> None:
+        run([*cmd, str(out)])
+
+    return job
 
 
 def render_segments(jobs: dict[Path, Callable[[Path], None]], workers: int) -> None:
@@ -284,7 +289,7 @@ def _composite(tl: Timeline, base: Path, out: Path, width: int, height: int, enc
 # ---------------------------------------------------------------- cut reel
 
 
-def unusable_sources(project) -> list[tuple[object, str]]:
+def unusable_sources(project) -> list[tuple[Source, str]]:
     """Clips that can be in neither the edit nor the left-out reel, each with the reason: the file
     is gone, ingest could not read it, or it was replaced on disk and not analysed since (what is
     known about it describes the old file)."""
@@ -301,7 +306,7 @@ def unusable_sources(project) -> list[tuple[object, str]]:
     return out
 
 
-def unused_ranges(project, tl: Timeline, min_len: float = 1.0) -> list[tuple[object, float, float]]:
+def unused_ranges(project, tl: Timeline, min_len: float = 1.0) -> list[tuple[Source, float, float]]:
     """Source stretches that are not in the edit (excluding tiny pause trims). Clips that cannot be
     read are not offered: see `unusable_sources`."""
     out = []
@@ -332,7 +337,7 @@ def _text_png(text: str, path: Path, size: int, fg: tuple, bg: tuple, canvas: st
     font = load_font("Menlo", size) if _has_font("Menlo") else load_font("DejaVu Sans Mono", size)
     x0, y0, x1, y1 = font.getbbox(canvas or text)
     pad = max(4, size // 3)
-    img = Image.new("RGBA", (x1 - x0 + 2 * pad, y1 - y0 + 2 * pad), (0, 0, 0, 0))
+    img = Image.new("RGBA", (int(x1 - x0) + 2 * pad, int(y1 - y0) + 2 * pad), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     d.rounded_rectangle([0, 0, img.width - 1, img.height - 1], radius=pad, fill=bg)
     d.text((pad - x0, pad - y0), text, font=font, fill=fg)

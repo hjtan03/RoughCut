@@ -104,7 +104,7 @@ def audio_notes(target: dict) -> list[str]:
     return notes
 
 
-def compare(ours: dict[str, float], target: dict[str, float]) -> list[tuple[str, float | None, float, str]]:
+def compare(ours: dict[str, float], target: dict[str, float]) -> list[tuple[str, float, float, str]]:
     """(label, ours, target, verdict) for every measurable metric the target defines."""
     rows = []
     for key, tval in target.items():

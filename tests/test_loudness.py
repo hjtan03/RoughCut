@@ -326,7 +326,7 @@ def test_quiet_and_hot_clips_land_together_in_the_preview(tmp_path):
     assert peaky["gain_db"] == pytest.approx(-1.0 - peaky["true_peak"], abs=0.11)
     assert peaky["gain_db"] <= -1.0 - peaky["true_peak"] + 1e-6
     out = proj / "out" / (proj / "out" / "LATEST").read_text().strip()
-    at = {name: el for name, el in zip(order, st["elements"])}
+    at = dict(zip(order, st["elements"]))
     for name in order:  # no piece of the preview peaks above the ceiling (0.5 dB for the AAC encode)
         assert _true_peak(out / "mix_preview.mp4", at[name]["at"], at[name]["dur"]) <= -1.0 + 0.5, name
     rows = {line.split("|")[1].strip(): line for line in report.splitlines() if line.startswith("| C")}

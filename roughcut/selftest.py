@@ -248,7 +248,7 @@ def run_selftest(
 ) -> dict[str, Path | None]:
     """Build the selftest timeline. Clips come from `footage` (files or folders) or an existing project."""
     if from_project:
-        pool = [s for s in Project.load(ws, from_project).sources]
+        pool = list(Project.load(ws, from_project).sources)
     else:
         from . import media
 
@@ -273,7 +273,9 @@ def run_selftest(
     plan_path.write_text(json.dumps(make_plan(proj.sources), indent=1))
     outputs = pipeline.build(proj, plan_path, reel=False)
     tl, _, _ = pipeline.check(proj, plan_path)
-    out = outputs["fcpxml"].parent
+    fcp, report = outputs["fcpxml"], outputs["report"]
+    assert fcp is not None and report is not None  # build always writes both
+    out = fcp.parent
     (out / "frames").mkdir(exist_ok=True)
-    outputs["report"].write_text(checklist(tl, proj.sources, out, outputs["fcpxml"].name, stills))
+    report.write_text(checklist(tl, proj.sources, out, fcp.name, stills))
     return outputs

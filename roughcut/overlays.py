@@ -197,7 +197,7 @@ def _emoji_image(seq: str, height: int) -> Image.Image | None:
         return None
     img = img.crop(bbox)
     scale = height / img.height
-    return img.resize((max(1, int(img.width * scale)), height), Image.LANCZOS)
+    return img.resize((max(1, int(img.width * scale)), height), Image.Resampling.LANCZOS)
 
 
 def render_text(text: str, st: dict, width: int, height: int, chars: int | None = None) -> Image.Image:
@@ -215,20 +215,20 @@ def render_text(text: str, st: dict, width: int, height: int, chars: int | None 
 
     # Lay out runs line by line.
     lines = text.split("\n")
-    laid: list[list[tuple[str, object, int]]] = []
-    widths = []
+    laid: list[list[tuple[str | Image.Image, int]]] = []
+    widths: list[int] = []
     for line in lines:
-        runs = []
+        runs: list[tuple[str | Image.Image, int]] = []
         w = 0
         for run_text, is_emoji in split_emoji(line):
             if is_emoji:
                 img = _emoji_image(run_text, int(size * 0.92))
                 if img is None:
                     continue
-                runs.append(("emoji", img, w))
+                runs.append((img, w))
                 w += img.width + int(size * 0.08)
             else:
-                runs.append(("text", run_text, w))
+                runs.append((run_text, w))
                 w += int(font.getlength(run_text))
         laid.append(runs)
         widths.append(w)
@@ -273,12 +273,12 @@ def render_text(text: str, st: dict, width: int, height: int, chars: int | None 
         elif st["align"] == "right":
             lx = x0 + block_w - widths[li]
         ly = y0 + li * line_h
-        for kind, payload, off in runs:
-            if kind == "text":
+        for payload, off in runs:
+            if isinstance(payload, str):
                 draw.text((lx + off, ly), payload, font=font, fill=color, stroke_width=stroke, stroke_fill=stroke_color)
             else:
-                img: Image.Image = payload  # type: ignore[assignment]
-                text_layer.alpha_composite(img, (lx + off, ly + max(0, (ascent - img.height) // 2 + int(size * 0.08))))
+                down = max(0, (ascent - payload.height) // 2 + int(size * 0.08))
+                text_layer.alpha_composite(payload, (lx + off, ly + down))
 
     if st["shadow"]:
         alpha = text_layer.getchannel("A")
@@ -340,7 +340,7 @@ def _scaled(img: Image.Image, scale: float, width: int, height: int, alpha: floa
         return img
     cx, cy = (bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2
     crop = img.crop(bbox)
-    crop = crop.resize((max(1, int(crop.width * scale)), max(1, int(crop.height * scale))), Image.LANCZOS)
+    crop = crop.resize((max(1, int(crop.width * scale)), max(1, int(crop.height * scale))), Image.Resampling.LANCZOS)
     out = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     out.alpha_composite(crop, (int(cx - crop.width / 2), int(cy - crop.height / 2)))
     return _with_alpha(out, alpha)

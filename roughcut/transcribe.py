@@ -74,7 +74,7 @@ class Transcript:
         }
 
     @classmethod
-    def from_dict(cls, d: dict) -> "Transcript":
+    def from_dict(cls, d: dict) -> Transcript:
         words = [
             Word(text=w[2], start=float(w[0]), end=float(w[1]), prob=float(w[3]) if len(w) > 3 else 1.0)
             for w in d.get("words", [])
@@ -203,7 +203,7 @@ _FW_CACHE: dict = {}
 
 
 def _fw_model(name: str, device: str, compute: str):
-    from faster_whisper import WhisperModel  # type: ignore
+    from faster_whisper import WhisperModel
 
     key = (name, device, compute)
     if key not in _FW_CACHE:
@@ -212,7 +212,7 @@ def _fw_model(name: str, device: str, compute: str):
 
 
 def _mlx(wav: Path, settings: Settings) -> Transcript:
-    import mlx_whisper  # type: ignore
+    import mlx_whisper
 
     repo = settings.whisper_model
     if "/" not in repo:
@@ -297,8 +297,8 @@ def clean(t: Transcript, vad_speech: list[tuple[float, float]]) -> Transcript:
         if seg_texts[k] and seg_texts[k] == seg_texts[k - 1] == seg_texts[k - 2]:
             for i in t.segments[k]:
                 why[i] = why[i] or REPEATED
-    remap = {}
-    words = []
+    remap: dict[int, int] = {}
+    words: list[Word] = []
     for i, w in enumerate(t.words):
         if not why[i]:
             remap[i] = len(words)

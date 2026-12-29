@@ -158,6 +158,7 @@ def test_hum_with_no_word_on_it_is_cut_and_reported(fake, tmp_path):
 
 def test_the_same_edit_without_the_setting_keeps_the_hum(tmp_path):
     from roughcut.config import Settings
+
     from .conftest import FakeProject
 
     spec, samples = _tight([(TIGHT_HUM[0], synth.hum(0.5))])

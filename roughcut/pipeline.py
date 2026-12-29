@@ -17,9 +17,9 @@ from .config import Workspace
 from .fonts import add_font_dirs, load_font
 from .metrics import timeline_metrics
 from .plan import Plan
-from .transcribe import join_words
 from .project import Project, Source, next_id, sort_key
 from .timebase import fmt_seconds, frames_to_timecode, parse_time
+from .transcribe import join_words
 
 log = logging.getLogger("roughcut")
 
@@ -138,6 +138,7 @@ def ingest(
     A clip that cannot be read (truncated, zero-length, not really a video) is skipped with a
     one-line reason and the rest of the project carries on. Returns {clip id: reason} for those."""
     from concurrent.futures import ThreadPoolExecutor
+
     from . import transcribe as tr
     from .analyze import (
         SourceCache,
@@ -197,7 +198,7 @@ def ingest(
                     stats[key] = stats.get(key, 0) + 1
             except tr.TranscriberUnavailable:
                 raise  # not this clip's fault, and the same for every clip after it
-            except Exception as e:  # noqa: BLE001 - one bad clip must not take down the project
+            except Exception as e:
                 if isinstance(e, OSError) and e.errno == errno.ENOSPC:
                     raise RuntimeError(
                         f"The disk is full ({e.filename or proj.workspace.cache_dir}). Free some space "
@@ -300,8 +301,8 @@ def build(
             for g in tl.gains.values()
         },
     }
-    outputs["stats"] = out / "timeline.json"
-    outputs["stats"].write_text(json.dumps(stats, indent=1))
+    outputs["stats"] = stats_file = out / "timeline.json"
+    stats_file.write_text(json.dumps(stats, indent=1))
     outputs["report"] = report.write_report(
         proj,
         tl,

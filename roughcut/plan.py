@@ -15,7 +15,7 @@ import json
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard, overload
 
 SCHEMA = "roughcut.plan/1"
 
@@ -75,7 +75,7 @@ class Label:
     text: str
     at: Anchor
     dur: float = 2.5
-    style: str | dict = "place"
+    style: str | dict[str, Any] = "place"
     chapter: bool = False
 
 
@@ -109,18 +109,18 @@ class Plan:
     captions: str = "none"  # "spoken" | "none"
     caption_lines: list[tuple[Anchor, str, float]] = field(default_factory=list)
     notes: str = ""
-    raw: dict = field(default_factory=dict)
+    raw: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
-    def load(cls, path: Path) -> "Plan":
+    def load(cls, path: Path) -> Plan:
         try:
             data = json.loads(path.read_text())
         except json.JSONDecodeError as e:
-            raise PlanError([f"{path.name} is not valid JSON: {e}"])
+            raise PlanError([f"{path.name} is not valid JSON: {e}"]) from e
         return cls.from_dict(data)
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> "Plan":
+    def from_dict(cls, d: dict[str, Any]) -> Plan:
         """Parse and check a plan. Whatever the JSON holds, the only way out is a Plan or a PlanError
         that names each problem: a `null`, a quoted number or a list where an object belongs must never
         surface later as a traceback. `null` on an optional key means "not set"."""
@@ -341,13 +341,13 @@ class Plan:
         )
 
 
-def _is_number(v) -> bool:
+def _is_number(v: Any) -> TypeGuard[int | float]:
     """A real, finite JSON number. `true` is not a number, and neither are NaN and Infinity (which
     Python's JSON reader accepts)."""
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
-def _num(v, where: str, errs: list[str], what: str = "a number of seconds") -> float | None:
+def _num(v: Any, where: str, errs: list[str], what: str = "a number of seconds") -> float | None:
     if not _is_number(v):
         errs.append(f"{where}: must be {what}")
         return None
@@ -355,7 +355,7 @@ def _num(v, where: str, errs: list[str], what: str = "a number of seconds") -> f
 
 
 def _opt_num(
-    obj: dict, key: str, default: float, where: str, errs: list[str], what: str = "a number of seconds"
+    obj: dict[str, Any], key: str, default: float, where: str, errs: list[str], what: str = "a number of seconds"
 ) -> float:
     """An optional number: missing or null gives the default, anything else must be a number."""
     v = obj.get(key)
@@ -365,7 +365,7 @@ def _opt_num(
     return default if n is None else n
 
 
-def _text(obj: dict, key: str, where: str, errs: list[str]) -> str:
+def _text(obj: dict[str, Any], key: str, where: str, errs: list[str]) -> str:
     """An optional text value: missing or null is "", numbers are written out, other types are errors
     (so `null` never turns into the word "None" on a label or a review marker)."""
     v = obj.get(key)
@@ -379,7 +379,11 @@ def _text(obj: dict, key: str, where: str, errs: list[str]) -> str:
     return ""
 
 
-def _flag(obj: dict, key: str, default: bool | None, where: str, errs: list[str]) -> bool | None:
+@overload
+def _flag(obj: dict[str, Any], key: str, default: bool, where: str, errs: list[str]) -> bool: ...
+@overload
+def _flag(obj: dict[str, Any], key: str, default: None, where: str, errs: list[str]) -> bool | None: ...
+def _flag(obj: dict[str, Any], key: str, default: bool | None, where: str, errs: list[str]) -> bool | None:
     """An optional true/false: missing or null gives the default. `"false"` in quotes is an error,
     not a yes."""
     v = obj.get(key)
@@ -391,7 +395,7 @@ def _flag(obj: dict, key: str, default: bool | None, where: str, errs: list[str]
     return v
 
 
-def _list(d: dict, key: str, errs: list[str]) -> list:
+def _list(d: dict[str, Any], key: str, errs: list[str]) -> list[Any]:
     v = d.get(key)
     if v is None:
         return []
@@ -401,12 +405,12 @@ def _list(d: dict, key: str, errs: list[str]) -> list:
     return v
 
 
-def _extra(obj: dict, allowed: set[str], where: str, errs: list[str]) -> None:
+def _extra(obj: dict[str, Any], allowed: set[str], where: str, errs: list[str]) -> None:
     for k in sorted(set(obj) - allowed, key=str):
         errs.append(f"{where}: unknown key {k!r} (allowed: {', '.join(sorted(allowed))})")
 
 
-def _anchor(v, where: str, errs: list[str]) -> Anchor | None:
+def _anchor(v: Any, where: str, errs: list[str]) -> Anchor | None:
     if not isinstance(v, dict):
         errs.append(f'{where}: an object like {{"clip": "C003", "t": 12.5}}, {{"item": 4}} or {{"tl": 30.0}}')
         return None
@@ -433,7 +437,7 @@ def _anchor(v, where: str, errs: list[str]) -> Anchor | None:
         return None
     return Anchor(
         clip=clip if tl is None else None,
-        t=float(t) if (tl is None and clip is not None) else None,
+        t=float(t) if (tl is None and clip is not None and t is not None) else None,
         item=int(item) if (tl is None and item is not None) else None,
         offset=offset,
         tl=float(tl) if tl is not None else None,

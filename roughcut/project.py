@@ -125,7 +125,7 @@ class Project:
         tmp.replace(self.file)
 
     @classmethod
-    def load(cls, ws: Workspace, name: str) -> "Project":
+    def load(cls, ws: Workspace, name: str) -> Project:
         root = ws.project_dir(name)
         f = root / "project.json"
         if not f.is_file():

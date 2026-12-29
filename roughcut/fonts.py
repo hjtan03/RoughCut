@@ -12,6 +12,7 @@ import shutil
 import subprocess
 from functools import lru_cache
 from pathlib import Path
+from typing import cast
 
 from PIL import ImageFont
 
@@ -92,7 +93,7 @@ def find_font(name: str | None) -> str | None:
 def load_font(name: str | None, size: int, variation: str | None = None) -> ImageFont.FreeTypeFont:
     path = find_font(name) or find_font(None)
     if not path:
-        return ImageFont.load_default(size=size)
+        return cast(ImageFont.FreeTypeFont, ImageFont.load_default(size=size))
     font = ImageFont.truetype(path, size=size)
     if variation:
         try:

@@ -167,7 +167,7 @@ def test_any_value_replaced_by_junk_is_a_plan_or_a_plan_error():
             except PlanError as e:
                 errors += 1
                 assert e.errors and all(isinstance(m, str) and m for m in e.errors), (path, junk)
-            except Exception as e:  # noqa: BLE001 - this is the point of the test
+            except Exception as e:
                 pytest.fail(f"{type(e).__name__} for {'.'.join(map(str, path))} = {junk!r}: {e}")
     assert tried > 1000 and errors > tried / 2
 
@@ -252,13 +252,16 @@ def test_null_on_an_optional_key_means_not_set():
 
 def test_plan_file_with_nulls_is_reported_by_the_cli_without_a_traceback(tmp_path):
     import os
+
     from click.testing import CliRunner
+
     from roughcut.cli import main
 
     (tmp_path / "roughcut.toml").write_text("")
     proj = tmp_path / "projects" / "trip"
     proj.mkdir(parents=True)
     from dataclasses import asdict
+
     from .conftest import media_info
 
     clip = {

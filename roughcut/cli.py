@@ -23,7 +23,7 @@ def _ws() -> Workspace:
     try:
         return Workspace.find()
     except WorkspaceNotFound as e:
-        raise click.ClickException(str(e))
+        raise click.ClickException(str(e)) from e
 
 
 def _proj(name: str, need_clips: bool = False):
@@ -32,7 +32,7 @@ def _proj(name: str, need_clips: bool = False):
     try:
         proj = Project.load(_ws(), name)
     except FileNotFoundError as e:
-        raise click.ClickException(str(e))
+        raise click.ClickException(str(e)) from e
     if need_clips and not proj.sources:
         raise click.ClickException(_no_clips(proj))
     return proj
@@ -59,14 +59,14 @@ class _Group(click.Group):
         except (click.exceptions.Exit, click.exceptions.Abort):
             raise  # `--help` on a command and Ctrl-C at a prompt are RuntimeErrors too: not errors
         except PlanError as e:
-            raise click.ClickException("plan.json has problems:\n  - " + "\n  - ".join(e.errors))
+            raise click.ClickException("plan.json has problems:\n  - " + "\n  - ".join(e.errors)) from e
         except BuildError as e:
-            raise click.ClickException("cannot build:\n  - " + "\n  - ".join(e.errors))
+            raise click.ClickException("cannot build:\n  - " + "\n  - ".join(e.errors)) from e
         except (TranscriberUnavailable, FileNotFoundError, KeyError, ValueError, RuntimeError) as e:
             if ctx.obj and ctx.obj.get("verbose"):
                 raise
             msg = e.args[0] if isinstance(e, KeyError) and e.args else str(e)
-            raise click.ClickException(msg)
+            raise click.ClickException(msg) from e
 
 
 @click.group(cls=_Group)
@@ -189,7 +189,8 @@ def new(name: str, footage: tuple[Path, ...], order: str) -> None:
 @click.option("--no-proxy", is_flag=True, help="Don't make low-res proxies (slower sheets/previews).")
 def ingest(name: str, force: bool, no_transcribe: bool, no_proxy: bool) -> None:
     """Transcribe and analyse every clip (cached per file; re-runs are instant)."""
-    from .pipeline import add_sources, ingest as do_ingest
+    from .pipeline import add_sources
+    from .pipeline import ingest as do_ingest
 
     proj = _proj(name)
     added = add_sources(proj)
@@ -198,6 +199,7 @@ def ingest(name: str, force: bool, no_transcribe: bool, no_proxy: bool) -> None:
     if not proj.sources:
         raise click.ClickException(_no_clips(proj))
     import time
+
     from . import analyze
     from .timebase import fmt_seconds
 
@@ -299,9 +301,11 @@ def build(name: str, plan_path: Path | None, preview, reel, version) -> None:
 
     proj = _proj(name, need_clips=True)
     outputs = do_build(proj, plan_path, preview=preview, reel=reel, version=version)
-    folder = outputs["fcpxml"].parent
+    fcp = outputs["fcpxml"]
+    assert fcp is not None  # build always writes it
+    folder = fcp.parent
     click.echo(f"built {folder.relative_to(proj.workspace.root)}/")
-    for k, p in outputs.items():
+    for p in outputs.values():
         if p:
             click.echo(f"  {p.name}")
 
@@ -378,7 +382,7 @@ def broll(name: str, count: int) -> None:
         if rows:
             click.echo(f"{title}:")
         for c in rows:
-            click.echo(f"  {c.clip} {c.best.start:7.1f}–{c.best.end:<7.1f} {c.best.text()}")
+            click.echo(f"  {c.clip} {c.pick.start:7.1f}–{c.pick.end:<7.1f} {c.pick.text()}")
     click.echo(f"wrote {path.relative_to(proj.workspace.root)}")
 
 
@@ -479,9 +483,11 @@ def selftest(footage: tuple[Path, ...], from_project: str | None) -> None:
         raise click.ClickException("give a clip or folder, or --project NAME")
     ws = _ws()
     outputs = run_selftest(ws, list(footage), from_project)
-    folder = outputs["fcpxml"].parent
+    fcp = outputs["fcpxml"]
+    assert fcp is not None  # build always writes it
+    folder = fcp.parent
     click.echo(f"built {folder.relative_to(ws.root)}/")
-    click.echo(f"  import {outputs['fcpxml'].name} into Resolve, then follow report.md (about two minutes)")
+    click.echo(f"  import {fcp.name} into Resolve, then follow report.md (about two minutes)")
 
 
 @main.command()
@@ -495,6 +501,7 @@ def selftest(footage: tuple[Path, ...], from_project: str | None) -> None:
 def clean(everything: bool, show: bool) -> None:
     """Free disk space: preview/reel render caches (and with --all, unused analysis)."""
     import shutil
+
     from . import micsync
     from .project import Project
 
@@ -534,7 +541,9 @@ def clean(everything: bool, show: bool) -> None:
 def process(folder: Path, name: str | None, no_transcribe: bool) -> None:
     """One shot, no AI: new + ingest + draft + build. Run inside a workspace."""
     from .draft import draft as do_draft
-    from .pipeline import build as do_build, ingest as do_ingest, new_project
+    from .pipeline import build as do_build
+    from .pipeline import ingest as do_ingest
+    from .pipeline import new_project
 
     ws = _ws()
     pname = name or folder.resolve().name.replace(" ", "-").lower()
@@ -595,6 +604,7 @@ def style_list() -> None:
 def style_rm(slug: str) -> None:
     """Remove a reference."""
     import shutil
+
     from .style import refs_dir
 
     d = refs_dir(_ws()) / slug
@@ -727,7 +737,7 @@ def taste_style(name: str, style_json: str) -> None:
     try:
         st = json.loads(style_json)
     except json.JSONDecodeError as e:
-        raise click.ClickException(f"not JSON: {e}")
+        raise click.ClickException(f"not JSON: {e}") from e
     t.set_style(_ws(), name, st)
     click.echo(f"saved label style {name!r}")
 

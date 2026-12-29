@@ -205,7 +205,10 @@ pip install -e ".[dev]"
 pytest                                   # unit + end-to-end on synthesized footage (needs `say` or espeak-ng)
 ROUGHCUT_FCPXML_DTD=/path/FCPXMLv1_9.dtd pytest tests/test_e2e.py   # also validate against Apple's DTD
 python samples/make_test_footage.py samples/raw                    # test clips with true word timings
+ruff check . && ruff format --check . && mypy                      # what CI's "lint and types" job runs
 ```
+
+`pip install pre-commit && pre-commit install` runs the last line before every commit.
 
 ### Measuring tightening against your ear
 

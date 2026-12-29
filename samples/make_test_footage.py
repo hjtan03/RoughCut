@@ -175,7 +175,7 @@ def main(out_dir: Path) -> None:
                 "-f",
                 "lavfi",
                 "-i",
-                f"testsrc2=s=1920x1080:r=30000/1001:d=9.0",
+                "testsrc2=s=1920x1080:r=30000/1001:d=9.0",
                 "-f",
                 "lavfi",
                 "-i",

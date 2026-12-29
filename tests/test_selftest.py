@@ -8,7 +8,6 @@ import re
 import shutil
 import subprocess
 from fractions import Fraction
-from pathlib import Path
 
 import pytest
 from click.testing import CliRunner

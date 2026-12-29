@@ -56,7 +56,7 @@ def model_cached(backend: str, model: str) -> tuple[str, bool | None]:
                 from faster_whisper.utils import _MODELS
 
                 repo = _MODELS.get(model, "")
-            except Exception:  # noqa: BLE001 - a private table that may move between versions
+            except Exception:
                 repo = ""
             if not repo:
                 return model, None

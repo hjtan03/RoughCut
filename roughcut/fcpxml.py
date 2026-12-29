@@ -18,6 +18,7 @@ from __future__ import annotations
 import xml.etree.ElementTree as ET
 from fractions import Fraction
 from pathlib import Path
+from typing import Any
 
 from .build import Black, MarkerCue, Piece, Timeline
 from .media import MediaInfo
@@ -50,7 +51,7 @@ def _format_name(w: int, h: int, rate: Fraction) -> str | None:
 class _Resources:
     def __init__(self, root: ET.Element):
         self.el = ET.SubElement(root, "resources")
-        self.formats: dict[tuple, str] = {}
+        self.formats: dict[tuple[Any, ...], str] = {}
         self.assets: dict[str, str] = {}
         self._n = 0
 
@@ -198,7 +199,7 @@ def write(tl: Timeline, path: Path, event_name: str = "RoughCut") -> Path:
             lane_end.append(ov.tl_start + ov.tl_dur)
             lanes[id(ov)] = len(lane_end)
 
-    connected: dict[int, list] = {}
+    connected: dict[int, list[tuple[str, Any]]] = {}
     for ov in tl.overlays:
         if ov.file is not None:
             connected.setdefault(host_index(ov.tl_start), []).append(("overlay", ov))
@@ -320,7 +321,8 @@ def verify(path: Path, tl: Timeline) -> None:
             if child.get("ref") and child.get("ref") not in ids:
                 problems.append(f"{child.get('name')}: dangling ref")
         pos = off + dur
-    total = _t(root.find("./library/event/project/sequence").get("duration"))
+    seq = root.find("./library/event/project/sequence")
+    total = _t(seq.get("duration") if seq is not None else None)
     if pos != total:
         problems.append(f"spine ends at {pos} but sequence duration is {total}")
     if problems:

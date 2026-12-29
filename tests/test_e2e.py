@@ -97,7 +97,7 @@ def built(footage, tmp_path_factory):
 
 def test_clips_ordered_by_capture_time(built):
     _, out = built
-    lines = [l for l in out["new"].splitlines() if l.strip().startswith("C0")]
+    lines = [ln for ln in out["new"].splitlines() if ln.strip().startswith("C0")]
     assert "C_portrait" in lines[0] and "A_talk" in lines[1] and "B_broll" in lines[2]
 
 
@@ -160,7 +160,7 @@ def test_fcpxml_matches_timeline(built):
             assert float(p.src_in) == pytest.approx(e["src_in"], abs=1e-3)  # timecode offset handled
             assert (p.tl_start / x["frame"]).denominator == 1  # on the frame grid
     labels = [p for p in x["placed"] if p.lane >= 1]
-    for p, lb in zip(sorted(labels, key=lambda p: p.tl_start), sorted(st["labels"], key=lambda l: l["at"])):
+    for p, lb in zip(sorted(labels, key=lambda p: p.tl_start), sorted(st["labels"], key=lambda lb: lb["at"])):
         assert float(p.tl_start) == pytest.approx(lb["at"], abs=1e-3)
     music = [p for p in x["placed"] if p.lane < 0]
     assert len(music) == 1 and float(music[0].tl_start) == 0

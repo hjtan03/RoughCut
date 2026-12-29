@@ -101,6 +101,21 @@ def test_gain_stops_where_the_true_peak_reaches_the_ceiling():
     assert loudness.gain_for(-26.0, -16.0, 12.0, peak=-6.0, ceiling=-3.0) == (3.0, "peak")
 
 
+def test_a_limit_that_cannot_be_heard_is_not_reported():
+    """Every clip of one kind in a 150-clip project was flagged "lands at -16.1 LUFS instead of -16"
+    (its peak allowed +3.7 dB where +3.8 was wanted), and the editor is told to send the user to a
+    limiter for each flagged clip."""
+    assert loudness.gain_for(-19.8, -16.0, 12.0, peak=-4.7) == (3.7, "")       # held back, 0.1 dB short: no flag
+    assert loudness.gain_for(-19.8, -16.0, 12.0, peak=-4.3) == (3.3, "")       # 0.5 dB short: still not audible
+    assert loudness.gain_for(-19.8, -16.0, 12.0, peak=-4.2) == (3.2, "peak")   # 0.6 dB short: reported
+    assert loudness.gain_for(-28.4, -16.0, 12.0) == (12.0, "")                 # gain limit, 0.4 dB short
+    assert loudness.gain_for(-28.6, -16.0, 12.0) == (12.0, "gain")             # 0.6 dB short
+    # The peak is never pushed past the ceiling to avoid a flag.
+    for peak in (-4.7, -4.3, -4.2):
+        gain, _ = loudness.gain_for(-19.8, -16.0, 12.0, peak=peak)
+        assert peak + gain <= -1.0 + 1e-9
+
+
 # ---------------------------------------------------------------- build
 
 def _plan(*items):

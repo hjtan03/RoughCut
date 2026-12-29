@@ -46,6 +46,25 @@ def test_faster_whisper_backend(monkeypatch):
     assert [w.text for w in t.words] == ["okay"] and t.language == "en"
 
 
+def test_clean_drops_a_confident_line_that_sits_in_silence():
+    """In the silent second shot of 105 clips the recogniser wrote "you." (0.02 to 0.6 s long,
+    confidence 0.998) with no voice activity anywhere near it. It stayed in the transcript, the
+    draft cut a "talking" item from each, and spoken captions would have shown it."""
+    words = [tr.Word("so", 1.0, 1.3, 0.9), tr.Word("today", 1.35, 1.9, 0.9),
+             tr.Word("you.", 31.78, 31.80, 0.998),
+             tr.Word("Thank", 40.0, 40.3, 0.97), tr.Word("you.", 40.3, 40.6, 0.97),
+             tr.Word("okay", 50.0, 50.4, 0.6), tr.Word("bye", 50.5, 50.8, 0.99)]
+    t = tr.Transcript(words=words, segments=[[0, 1], [2], [3, 4], [5, 6]])
+    c = tr.clean(t, vad_speech=[(0.9, 2.0), (50.45, 50.9)])
+    # Lines 2 and 3 have no voice under any word: gone, however sure the recogniser was. Line 4
+    # has voice under one of its words, so it is a real line and its confident words all stay.
+    assert [w.text for w in c.words] == ["so", "today", "okay", "bye"]
+    assert c.segments == [[0, 1], [2, 3]]
+    # A transcript the user supplied is not second-guessed.
+    given = tr.Transcript(words=words, segments=[[0, 1], [2], [3, 4], [5, 6]], backend="sidecar")
+    assert len(tr.clean(given, vad_speech=[(0.9, 2.0), (50.45, 50.9)]).words) == len(words)
+
+
 def test_clean_drops_whisper_loops_and_voiceless_low_confidence():
     words = [tr.Word("hello", 0, 0.5, 0.9), tr.Word("ghost", 10, 10.5, 0.2)] + \
             [tr.Word("thank you", 20 + k, 20.5 + k, 0.9) for k in range(3)]

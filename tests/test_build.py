@@ -223,6 +223,24 @@ def test_caption_lines_are_balanced():
     assert [len(c.text.split()) for c in cues] == [4, 3]
 
 
+def test_a_caption_line_never_runs_across_two_plan_items(fake):
+    """Two teaser moments from different clips, cut tightly together, came out as one caption line:
+    "at that, Honestly one of" (the end of one thought and the start of another)."""
+    fake.add("C001", 10.0, words_from([(1.0, 1.3, "look"), (1.35, 1.6, "at"), (1.65, 2.0, "that,")]))
+    fake.add("C002", 10.0, words_from([(3.0, 3.4, "Honestly"), (3.45, 3.7, "one"), (3.75, 4.0, "of"), (4.05, 4.5, "them")]))
+    tl = fake.builder(plan({"clip": "C001", "in": 0.9, "out": 2.05, "snap": False},
+                           {"clip": "C002", "in": 2.95, "out": 4.6, "snap": False}, captions="spoken")).build()
+    assert [c.text for c in tl.captions] == ["look at that,", "Honestly one of them"]
+    cut = tl.pieces[1].tl_start / float(tl.rate)
+    assert tl.captions[0].end <= cut + 1e-6 <= tl.captions[1].start + 0.06
+
+
+def test_a_caption_line_still_runs_across_a_removed_pause_inside_one_item(fake):
+    fake.add("C001", 10.0, words_from([(1.0, 1.3, "we"), (1.35, 1.7, "walked"), (3.0, 3.3, "to"), (3.35, 3.9, "Shibuya")]))
+    tl = fake.builder(plan({"clip": "C001", "in": 0.9, "out": 4.0}, captions="spoken")).build()
+    assert len(tl.pieces) == 2 and [c.text for c in tl.captions] == ["we walked to Shibuya"]
+
+
 def test_label_overlap_same_position_warns(fake):
     fake.add("C001", 20.0, [])
     tl = fake.builder(plan({"clip": "C001", "in": 1, "out": 8},

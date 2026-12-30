@@ -202,26 +202,42 @@ def audio_notes(target: dict) -> list[str]:
     return notes
 
 
-def compare(ours: dict[str, float], target: dict[str, float]) -> list[tuple[str, float, float, str]]:
-    """(label, ours, target, verdict) for every measurable metric the target defines."""
-    rows = []
+def _verdict(ours: float, low: float, high: float) -> str:
+    """Against one number, a quarter under to a third over is close enough. A range the user
+    gave is taken at its word: inside it is ok."""
+    if low == high:
+        if low == 0:
+            return "ok" if abs(ours) < 0.5 else "higher"
+        ratio = ours / low
+        if 0.75 <= ratio <= 1.33:
+            return "ok"
+    elif low <= ours <= high:
+        return "ok"
+    if ours > high:
+        return "much higher" if high > 0 and ours / high > 1.8 else "higher"
+    return "much lower" if low > 0 and ours / low < 0.55 else "lower"
+
+
+def compare(
+    ours: dict[str, float], target: dict[str, float], ranges: dict[str, list[float]] | None = None
+) -> list[tuple[str, float, float | str, str]]:
+    """(label, ours, target, verdict) for every measurable metric the target defines. A metric with
+    a range is compared with the range, and its target reads "70–80"."""
+    rows: list[tuple[str, float, float | str, str]] = []
     for key, tval in target.items():
         if key not in METRICS or key in AUDIO_KEYS or not isinstance(tval, (int, float)) or isinstance(tval, bool):
             continue
-        label = label_for(key)
         ov = ours.get(key)
         if ov is None:
             continue
-        if tval == 0:
-            verdict = "ok" if abs(ov) < 0.5 else "higher"
+        span = (ranges or {}).get(key)
+        if span:
+            rows.append((label_for(key), ov, f"{span[0]:g}–{span[1]:g}", _verdict(ov, span[0], span[1])))
         else:
-            ratio = ov / tval
-            verdict = (
-                "ok"
-                if 0.75 <= ratio <= 1.33
-                else ("much higher" if ratio > 1.8 else "higher")
-                if ratio > 1
-                else ("much lower" if ratio < 0.55 else "lower")
-            )
-        rows.append((label, ov, tval, verdict))
+            rows.append((label_for(key), ov, tval, _verdict(ov, tval, tval)))
     return rows
+
+
+def unchecked_lines(unchecked: dict[str, str]) -> list[str]:
+    """What the style check left out on purpose, in words."""
+    return [f"{METRICS[key][0]}: {why}" for key, why in unchecked.items() if key in METRICS]

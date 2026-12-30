@@ -66,6 +66,24 @@ roughcut mode tokyo no-voiceover    # switch; the voiceover plan is kept in plan
 Each mode has its own plan, so switching back brings the earlier edit back as it was. The storyboard is
 shared: Claude does not go through the footage again.
 
+### With your voiceover
+
+Claude asks a few short questions about what the footage cannot show, then writes the script as numbered
+lines in `projects/tokyo/script.md`. That file is yours: change any wording there and the next build
+uses your words. `[BLANK: ...]` marks a fact only you know.
+
+```
+roughcut voiceover show tokyo       # every line, the seconds kept for it, blanks still open
+roughcut build tokyo --scratch-voice
+```
+
+The first build keeps time for each line at 145 words a minute and sizes the pictures to it.
+`--scratch-voice` has a computer voice read the lines in the preview so you can judge the timing; it is
+never in the Resolve timeline. The build also writes `projects/tokyo/recording-page.html`: for each beat
+the pictures, the numbered line, its target seconds and a note on tone, and a **script only** view to
+read from while recording. It is one file, works offline and prints. After changing `script.md`, refresh
+it with `roughcut voiceover page tokyo`.
+
 ## 4. The build
 
 Claude writes `plan.json`, checks it and builds. Every build is a new folder, `projects/tokyo/out/v1`,

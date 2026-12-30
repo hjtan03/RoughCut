@@ -180,6 +180,52 @@ def first_pass_lines(project) -> list[str]:
     return out
 
 
+def voiceover_lines(project, tl: Timeline) -> list[str]:
+    """Where the voiceover stands in this version, and what it changed in the edit."""
+    if not tl.voice and not tl.voice_notes:
+        return []
+    rate = float(tl.rate)
+    said = sum(v.tl_dur for v in tl.voice) / rate
+    recorded = [v for v in tl.voice if v.state == "recorded"]
+    waiting = len(tl.voice) - len(recorded)
+    wpm = project.workspace.settings.voiceover_wpm
+    L = ["## Voiceover", ""]
+    head = f"{len(tl.voice)} line{'s' if len(tl.voice) != 1 else ''}, {fmt_seconds(said)} of voice. "
+    if not recorded:
+        head += (
+            f"None recorded yet: each line has the time it takes to read at {wpm:g} words a minute, and the "
+            "pictures under it are sized to that. The Resolve timeline has those pictures and no voice yet."
+        )
+    elif waiting:
+        head += f"{len(recorded)} recorded; {waiting} still at the reading speed of {wpm:g} words a minute."
+    else:
+        head += "All recorded: the pictures are timed to your reading."
+    L += [head, ""]
+    if any(v.scratch for v in tl.voice):
+        L += [
+            "The voice in the preview is a computer reading, there to judge the timing. It is in the preview only: "
+            "the Resolve timeline does not contain it.",
+            "",
+        ]
+    L += ["| line | at | time | items under it | |", "|---|---|---|---|---|"]
+    for v in tl.voice:
+        state = "recorded" if v.state == "recorded" else "to record"
+        if v.short:
+            state += f" · **no picture for {v.short / rate:.1f} s**"
+        items = ", ".join(str(i) for i in v.items)
+        L.append(f"| {v.line} | {_tc(tl, v.tl_start)} | {v.tl_dur / rate:.1f} s | {items} | {state} |")
+    L.append("")
+    if tl.voice_notes:
+        L += ["Changed to fit the voice:", ""] + [f"- {n}" for n in tl.voice_notes] + [""]
+    if waiting:
+        L += [
+            f"To record: open `projects/{project.name}/recording-page.html`, read the lines, and put the recording "
+            f"in `projects/{project.name}/voiceover/` (one long take or many files, in any order, retakes welcome).",
+            "",
+        ]
+    return L
+
+
 def write_report(
     project,
     tl: Timeline,
@@ -200,8 +246,10 @@ def write_report(
     ]
 
     L += first_pass_lines(project)
+    L += voiceover_lines(project, tl)
     L += ["## Files", ""]
     names = {
+        "page": "the recording page, in the project folder: every line with its pictures, and a script-only view",
         "fcpxml": "Resolve timeline",
         "srt": "captions (subtitle track)",
         "chapters": "YouTube chapters",
@@ -287,7 +335,7 @@ def write_report(
         same_item, above = el.item == above, el.item
         ln = f"{el.tl_dur / float(tl.rate):.1f}s"
         if isinstance(el, Black):
-            what = f"card: “{_cell(el.card)}”" if el.card else "black"
+            what = f"card: “{_cell(el.card)}”" if el.card else "**no picture**" if el.short_for else "black"
             L.append(f"| {el.item} | {at} | {ln} | — | {what} | {_cell(el.why)} | |")
             continue
         flags = []

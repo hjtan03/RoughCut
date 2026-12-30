@@ -43,6 +43,8 @@ in Resolve and the report). Optional:
 | `section` | | free label. `"teaser"` / `"intro"` / `"preview"` sections may repeat footage used later. |
 | `allow_repeat` | false | allow reusing footage outside a teaser. |
 | `snap` | true | snap in/out to the quietest nearby frame, never inside a word. `false` = exact times. |
+| `vo` | | the voiceover line this picture plays under: a number of `script.md`, or a list (`[3, 4]`). See **voiceover** below. |
+| `room` | the camera shot around the range | `[from, to]` in source seconds: how far a `vo` picture may be lengthened to fit its line. |
 
 A black beat: `{"black": 0.7, "why": "..."}` (0–30 s).
 
@@ -109,8 +111,51 @@ and there is no per-word correction: fix them in the .srt or in Resolve, and lea
 Markers: `{"at": anchor, "note": "..."}` (notes for the user, listed with their timecode under "Markers" in report.md; Resolve does
 not show markers from an FCPXML).
 Music: `file` (path, or part of a file name inside `music_dirs`), `from`/`to` anchors (`to` is where
-it stops; default: end of the edit), `gain_db` (default -18), `file_in` (start offset in the song).
+it stops; default: end of the edit), `gain_db` (default -18; -24 while a voiceover line is spoken over it), `file_in` (start offset in the song).
 Music goes on its own audio track; ducking and the final mix happen in Resolve.
+
+## voiceover
+
+The words live in `projects/<name>/script.md`, never in plan.json: numbered lines (`3. The only thing I
+had booked was the ferry.`), a `## heading` per beat (use the beat's `id`), `[BLANK: what did it cost?]`
+for a fact only the user knows. What the user changes in that file is what the next build uses.
+
+plan.json says which pictures play under which line. Give each such item `"vo": <line>`:
+
+```json
+{"clip": "C031", "in": 12.0, "out": 15.0, "vo": 3, "why": "the ferry leaving", "section": "ferry"},
+{"clip": "C032", "in": 4.0, "out": 6.5, "vo": 3, "why": "empty deck", "section": "ferry"},
+{"clip": "C040", "in": 2.0, "out": 7.0, "vo": [4, 5], "why": "the queue", "section": "ferry"}
+```
+
+- The build sizes those pictures to the line: before it is recorded, to the time it takes to read at
+  `voiceover_wpm` (145); afterwards, to the recording. `in`/`out` are where you would like the picture
+  to sit and how the time is shared; the exact length is the build's. A picture is lengthened inside
+  its camera shot (or `room`), never into footage used elsewhere, and trimmed from its end, not below
+  1.2 s; when a line is shorter than its pictures the last ones are left out (listed in report.md).
+- Not enough footage: the missing time is left as a gap, with a warning that says how much. Add an item
+  with the same `vo`, widen `room`, or shorten the line. Never stretch the voice.
+- Only `vo` items change length. Talking on camera, music sequences, cards and black beats stay as planned.
+- Items of one line must be next to each other. Lines are heard in the order their items come in the plan.
+- Under a line, camera sound drops by 15 dB (`volume_db` is added; `"mute"` stays mute), music without a
+  `gain_db` plays at -24 dB, the item is never tightened, and captions come from the voiceover.
+
+Per-line options, top level, only for lines that need one:
+
+```json
+"voiceover": [
+  {"line": 3, "tone": "dry, like it was obvious"},
+  {"line": 7, "use": "card", "card": "¥1,200. For this."},
+  {"line": 9, "use": "skip"},
+  {"line": 12, "gap": 1.2}
+]
+```
+
+`tone` goes on the recording page. `use`: `"voice"` (default), `"card"` (the line is not spoken: `card`
+is shown over its pictures for as long as it takes to read), `"skip"` (the line and its pictures are
+left out and the gap closes; labels on them go too). `gap`: seconds of pause after the line (default 0.35).
+
+`roughcut voiceover show <name>` lists every line with its seconds, blanks and lines without pictures.
 
 ## other keys
 

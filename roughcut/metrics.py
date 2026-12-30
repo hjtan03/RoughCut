@@ -13,14 +13,49 @@ METRICS: dict[str, tuple[str, str]] = {
     "pacing.share_under_1_5s": ("shots under 1.5 s", "%"),
     "pacing.share_over_8s": ("shots over 8 s", "%"),
     "pacing.cuts_per_min": ("cuts per minute", "/min"),
+    "pacing.opening_cuts_per_min": ("cuts per minute in the first 2 minutes", "/min"),
+    "pacing.body_cuts_per_min": ("cuts per minute after the first 2 minutes", "/min"),
     "pacing.teaser_shot": ("median shot in the first minute", "s"),
     "punch.per_min": ("punch-ins per minute", "/min"),
     "punch.scale": ("typical punch-in scale", "x"),
     "structure.black_per_10min": ("black beats per 10 min", ""),
     "speech.share": ("time with someone talking", "%"),
+    "speech.longest_quiet": ("longest stretch without talking", "s"),
     "audio.integrated_lufs": ("loudness", "LUFS"),
     "audio.music_bed": ("non-speech time with sound/music", "%"),
 }
+
+
+OPENING_S = 120.0  # "the opening": the first two minutes
+MIN_BODY_S = 30.0  # less than this after the opening is too little to call a pace
+
+
+def pace_metrics(starts: list[float], total: float) -> dict[str, float]:
+    """Cuts per minute in the opening and after it. `starts`: when each shot begins; a cut is the
+    start of every shot but the first. A video no longer than the opening has no body pace."""
+    if total <= 0 or not starts:
+        return {}
+    cuts = sorted(starts)[1:]
+    opening = min(OPENING_S, total)
+    out = {"pacing.opening_cuts_per_min": round(sum(t < OPENING_S for t in cuts) / (opening / 60), 1)}
+    if total - OPENING_S >= MIN_BODY_S:
+        out["pacing.body_cuts_per_min"] = round(sum(t >= OPENING_S for t in cuts) / ((total - OPENING_S) / 60), 1)
+    return out
+
+
+def longest_quiet(talk: list[tuple[float, float]], total: float) -> tuple[float, float]:
+    """The longest stretch with nobody talking: (seconds, where it starts). `talk`: (start, end) of
+    everything said, in any order, overlapping or not. Before the first word and after the last count."""
+    best, at, said_until = 0.0, 0.0, 0.0
+    for start, end in sorted((max(0.0, s), min(total, e)) for s, e in talk):
+        if end <= start:
+            continue
+        if start - said_until > best:
+            best, at = start - said_until, said_until
+        said_until = max(said_until, end)
+    if total - said_until > best:
+        best, at = total - said_until, said_until
+    return max(0.0, best), at
 
 
 @dataclass
@@ -50,6 +85,7 @@ def shot_metrics(sl: ShotList) -> dict[str, float]:
     }
     if sl.punch_scales:
         out["punch.scale"] = round(statistics.median(sl.punch_scales), 3)
+    out.update(pace_metrics([st for dur, st in zip(sl.durations, sl.starts) if dur > 0], sl.total))
     return out
 
 
@@ -75,7 +111,56 @@ def timeline_metrics(tl) -> dict[str, float]:
     m = shot_metrics(ShotList(durations, starts, punches, blacks, tl.duration))
     if tl.duration > 0:
         m["speech.share"] = round(100 * talk / tl.duration, 1)
+        m["speech.longest_quiet"] = round(longest_quiet(talk_spans(tl), tl.duration)[0], 1)
     return m
+
+
+def talk_spans(tl) -> list[tuple[float, float]]:
+    """When somebody is talking, in timeline seconds: every word that is in the edit."""
+    from .build import Black
+
+    rate = float(tl.rate)
+    out = []
+    for el in tl.elements:
+        if isinstance(el, Black):
+            continue
+        t0 = el.tl_start / rate
+        for w in el.words:
+            start, end = max(w.start, el.src_in), min(w.end, el.src_out)
+            if end > start:
+                out.append((t0 + start - el.src_in, t0 + end - el.src_in))
+    return out
+
+
+def pace_lines(tl, metrics: dict[str, float]) -> list[str]:
+    """The pace of an edit in words, for report.md."""
+    total = tl.duration
+    if total <= 0 or "pacing.opening_cuts_per_min" not in metrics:
+        return []
+    from .timebase import fmt_seconds
+
+    opening = metrics["pacing.opening_cuts_per_min"]
+    out = []
+    if total <= OPENING_S:
+        out.append(
+            f"- Opening pace: **{opening:g} cuts a minute** over the whole edit "
+            f"({fmt_seconds(total)}; it is shorter than the 2 minutes an opening is measured over, so there is no body pace)."
+        )
+    else:
+        out.append(f"- Opening pace (first 2 minutes): **{opening:g} cuts a minute**.")
+        body = metrics.get("pacing.body_cuts_per_min")
+        if body is None:
+            out.append(f"- Body pace: not given; only {fmt_seconds(total - OPENING_S)} follows the opening.")
+        else:
+            out.append(f"- Body pace (after that): **{body:g} cuts a minute**.")
+    quiet, at = longest_quiet(talk_spans(tl), total)
+    if not talk_spans(tl):
+        out.append("- Nobody talks in this edit.")
+    else:
+        out.append(
+            f"- Longest stretch without talking: **{quiet:.0f} s**, from {fmt_seconds(at)} to {fmt_seconds(at + quiet)}."
+        )
+    return out
 
 
 AUDIO_KEYS = {"audio.integrated_lufs", "audio.music_bed"}

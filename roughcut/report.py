@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .build import Black, Timeline
-from .metrics import compare
+from .metrics import compare, pace_lines
 from .timebase import fmt_seconds, frames_to_timecode
 
 
@@ -239,6 +239,10 @@ def write_report(
         )
     if issues:
         L += ["## Check these", ""] + [f"- {w}" for w in issues] + [""]
+
+    pace = pace_lines(tl, metrics)
+    if pace:
+        L += ["## Pace", "", *pace, ""]
 
     rows = compare(metrics, targets)
     if rows:

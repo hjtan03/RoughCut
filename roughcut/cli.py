@@ -737,6 +737,13 @@ def style_list() -> None:
             f"{m.get('pacing.cuts_per_min')} cuts/min, punch-ins {m.get('punch.per_min')}/min, "
             f"speech {m.get('speech.share')}%  notes: {'filled' if r['notes_filled'] else 'EMPTY'}"
         )
+        body = m.get("pacing.body_cuts_per_min")
+        quiet = m.get("speech.longest_quiet")
+        click.echo(
+            f"    opening {m.get('pacing.opening_cuts_per_min', '?')} cuts/min (first 2 min), "
+            f"body {'none: too short' if body is None else f'{body} cuts/min'}, "
+            f"longest stretch without talking {'not measured (no captions)' if quiet is None else f'{quiet:g} s'}"
+        )
 
 
 @style.command("rm")

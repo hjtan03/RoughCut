@@ -77,6 +77,9 @@ In `report.md`, in this order:
    to be answered: an ignored note changes nothing.
 3. **Fillers removed.** The ones marked `no word` were cut by sound alone. If a laugh or a breath went
    missing, this is where to look.
+4. **Pace.** Cuts a minute in the first 2 minutes, cuts a minute after that, and the longest stretch
+   without talking, with where it is. If you taught it a taste, the style check below compares the same
+   three numbers with your references.
 
 **The left-out reel.** Play it at double speed, once. If something belongs in the vlog, read the clip and
 time off the screen and say *"bring back C014 at 33 seconds"*.

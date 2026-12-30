@@ -6,7 +6,9 @@ not a copy of anyone.
 ## Per reference
 
 1. `roughcut style add "<link>" --name <short-name>` (needs yt-dlp; a downloaded file also works).
-   It measures shot lengths, teaser pacing, punch-ins, black beats, loudness, talking share and how
+   It measures shot lengths, teaser pacing, opening pace (cuts a minute in the first 2 minutes) and
+   body pace (after that), the longest stretch without talking (only when the video's captions could
+   be fetched), punch-ins, black beats, loudness, talking share and how
    much of the quiet time has music, and makes contact sheets: `taste/refs/<name>/sheets/opening_*.jpg`
    (one frame per shot in the first 90 s) and `body_*.jpg` (every 6 s).
 2. Open every sheet with Read. Fill in `taste/refs/<name>/notes.md`, concrete enough to rebuild:

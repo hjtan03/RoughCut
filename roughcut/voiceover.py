@@ -159,6 +159,7 @@ class VoiceLine:
     file: Path | None = None
     file_in: float = 0.0
     gain_db: float = 0.0
+    quiet_by: float = 0.0  # dB the voice stays under the dialogue target because its peaks leave no room
     words: list[tuple[float, float, str]] = field(default_factory=list)  # (start, end, word) from the line's start
     match: str = ""  # how well the take fits the line: ok | changed | uncertain
     heard: str = ""  # what the take says
@@ -356,6 +357,8 @@ def show(proj: Project, lines: dict[int, VoiceLine], placed: set[int] | None, wp
         note = []
         if ln.use == "card":
             note.append(f"shown as text: “{ln.card}”")
+        elif ln.unrecorded:
+            note.append("not recorded: left out")
         elif ln.use == "skip":
             note.append("skipped")
         elif ln.state == "recorded":
@@ -366,13 +369,21 @@ def show(proj: Project, lines: dict[int, VoiceLine], placed: set[int] | None, wp
             note.append(f"{len(ln.blanks)} blank{'s' if len(ln.blanks) != 1 else ''} to fill in")
         out.append(f"{ln.number:>3}. {ln.seconds:4.1f} s  {ln.text}" + (f"   [{'; '.join(note)}]" if note else ""))
     said = [ln for ln in lines.values() if ln.use == "voice"]
-    blanks = sum(len(ln.blanks) for ln in said)
-    out += [
-        "",
-        f"{len(said)} line{'s' if len(said) != 1 else ''} to record · {fmt_seconds(total_seconds(said))} of voice"
-        f" at {wpm:g} words a minute" + (f" · {blanks} blank{'s' if blanks != 1 else ''} to fill in" if blanks else ""),
-    ]
-    return out
+    waiting = [ln for ln in said if ln.state != "recorded"]
+    done = [ln for ln in said if ln.state == "recorded"]
+    blanks = sum(len(ln.blanks) for ln in waiting)
+    foot = []
+    if done:  # their time is the reading itself, not an estimate
+        foot.append(
+            f"{len(done)} line{'s' if len(done) != 1 else ''} recorded · {fmt_seconds(total_seconds(done))} of voice"
+        )
+    if waiting or not done:
+        foot.append(
+            f"{len(waiting)} line{'s' if len(waiting) != 1 else ''} to record · "
+            f"{fmt_seconds(total_seconds(waiting))} of voice at {wpm:g} words a minute"
+            + (f" · {blanks} blank{'s' if blanks != 1 else ''} to fill in" if blanks else "")
+        )
+    return [*out, "", *foot]
 
 
 PAGE_NAME = "recording-page.html"
@@ -503,7 +514,7 @@ def page(
 <ul class="how">
 <li>You do not need to say the numbers. Read each line the way you would tell it to a friend; the seconds are a guide, not a limit.</li>
 <li>One long take or many files, in any order: both work. If a line goes wrong, say the whole line again; the last complete take is used.</li>
-<li>Small changes of wording and ad-libs are fine. The pictures are re-timed to how you read, never the other way round.</li>
+<li>Small changes of wording are fine, and so is a word or two of your own inside a line. A whole new sentence is noted for you to decide on. The pictures are re-timed to how you read, never the other way round.</li>
 <li>Put the recording in <code>{folder}</code> when you are done.</li>
 <li>To change the words, edit <code>script.md</code> in the project folder: what is written there wins.</li>
 </ul>
@@ -584,4 +595,7 @@ def write_page(
     )
     out = proj.root / PAGE_NAME
     cachefile.write_text(out, text)
+    folder = proj.root / RECORDINGS_DIR  # the page says "put your recording here": let it exist
+    if not folder.exists() and not folder.is_symlink():
+        folder.mkdir(parents=True)
     return out

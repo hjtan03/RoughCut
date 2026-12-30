@@ -27,8 +27,8 @@ of this roughcut version, and that folder is where you are reading this from, th
 out of date: tell the user, run `roughcut skill install`, and read them again.
 
 Coming back to a project, or unsure what is done: `roughcut status <name>` says which clips are
-analysed or skipped, which mode the project is in and what stage it has reached (first pass, waiting
-for recording, recording matched, re-edited), whether the last build matches plan.json, what is
+analysed or skipped, which mode the project is in and what stage it has reached (first pass, then `built`
+without a voiceover; with one: waiting for recording, recording matched, re-edited), whether the last build matches plan.json, what is
 waiting for a person to look at, and the command to run next. An error is one line that says what to do; when it ends with
 `Details: …/logs/….log`, or `status` names a log under "what went wrong", read that file before trying
 anything else.
@@ -99,7 +99,7 @@ anything else.
    hour for a six-minute vlog is normal), it knows nothing of the storyboard, it only finds retakes
    inside one clip (`Said in more than one clip` in footage.md has the others), it puts each place
    label on the scene's first item (move it to the establishing shot), and it sets
-   `"captions": "none"` (ask, or keep that default). Writing a long plan with a small script is fine.
+   `"captions": "none"` (ask, or keep that default). Writing a long plan with a small script is fine: keep the script in `projects/<name>/`, where the next session finds it.
    For a cut inside a sentence use `roughcut words <name> --find "the words"`: it prints the item to
    paste; see "Cutting inside a sentence" in
    [references/reading-the-analysis.md](references/reading-the-analysis.md). A draft label that still reads
@@ -108,16 +108,24 @@ anything else.
 7. **Check loop.** `roughcut check <name>` until there are no errors; read every warning and either
    fix the plan or accept it on purpose. Compare the style check with the targets; fix big misses
    (shots far longer than the taste's median usually means a long hold that needs b-roll or a cut).
-   With no taste there is no style check. The length the user asked for is not checked either:
-   compare it with the `OK: 5:51.5, …` line yourself. In that line `shots` counts pieces (an item
-   split by a removed pause or a camera cut is several) and `markers` counts your `markers` plus
-   every `review` note.
+   With no taste there is no style check. Under the `OK: 5:51.5, …` line `check` says where the time
+   goes (talking, under the voiceover, pictures, each section), how the length compares with the
+   storyboard's `target_length`, and how many beats have items. When the plan is over a length the
+   user agreed to, tell them before you cut something they approved; when the length was your own
+   estimate, you may correct `target_length` and say so in `assumptions`. In the `OK` line `shots`
+   counts pieces (an item split by a removed pause or a camera cut is several), `labels` counts
+   labels plus text cards, and `markers` counts your `markers`, every `review` note and one automatic
+   note per repeated-footage warning. A line that starts with `·` instead of `!` is a standing note
+   (Resolve shows no markers): nothing to fix, and `status` does not count it.
 8. **Build + look.** `roughcut build <name>` (preview and left-out reel are made unless
    `roughcut.toml` turns them off), then `roughcut frames <name>` and open the QA sheets: they show
    the frame on each side of every cut, so look for flashes of a wrong shot, black frames, a punch-in
    that crops a face badly. A label that starts after a cut is on none of them: run
    `roughcut frames <name> --labels` (one frame from the middle of every label, `qa/labels_NN.jpg`)
-   and look for labels on the wrong shot or over faces. `--at 0:47,1:12` shows any other moment.
+   and look for labels on the wrong shot or over faces. `--at 0:47,1:12` shows any other moment, and
+   `--big` with either makes the frames three times the size: use it to read a small label such as
+   `place`. When a build prints `same cut as vN`, only labels, captions, markers or sound changed:
+   look at the label sheet, not at every cut again.
    Captions are not drawn in the preview: read the `.srt` for wrong words and lines that start
    before their shot. Fix and rebuild (each build is a new vN
    folder; nothing is overwritten). Read `report.md`: "Check these" (clips whose talking could not be
@@ -126,7 +134,9 @@ anything else.
    Then what to check, in this order: fillers cut from sound alone (`no word` rows: the ones to listen
    to), possible fillers left in and your own `review` notes (both under "Markers" in report.md: give the
    user the timecodes, Resolve does not show them on the timeline), and
-   clips flagged ⚑ for loudness. Mention the preview and the left-out reel. If a mic recording was
+   clips flagged ⚑ for loudness. Mention the preview, and the left-out reel if one was made. If the
+   user never saw the storyboard (lazy or away), open with the story and the question in two lines,
+   and say which beats were left out and why. If a mic recording was
    matched, say the timeline still plays the camera's audio. Say "none" for a category that is
    empty (no "Possible fillers left in" section means there were none). If the user wants chapters,
    point at `chapters.txt` (YouTube format; when the first chapter label is not at the start it
@@ -163,12 +173,14 @@ reference, never copy one creator's graphics, wording or music.
 
 - Only write facts the footage supports. Labels and captions come from what is said or shown; a
   word marked `word?` in footage.md is uncertain: ask or leave it out. An unmarked word can be wrong
-  too: a foreign word, a name, or one that makes no sense where it stands is treated the same. Never
-  invent prices, places, names.
+  too: a foreign word, a name, or one that makes no sense where it stands is treated the same. When
+  nobody can be asked (lazy or away), leave it off the screen, note it in `assumptions`, and ask in
+  the delivery. Never invent prices, places, names.
 - A voiceover script is the user speaking: never put an event, a feeling or a fact in their mouth
   that they did not give you. What you do not know is a `[BLANK: …]`. `script.md` is theirs to
   change, and their wording wins over yours.
-- Never write into `projects/<name>/voiceover/`: it holds the user's recordings.
+- Never write into `projects/<name>/voiceover/`: it holds the user's recordings. roughcut makes the
+  empty folder itself.
 - Times in plan.json are seconds in the source file, exactly as footage.md shows them.
 - Don't move, rename, delete or re-encode the user's footage. RoughCut only reads it.
 - Music must be the user's own or licensed; ask where it is (`music_dirs` in roughcut.toml).

@@ -280,6 +280,21 @@ def test_the_page_is_one_file_with_every_line_its_seconds_tone_and_a_script_only
     assert '<meta name="roughcut-script" content="abc123">' in page
 
 
+def test_writing_the_page_makes_the_folder_it_asks_for(fake, tmp_path):
+    """The user was told three times to put audio in voiceover/, a folder that did not exist."""
+    proj = with_script(fake)
+    voiceover.write_page(proj, None, lines_of(), 145)
+    assert (proj.root / "voiceover").is_dir() and not list((proj.root / "voiceover").iterdir())
+    # Theirs already, even as a link to where they keep recordings: left exactly as it is.
+    (proj.root / "voiceover").rmdir()
+    elsewhere = tmp_path / "recordings"
+    elsewhere.mkdir()
+    (elsewhere / "take.m4a").write_bytes(b"x")
+    (proj.root / "voiceover").symlink_to(elsewhere)
+    voiceover.write_page(proj, None, lines_of(), 145)
+    assert (proj.root / "voiceover").is_symlink() and (elsewhere / "take.m4a").read_bytes() == b"x"
+
+
 def test_the_page_knows_which_script_it_was_made_from(fake):
     proj = with_script(fake)
     assert voiceover.page_stamp(proj.root / voiceover.PAGE_NAME) is None
@@ -376,9 +391,9 @@ def first_pass(ready, monkeypatch, script=SCRIPT, plan=True):
     return proj
 
 
-def fake_build(proj, recorded=False) -> Path:
+def fake_build(proj, recorded=False, again=False) -> Path:
     out = proj.out_dir / "v1"
-    out.mkdir(parents=True)
+    out.mkdir(parents=True, exist_ok=again)
     shutil.copy2(proj.plan_file, out / "plan.json")
     shutil.copy2(voiceover.script_path(proj), out / "script.md")
     cues = [{"line": n, "state": "recorded" if recorded else "reserved"} for n in (1, 2, 4, 7)]
@@ -402,10 +417,16 @@ def test_status_sums_up_the_script_and_waits_for_the_recording(ready, monkeypatc
     fake_build(proj)
     text, todo = said(ready)
     assert "stage: waiting for recording" in text
-    assert todo == (
-        f"next: record the lines on projects/{proj.name}/recording-page.html and put the recording in "
+    record = (
+        f"record the lines on projects/{proj.name}/recording-page.html and put the recording in "
         f"projects/{proj.name}/voiceover/"
     )
+    # The blank comes first: `next` is the line a session acts on, and it went straight to recording.
+    assert todo == f"next: fill in the blank in script.md (line 4), then {record}"
+    script = voiceover.script_path(proj)
+    script.write_text(script.read_text().replace("[BLANK: how much?]", "two hundred yen"))
+    fake_build(proj, again=True)
+    assert said(ready)[1] == f"next: {record}"
 
 
 def test_changing_the_script_makes_the_build_old(ready, monkeypatch):
@@ -493,6 +514,7 @@ def test_the_build_times_the_pictures_and_says_what_was_made(spoken):
     report = (root / "out" / "v1" / "report.md").read_text()
     assert "## Voiceover" in report and "None recorded yet" in report and "computer reading" in report
     assert "script line 2 still has a blank to fill in" in report
+    assert (root / "voiceover").is_dir()  # where the recording goes
 
 
 def test_the_scratch_voice_is_heard_in_the_preview(spoken):
@@ -566,4 +588,4 @@ def test_status_after_the_first_build(spoken):
     (root / "analysis" / "footage.md").write_text("notes")
     out = run(ws, "status", "trip").output
     assert "stage: waiting for recording" in out, out
-    assert "next: record the lines on projects/trip/recording-page.html" in out
+    assert "next: fill in the blank in script.md (line 2), then record the lines on projects/trip/recording-page" in out

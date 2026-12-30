@@ -171,3 +171,37 @@ def test_status_lists_storyboard_problems_and_says_what_to_do(proj, monkeypatch)
     write(proj, {**GOOD, "question": ""})
     out = "\n".join(status.lines(proj))
     assert "storyboard.json: 1 problem(s)" in out and "storyboard.question: required" in out
+
+
+# ---------------------------------------------------------------- one storyboard, two edits
+
+
+def test_a_beat_can_be_in_one_edit_only(proj):
+    """A beat cut for length from the voiceover edit had to be deleted, and was gone for both."""
+    beats = [*GOOD["beats"], {"id": "breakfast", "for": "the big bread", "carrier": "talk", "only": "no-voiceover"}]
+    sb = storyboard.from_dict({**GOOD, "beats": beats}, proj)
+    assert [b.id for b in sb.beats_in("voiceover")] == ["hook", "arrival", "history", "night"]
+    assert [b.id for b in sb.beats_in("no-voiceover")] == ["hook", "arrival", "night", "breakfast"]
+    assert [b.id for b in sb.beats_in(None)] == ["hook", "arrival", "history", "night", "breakfast"]
+    assert "(only in the no-voiceover edit)" in next(ln for ln in storyboard.lines(sb, proj) if " breakfast " in ln)
+    assert "left out" in next(ln for ln in storyboard.lines(sb, proj, "voiceover") if " breakfast " in ln)
+    assert "breakfast" not in "\n".join(storyboard.brief(sb, "voiceover"))
+    assert storyboard.plan_notes(sb, ["hook", "arrival", "history", "night"], "voiceover") == []
+    assert "only: the one edit this beat is in" in problems(proj, beats=[{**beats[-1], "only": "sometimes"}])
+
+
+def test_assumptions_can_belong_to_one_edit(proj):
+    """Each report printed the other edit's decisions under "Decided without asking"."""
+    given = {"both": ["Captions off."], "voiceover": ["Line 10 shown as text."], "no-voiceover": ["Bridge clip out."]}
+    sb = storyboard.from_dict({**GOOD, "assumptions": given}, proj)
+    assert sb.assumed("voiceover") == ["Captions off.", "Line 10 shown as text."]
+    assert sb.assumed("no-voiceover") == ["Captions off.", "Bridge clip out."]
+    assert sb.assumed(None) == [
+        "Captions off.",
+        "(voiceover edit) Line 10 shown as text.",
+        "(no-voiceover edit) Bridge clip out.",
+    ]
+    assert "  - Bridge clip out." not in storyboard.lines(sb, proj, "voiceover")
+    assert storyboard.from_dict(GOOD, proj).assumed("voiceover") == ["Target length 6 minutes: nobody said."]
+    assert "storyboard.assumptions: unknown key 'lazy'" in problems(proj, assumptions={"lazy": ["x"]})
+    assert "storyboard.assumptions.voiceover: a list of sentences" in problems(proj, assumptions={"voiceover": "x"})

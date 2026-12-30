@@ -52,7 +52,7 @@ def test_the_list_for_the_user_has_no_clip_ids_and_no_times(proj):
     text = "\n".join(out)
     assert out[0] == "Story: Three days in a city with no plan, told through what we ate."
     assert "The question it answers: Can you eat well without booking anything?" in out
-    assert "Length: about 6:00" in text
+    assert "Length: about 6:00\n" in text
     assert " 1. hook: why this trip, and the question (voiceover; without it: text on screen)" in out
     assert " 3. history: why the market exists (voiceover; left out without it)" in out
     assert "Built around: the first bite" in out
@@ -240,3 +240,118 @@ def test_word_time_corrections_go_to_the_log_not_the_terminal(fake, monkeypatch,
         analyze._refit(src, fake.analyses["C001"].transcript, fake.audio["C001"])
     (record,) = [r for r in caplog.records if "of silence" in r.getMessage()]
     assert getattr(record, "file_only", False) is True
+
+
+# --- the length, before anyone is promised one
+
+
+def _talk_and_pictures(fake):
+    return fake.builder(
+        {
+            **PLAN,
+            "items": [
+                {"clip": "C001", "in": 0.5, "out": 4.0, "section": "arrival"},
+                {"clip": "C002", "in": 2.0, "out": 8.0, "section": "night"},
+            ],
+        }
+    ).build()
+
+
+def test_check_says_where_the_time_goes(fake, proj):
+    """A 4:30 storyboard built to 6:53 and nothing said so: the target was never compared."""
+    tl = _talk_and_pictures(fake)
+    out = storyboard.length_lines(tl, None)
+    assert out[0].startswith("  talking 0:0") and "· pictures and black 0:06.0" in out[0]
+    assert out[1].startswith("  by section: arrival 0:0") and "· night 0:06.0" in out[1]
+    assert len(out) == 2
+
+
+def test_check_compares_the_length_with_the_one_the_storyboard_asks_for(fake, proj):
+    tl = _talk_and_pictures(fake)
+    over = "\n".join(storyboard.length_lines(tl, 1.0))
+    assert (
+        "! the storyboard asks for 0:01.0: this is 0:06." in over and " over. Cut, or offer the honest length" in over
+    )
+    short = "\n".join(storyboard.length_lines(tl, 60.0))
+    assert (
+        "! the storyboard asks for 1:00.0: this is 0:5" in short
+        and " short. Put back what was cut for length, or offer" in short
+    )
+    assert "  ✓ the storyboard asks for 0:09.5" in storyboard.length_lines(tl, 9.5)  # within a few seconds
+
+
+def test_the_check_command_prints_it(fake, proj, monkeypatch):
+    storyboard.path(proj).write_text(json.dumps({**GOOD, "target_length": 1}))
+    proj.plan_file.write_text("{}")
+    monkeypatch.setattr("roughcut.cli._proj", lambda name, **kw: proj)
+    monkeypatch.setattr("roughcut.pipeline.check", lambda p, plan=None: (_talk_and_pictures(fake), {}, {"targets": {}}))
+    out = CliRunner().invoke(main, ["check", "t"], catch_exceptions=False).output
+    assert out.startswith("OK: 0:07.") and "\n  ! the storyboard asks for 0:01.0" in out and "by section:" in out
+
+
+def test_check_says_it_held_the_plan_against_the_storyboard(proj):
+    """With every beat covered `check` said nothing, which also is what it says when it never looked."""
+    sb = storyboard.from_dict({**GOOD, "beats": [{**b, "note": "needs explaining"} for b in GOOD["beats"]]}, proj)
+    sections = ["hook", "arrival", "Arrival", "night", ""]
+    assert storyboard.cover_lines(sb, sections, "voiceover") == ["  storyboard: 3 of 4 beats have items"]
+    assert storyboard.cover_lines(sb, sections, "no-voiceover") == [
+        "  storyboard: 3 of 3 beats have items; not in this edit: history (needs explaining)"
+    ]
+    assert storyboard.cover_lines(sb, ["somewhere"], None) == []
+    assert "note: needs explaining" in next(ln for ln in storyboard.lines(sb, proj) if " history " in ln)
+
+
+# --- notes that nothing in the plan can clear
+
+
+def test_the_note_about_markers_is_not_counted_as_a_warning(fake, proj, monkeypatch):
+    """`status` said `1 warning(s)` on every healthy project, and a real one would hide behind it."""
+    from roughcut import media, pipeline, resolve, status
+
+    plan = {**PLAN, "items": [{"clip": "C002", "in": 2.0, "out": 5.0}], "markers": [{"at": {"tl": 1.0}, "note": "MAP"}]}
+    tl = fake.builder(plan).build()
+    tl.warnings += resolve.warnings(tl)
+    (standing,) = [w for w in tl.warnings if resolve.is_standing(w)]
+    assert "this note will not be on the timeline" in standing
+    proj.plan_file.write_text(json.dumps(plan))
+    monkeypatch.setattr(pipeline, "check", lambda p, plan=None: (tl, {}, {"targets": {}}))
+    monkeypatch.setattr(media, "discover", lambda paths, skip=(): [])
+    assert any(ln.startswith("plan.json: 0:03.0, 1 shots, 0 warning(s)") for ln in status.lines(proj))
+    monkeypatch.setattr("roughcut.cli._proj", lambda name, **kw: proj)
+    out = CliRunner().invoke(main, ["check", "t"], catch_exceptions=False).output
+    assert "\n  · Resolve does not show markers" in out and "  ! Resolve" not in out
+
+
+def test_the_repeat_warning_names_the_sections_that_may_repeat(fake, proj):
+    tl = fake.builder(_repeat("arrival")).build()
+    (w,) = [w for w in tl.warnings if "already used" in w]
+    assert "a section named teaser, hook, intro or preview" in w
+
+
+# --- the build says when only the dressing changed
+
+
+def _version(root, name: str, elements: list) -> object:
+    folder = root / name
+    folder.mkdir(parents=True)
+    (folder / "timeline.json").write_text(json.dumps({"elements": elements, "labels": [name]}))
+    return folder
+
+
+def test_a_build_with_the_same_pictures_says_so(tmp_path):
+    """Three labels moved, and nine cut sheets to look through again to find that nothing had."""
+    from roughcut.cli import _same_cut_as
+
+    cut = [{"item": 1, "at": 0.0, "dur": 2.0}, {"item": 2, "at": 2.0, "dur": 3.0}]
+    v1 = _version(tmp_path, "v1", cut)
+    assert _same_cut_as(v1) == ""
+    assert _same_cut_as(_version(tmp_path, "v2", cut)) == "v1"
+    assert _same_cut_as(_version(tmp_path, "v3", [*cut[:1], {"item": 2, "at": 2.0, "dur": 3.5}])) == ""
+    assert _same_cut_as(_version(tmp_path, "v10", cut)) == ""  # held against v3, the one before it
+
+
+def test_a_report_without_a_reel_does_not_send_anyone_to_it():
+    import inspect
+
+    text = inspect.getsource(report.write_report)
+    assert 'if outputs.get("reel")' in text and "No left-out reel was made for this build" in text

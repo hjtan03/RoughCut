@@ -110,7 +110,7 @@ and drops: [docs/resolve-compatibility.md](docs/resolve-compatibility.md).
 | `roughcut status <project>` | where a project stands: clips analysed or skipped, last build, what to review, the log file if the last run went wrong, what to run next |
 | `roughcut words <project> [clip] [from-to] [--find "text"]` | the time of every word, or the plan item for a phrase, for cuts inside a sentence |
 | `roughcut where <project> <time>` | which plan item / source clip / words are at a time in the edit |
-| `roughcut frames <project>` | contact sheets of every cut, for checking by eye |
+| `roughcut frames <project>` | contact sheets of every cut, for checking by eye (`--labels`, `--at`, and `--big` to read small text) |
 | `roughcut broll <project> [--count 10]` | rank every b-roll candidate by picture quality; sheet of the best and worst picks |
 | `roughcut eval <project> <labels.fcpxml> [--accept]` | score tightening against markers you placed by ear; fails if worse than the stored baseline |
 | `roughcut style add <link\|file>` / `style build` / `style list` / `style weight` / `style rm` | learn taste from references |

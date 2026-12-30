@@ -47,6 +47,9 @@ STRETCHED_MIN_S = 0.6
 STRETCHED_FACTOR = 2.5
 
 
+# A voiceover line shown as text sits over its pictures, where plain white text can vanish.
+VOICE_CARD = {"preset": "card", "bg": "#000000B3"}
+
 # Sections that may show footage used again later: an opening promises what is coming.
 OPENINGS = ("teaser", "hook", "cold open", "intro", "preview")
 
@@ -1045,7 +1048,7 @@ class Builder:
                         OverlayCue(
                             number=self._overlay_n,
                             text=ln.card,
-                            style="card",
+                            style=dict(VOICE_CARD),  # over a picture, not on black: it needs a backing
                             tl_start=at,
                             tl_dur=n,
                             card=b.pieces[0].item,
@@ -1185,7 +1188,8 @@ class Builder:
                 if overlap > 0.25 and not repeat_ok:
                     tl.warnings.append(
                         f"item {pc.item}: {pc.clip} {pc.src_in:.2f}–{pc.src_out:.2f}s plays footage already used in "
-                        f'item {other.item} ({overlap:.1f}s overlap). Set "allow_repeat": true if intended.'
+                        f'item {other.item} ({overlap:.1f}s overlap). Set "allow_repeat": true if intended; an opening that '
+                        f"shows what comes later is a section named {', '.join(OPENINGS[:2])}, intro or preview."
                     )
                     tl.markers.append(MarkerCue(pc.tl_start, f"REPEAT: same footage as item {other.item}", "warning"))
                     break

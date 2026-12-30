@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -24,7 +25,8 @@ from . import cachefile, loudness, media
 from . import transcribe as tr
 from .config import Settings
 from .project import Project
-from .voiceover import BLANK, RECORDINGS_DIR, ScriptLine, VoiceLine
+from .timebase import fmt_seconds
+from .voiceover import BLANK, RECORDINGS_DIR, ScriptLine, VoiceLine, spoken_words
 
 log = logging.getLogger("roughcut")
 
@@ -39,7 +41,7 @@ AUDIO_TYPES = frozenset(
 # written word left out 1, an extra word in the middle half of that; similarity is 1 - cost / words.
 EXTRA_WORD = 0.5
 NEAR_WORD = 0.35  # "rained" for "rains", a name the transcript spelt its own way
-OK = 0.92  # at or above: the line as written
+OK = 0.92  # at or above, and no word added, left out or swapped: the line as written
 COMPLETE = 0.72  # at or above: the whole line, in the reader's own words
 # Below COMPLETE a take is only used when nothing better exists, and is always listed as uncertain.
 
@@ -86,7 +88,7 @@ class Heard:
     start: float
     end: float
     text: str
-    key: str  # as compared: lower case, no punctuation
+    key: str  # lower case, no punctuation
 
 
 @dataclass
@@ -161,10 +163,16 @@ class Take:
     first: int  # its first and last word in that recording
     last: int
     similarity: float
+    changes: list[str] = field(default_factory=list)  # words added, left out or swapped, for a person
 
     @property
     def state(self) -> str:
-        return "ok" if self.similarity >= OK else "changed" if self.similarity >= COMPLETE else "uncertain"
+        """`ok`: the line as written (a word the recogniser spelt its own way does not count).
+        `changed`: the whole line, with words of the reader's own. `uncertain`: so different that it
+        may not be this line at all; used only because nothing better was found."""
+        if self.similarity < COMPLETE:
+            return "uncertain"
+        return "changed" if self.changes or self.similarity < OK else "ok"
 
     @property
     def complete(self) -> bool:
@@ -192,8 +200,54 @@ class Matched:
     adlibs: dict[int, str]  # line -> the unscripted words kept with its take
 
 
+_MORE_DIGITS = re.compile(r"^[,.]\d")
+
+
+def word_tokens(words: list[Heard]) -> list[list[str]]:
+    """Each heard word as it is said, for comparing with the script ("3,000" is two words). A
+    recogniser sometimes writes one number as two words, `10` and `,000`: they are read together, and
+    the second keeps the number's last word, so a take that ends on the number ends after all of it."""
+    out: list[list[str]] = []
+    k = 0
+    while k < len(words):
+        run = [words[k]]
+        while (
+            k + len(run) < len(words) and run[-1].text[-1:].isdigit() and _MORE_DIGITS.match(words[k + len(run)].text)
+        ):
+            run.append(words[k + len(run)])
+        said = tr.spoken_tokens("".join(w.text for w in run)) or [words[k].key]
+        # Spread over the words of the run: one each from the end, the first word takes the rest.
+        tail = min(len(run) - 1, max(0, len(said) - 1))
+        parts = [said[: len(said) - tail]] + [[t] for t in said[len(said) - tail :]]
+        out += parts + [[] for _ in range(len(run) - len(parts))]
+        k += len(run)
+    return out
+
+
 def line_tokens(text: str) -> list[str]:
-    return tr.normalize(BLANK.sub(" ", text)).split()
+    return tr.spoken_tokens(BLANK.sub(" ", text))
+
+
+def differences(line: list[str], heard: list[str]) -> list[str]:
+    """How a reading differs from the line in whole words, for a person: what was added, left out or
+    swapped. A word heard nearly as written ("Wenno" for "Ueno"), or one word heard as two
+    ("hand carts"), is the recogniser's spelling and is not listed."""
+    out: list[str] = []
+    for op, a0, a1, b0, b1 in SequenceMatcher(None, line, heard, autojunk=False).get_opcodes():
+        wrote, said = line[a0:a1], heard[b0:b1]
+        if op == "equal":
+            continue
+        if op == "replace":
+            if len(wrote) == len(said) and all(_cost(w, s) < 1.0 for w, s in zip(wrote, said)):
+                continue
+            if _joined("".join(wrote), "".join(said)) < 1.0 or _joined("".join(said), "".join(wrote)) < 1.0:
+                continue
+            out.append(f"“{' '.join(wrote)}” → “{' '.join(said)}”")
+        elif op == "delete":
+            out.append(f"left out “{' '.join(wrote)}”")
+        else:
+            out.append(f"added “{' '.join(said)}”")
+    return out
 
 
 _near: dict[tuple[str, str], float] = {}
@@ -210,6 +264,14 @@ def _cost(a: str, b: str) -> float:
     return hit
 
 
+def _joined(one: str, two: str) -> float:
+    """What it costs to hear the two words `two` (run together here) where the one word `one` was
+    written, or the other way round. Stricter than `_cost`: "it had" is not "had"."""
+    if one == two:
+        return 0.0
+    return NEAR_WORD if len(one) >= 6 and SequenceMatcher(None, one, two).ratio() >= 0.85 else 1.5
+
+
 def _allowed(n: int) -> float:
     """How much a reading of an `n`-word line may differ and still be a candidate. Short lines get
     little room: two words out of three is not that line."""
@@ -224,6 +286,7 @@ def find(line: list[str], heard: list[str]) -> list[tuple[int, int, float]]:
         return []
     cost = [0.0] * (n + 1)  # for the part of the line read so far, ending at each heard word
     start = list(range(n + 1))  # where that reading began
+    before: tuple[list[float], list[int]] | None = None  # the same, one written word earlier
     for i in range(1, m + 1):
         word = line[i - 1]
         new_cost, new_start = [float(i)] * (n + 1), [0] * (n + 1)
@@ -233,7 +296,16 @@ def find(line: list[str], heard: list[str]) -> list[tuple[int, int, float]]:
                 best, begun = cost[j] + 1.0, start[j]
             if new_cost[j - 1] + EXTRA_WORD < best:  # an extra word was said
                 best, begun = new_cost[j - 1] + EXTRA_WORD, new_start[j - 1]
+            if j >= 2:  # one written word heard as two: "handcarts" as "hand carts"
+                joined = cost[j - 2] + _joined(word, heard[j - 2] + heard[j - 1])
+                if joined < best:
+                    best, begun = joined, start[j - 2]
+            if before is not None:  # two written words heard as one
+                joined = before[0][j - 1] + _joined(heard[j - 1], line[i - 2] + word)
+                if joined < best:
+                    best, begun = joined, before[1][j - 1]
             new_cost[j], new_start[j] = best, begun
+        before = (cost, start)
         cost, start = new_cost, new_start
     limit = _allowed(m)
     ends = sorted((cost[j], start[j], j - 1) for j in range(1, n + 1) if cost[j] <= limit + 1e-9 and start[j] < j)
@@ -242,8 +314,13 @@ def find(line: list[str], heard: list[str]) -> list[tuple[int, int, float]]:
         # A reading that stops before the end of the line is a false start, however much of the line
         # it got through; one that begins in the middle is not this line either.
         edge = 1 if m <= 4 else 2  # how far from each end of the line the reading may begin and stop
-        whole = any(_cost(w, heard[a]) < 1.0 for w in line[:edge]) and any(
-            _cost(w, heard[b]) < 1.0 for w in line[-edge:]
+        # (A written word heard as two, "hand carts", begins or ends the reading as well as one word does.)
+        whole = (
+            any(_cost(w, heard[a]) < 1.0 for w in line[:edge])
+            or (a < b and any(_joined(w, heard[a] + heard[a + 1]) < 1.0 for w in line[:edge]))
+        ) and (
+            any(_cost(w, heard[b]) < 1.0 for w in line[-edge:])
+            or (a < b and any(_joined(w, heard[b - 1] + heard[b]) < 1.0 for w in line[-edge:]))
         )
         if whole and all(b < fa or a > fb for fa, fb, _ in found):
             found.append((a, b, c))
@@ -254,11 +331,16 @@ def match(script: list[ScriptLine], recordings: list[Recording]) -> Matched:
     """Find every reading of every line, and choose the last complete one of each."""
     lines = {ln.number: line_tokens(ln.text) for ln in script}
     candidates: list[Take] = []
+    spoken: dict[int, list[list[str]]] = {}
     for r, rec in enumerate(recordings):
-        heard = [w.key for w in rec.words]
+        spoken[r] = word_tokens(rec.words)
+        owner = [k for k, said in enumerate(spoken[r]) for _ in said]  # the word each token is part of
+        heard = [t for said in spoken[r] for t in said]
         for number, tokens in lines.items():
             for a, b, c in find(tokens, heard):
-                candidates.append(Take(number, r, a, b, round(1.0 - c / len(tokens), 3)))
+                take = Take(number, r, owner[a], owner[b], round(1.0 - c / len(tokens), 3))
+                take.changes = differences(tokens, heard[a : b + 1])
+                candidates.append(take)
 
     # Two lines may both look like the same stretch of speech. The better match has it.
     taken: dict[int, list[tuple[int, int, int]]] = {}  # recording -> (first, last, line)
@@ -295,7 +377,7 @@ def match(script: list[ScriptLine], recordings: list[Recording]) -> Matched:
             while k + 1 < len(rec.words) and free[k + 1] and rec.words[k + 1].start - rec.words[k].end < RUN_GAP:
                 k += 1
             b, k = k, k + 1
-            said = [w.key for w in rec.words[a : b + 1]]
+            said = [t for part in spoken[r][a : b + 1] for t in part]
             if all(w in FILLERS for w in said):
                 continue
             begun = _false_start(said, lines)
@@ -380,6 +462,7 @@ def to_json(script: list[ScriptLine], recordings: list[Recording], found: Matche
             "similarity": take.similarity,
             "heard": tr.join_words(w.text for w in rec.words[take.first : take.last + 1]),
             "takes": len(found.takes[number]),
+            **({"changes": take.changes} if take.changes else {}),
             **({"adlib": found.adlibs[number]} if number in found.adlibs else {}),
             "words": [
                 [round(max(0.0, w.start - t_in), 3), round(w.end - t_in, 3), w.text]
@@ -427,7 +510,7 @@ def is_current(proj: Project, takes: dict[str, Any]) -> bool:
     return takes.get("recordings") == fingerprint(proj)
 
 
-def summary(script: list[ScriptLine], takes: dict[str, Any]) -> list[str]:
+def summary(script: list[ScriptLine], takes: dict[str, Any], wpm: float | None = None) -> list[str]:
     """What the match found, for a person: one line of totals, then everything that needs a look."""
     by = {ln.number: ln for ln in script}
     rows = {int(n): row for n, row in takes["lines"].items() if int(n) in by}
@@ -452,6 +535,8 @@ def summary(script: list[ScriptLine], takes: dict[str, Any]) -> list[str]:
                 out.append(
                     f"     heard: “{r['heard']}”  ({r['file']} {_clock(r['in'])}, {round(r['similarity'] * 100)}% alike)"
                 )
+                if r.get("changes"):
+                    out.append(f"     differs: {'; '.join(r['changes'])}")
     asides = [(n, r) for n, r in sorted(rows.items()) if r.get("adlib")]
     if asides:
         out += ["", "Ad-libs kept with their line:"] + [f"  {n}. “{r['adlib']}”" for n, r in asides]
@@ -461,11 +546,43 @@ def summary(script: list[ScriptLine], takes: dict[str, Any]) -> list[str]:
             "",
             "Retakes (the last complete one is used): " + ", ".join(f"line {n} ×{r['takes']}" for n, r in retaken),
         ]
+    begun = sorted(
+        {u["why"].rsplit(" ", 1)[-1] for u in takes.get("unused", []) if u["why"].startswith("a false start")}
+    )
+    if begun:
+        out += ["", "False starts left out: line " + ", ".join(sorted(begun, key=int))]
     rest = [u for u in takes.get("unused", []) if not u["why"].startswith(("an earlier take", "a false start"))]
     if rest:
-        out += ["", "Said but not used:"]
+        out += ["", "Said but not used (a whole sentence of your own: say if it should go in):"]
         out += [f"  {u['file']} {_clock(u['in'])}: “{u['heard']}” ({u['why']})" for u in rest]
+    out += pace_lines(script, takes, wpm)
     return out
+
+
+def reading_pace(script: list[ScriptLine], takes: dict[str, Any]) -> tuple[float, float] | None:
+    """(seconds of voice used, words a minute the lines were read at), or None with nothing matched."""
+    by = {str(ln.number): ln for ln in script}
+    rows = [(by[n], r) for n, r in takes["lines"].items() if n in by and r.get("state") != "missing"]
+    seconds = sum(r["out"] - r["in"] for _, r in rows)
+    words = sum(spoken_words(ln.text) for ln, _ in rows)
+    if seconds <= 0 or not words:
+        return None
+    return seconds, words / seconds * 60.0
+
+
+def pace_lines(script: list[ScriptLine], takes: dict[str, Any], wpm: float | None = None) -> list[str]:
+    """How fast the lines were really read, so the next first pass keeps the right time for them."""
+    pace = reading_pace(script, takes)
+    if pace is None:
+        return []
+    seconds, rate = pace
+    line = f"{fmt_seconds(seconds)} of voice, read at about {round(rate / 5) * 5:g} words a minute"
+    if wpm and abs(rate - wpm) > 0.15 * wpm:
+        line += (
+            f" (the first pass kept time for {wpm:g}: `voiceover_wpm = {round(rate / 5) * 5:g}` in roughcut.toml "
+            "makes the next one fit your reading)"
+        )
+    return ["", line]
 
 
 def _clock(seconds: float) -> str:
@@ -520,13 +637,15 @@ def apply(proj: Project, lines: dict[int, VoiceLine], settings: Settings) -> Non
         ln.words = [(float(s), float(e), str(t)) for s, e, t in row.get("words", [])]
         ln.match, ln.heard = str(row.get("state", "ok")), str(row.get("heard", ""))
         if settings.normalize_loudness:
-            ln.gain_db, _ = loudness.gain_for(
+            ln.gain_db, held = loudness.gain_for(
                 meta.get("lufs"),
                 settings.loudness_target,
                 settings.loudness_max_gain,
                 meta.get("peak"),
                 settings.loudness_peak_ceiling,
             )
+            if held and meta.get("lufs") is not None:
+                ln.quiet_by = round(settings.loudness_target - (float(meta["lufs"]) + ln.gain_db), 1)
         if reworded:
             ln.problem = (
                 f"script line {number} was reworded after it was recorded: the recording is used as it was read "

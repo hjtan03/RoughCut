@@ -67,8 +67,13 @@ roughcut mode tokyo                 # which mode, and which plans exist
 roughcut mode tokyo no-voiceover    # switch; the voiceover plan is kept in plans/
 ```
 
-Each mode has its own plan, so switching back brings the earlier edit back as it was. The storyboard is
-shared: Claude does not go through the footage again.
+Each mode has its own plan, so switching back brings the earlier edit back as it was, and that edit's
+own last build is the current one again: nothing is rebuilt unless the plan changes. Your script and
+recordings stay where they are. The storyboard is shared: Claude does not go through the footage again.
+`roughcut status tokyo` says which edit the last build belongs to (`last build: v5 (no-voiceover)`).
+
+`roughcut check tokyo` prints, under its `OK` line, where the time goes (talking, under the voiceover,
+pictures, and each section) and how the length compares with the one the storyboard asks for.
 
 ### With your voiceover
 
@@ -97,11 +102,15 @@ roughcut build tokyo                # a new version, re-timed to your reading
 ```
 
 `match` lists what needs a look: lines that are **missing**, **uncertain** (used, but check them) or
-**worded differently** (used as you said them), ad-libs kept with their line, and anything said that was
-not used. It writes `projects/tokyo/takes.json`. The build then re-times the pictures around your voice;
+**worded differently** (used as you said them, with the words you added, left out or swapped), ad-libs
+kept with their line, and anything said that was not used: a whole sentence of your own is listed for
+you to decide on. Numbers match however they are written ("three thousand", "3,000"). The last line
+says how fast you really read; if that is far from 145 words a minute, set `voiceover_wpm` in
+`roughcut.toml` so the next first pass keeps the right time. It writes `projects/tokyo/takes.json`. The build then re-times the pictures around your voice;
 your voice is never stretched. Talking on camera and music sequences keep their length. The voice gets
 its own audio track in Resolve, levelled like your dialogue, with camera sound and music lowered under
-it. A line you never recorded is left out and the gap closes; Claude can turn it into a short text card
+it. If the recording's peaks leave no room to bring it up to that level, `check` and the report say by
+how much it falls short and what to do (a limiter in Resolve, or a little more distance from the mic). A line you never recorded is left out and the gap closes; Claude can turn it into a short text card
 if the story needs it.
 
 Every re-edit is a new version (`out/v2`, `v3`, …). **Changes you made in Resolve to an earlier version

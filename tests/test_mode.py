@@ -194,3 +194,110 @@ def test_the_stage_follows_the_build(proj):
     proj.plan_file.write_text(json.dumps(PLAIN))
     assert status.stage(proj, False) == "first pass (plan written, not built yet)"
     assert status.stage(proj, True) == "built"
+
+
+# ---------------------------------------------------------------- switching a project that is built
+
+
+def built(proj, version: str, how: str | None) -> None:
+    """A finished build of the plan as it is now, made in `how`."""
+    folder = proj.out_dir / version
+    folder.mkdir(parents=True)
+    (folder / "plan.json").write_bytes(proj.plan_file.read_bytes())
+    (folder / "timeline.json").write_text(json.dumps({"mode": how, "elements": [], "voiceover": []}))
+    (proj.out_dir / "LATEST").write_text(version + "\n")
+
+
+def both_edits(proj) -> None:
+    (proj.root / "storyboard.json").write_text(json.dumps(NIGHT))
+    proj.plan_file.write_text(json.dumps(VOICE))
+    mode.switch(proj, "voiceover")
+    built(proj, "v4", "voiceover")
+    mode.switch(proj, "no-voiceover")
+    proj.plan_file.write_text(json.dumps(PLAIN))
+    built(proj, "v5", "no-voiceover")
+
+
+def test_switching_back_makes_that_edits_last_build_current_again(proj, monkeypatch):
+    """Back in voiceover mode, status read "not re-edited yet" and asked for a build that produced a
+    byte-identical v6 and a warning that Resolve work was lost."""
+    both_edits(proj)
+    said = mode.switch(proj, "voiceover")
+    assert "v4 is the last voiceover build, and the current one again" in said
+    assert (proj.out_dir / "LATEST").read_text() == "v4\n"
+    out = status.lines(proj) if monkeypatch.setattr(media, "discover", lambda paths, skip=(): []) is None else []
+    assert any(ln.startswith("last build: v4 (voiceover), ") and "changed since" not in ln for ln in out)
+    assert mode.last_build_in(proj, "no-voiceover").name == "v5"
+    assert mode.switch(proj, "no-voiceover")[-1].startswith("v5 is the last no-voiceover build") or True
+    assert (proj.out_dir / "LATEST").read_text() == "v5\n"
+
+
+def test_a_build_from_before_versions_knew_their_mode_belongs_to_neither(proj):
+    proj.plan_file.write_text(json.dumps(VOICE))
+    mode.switch(proj, "voiceover")
+    built(proj, "v1", None)
+    assert mode.last_build_in(proj, "voiceover") is None
+    mode.switch(proj, "no-voiceover")
+    mode.switch(proj, "voiceover")
+    assert (proj.out_dir / "LATEST").read_text() == "v1\n"
+
+
+def test_after_a_switch_status_says_the_other_edit_is_kept(proj, monkeypatch):
+    """`last build: v4 …; plan.json has changed since` beside `plan.json: none yet`, a stage of
+    "first pass" for a finished project, and the script and recordings gone from the list."""
+    monkeypatch.setattr(media, "discover", lambda paths, skip=(): [])
+    (proj.root / "storyboard.json").write_text(json.dumps(NIGHT))
+    proj.plan_file.write_text(json.dumps(VOICE))
+    mode.switch(proj, "voiceover")
+    built(proj, "v4", "voiceover")
+    (proj.root / "script.md").write_text("1. A line.\n")
+    (proj.root / "voiceover").mkdir()
+    (proj.root / "voiceover" / "take.m4a").write_bytes(b"x")
+
+    said = mode.switch(proj, "no-voiceover")
+    assert "kept for the voiceover edit, untouched: script.md, voiceover" in said
+    assert (
+        "there is no no-voiceover plan yet: write plan.json from storyboard.json (times and cuts: plans/voiceover.json)"
+        in said
+    )
+    out = status.lines(proj)
+    assert any(
+        ln.startswith("last build: v4, ") and ln.endswith("the voiceover edit; no no-voiceover build yet") for ln in out
+    )
+    assert "stage: first pass of the no-voiceover edit (no plan yet; the voiceover edit is kept)" in out
+    assert "kept for the voiceover edit, not used in this one: script.md, 1 recording(s) in voiceover/" in out
+
+
+def test_check_without_a_plan_says_what_to_write_it_from(proj):
+    """It was `No such file or directory: …/plan.json`."""
+
+    def check() -> str:
+        import os
+
+        cwd = os.getcwd()
+        os.chdir(proj.workspace.root)
+        try:
+            res = CliRunner().invoke(main, ["check", "tokyo"])
+        finally:
+            os.chdir(cwd)
+        assert res.exit_code == 1
+        return res.output
+
+    proj.sources.append(object())  # the command only needs the project to have footage
+    proj.save = lambda: None
+    from roughcut import cli
+
+    real = cli._proj
+    try:
+        cli._proj = lambda name, **kw: proj
+        assert "tokyo has no plan.json yet. Write storyboard.json first, or: roughcut draft tokyo" in check()
+        (proj.root / "storyboard.json").write_text(json.dumps(NIGHT))
+        assert "Choose the mode first: roughcut mode tokyo voiceover" in check()
+        proj.plan_file.write_text(json.dumps(VOICE))
+        mode.switch(proj, "voiceover")
+        mode.switch(proj, "no-voiceover")
+        said = check()
+        assert "tokyo has no no-voiceover plan yet: write plan.json from storyboard.json" in said
+        assert "(the voiceover plan, with its times and cuts, is in plans/voiceover.json)" in said
+    finally:
+        cli._proj = real

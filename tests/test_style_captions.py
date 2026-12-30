@@ -183,3 +183,101 @@ def test_captions_are_asked_for_by_name_not_by_pattern(monkeypatch, tmp_path):
     style._ytdlp_download("https://example.invalid/watch?v=x", tmp_path)
     langs = calls[1][calls[1].index("--sub-langs") + 1]
     assert "*" not in langs and "en" in langs.split(",")
+
+
+def _ref(ws, slug: str, share: float, captions: bool, weight: float = 1.0) -> None:
+    d = ws.taste_dir / "refs" / slug
+    d.mkdir(parents=True)
+    (d / "meta.json").write_text(
+        json.dumps({"name": slug, "title": slug, "url": f"https://example.invalid/{slug}", "weight": weight})
+    )
+    (d / "metrics.json").write_text(
+        json.dumps(
+            {
+                "speech_version": style.SPEECH_VERSION,
+                "pace_version": style.PACE_VERSION,
+                "metrics": {"speech.share": share, "pacing.cuts_per_min": 20.0 + len(slug)},
+            }
+        )
+    )
+    if captions:
+        (d / "video.en.vtt").write_text(AUTO)
+
+
+def test_references_without_captions_stay_out_of_the_talking_target_only(tmp_path):
+    """Read from the sound, a video with music under it says 97 % talking. Four of those among
+    sixteen references pulled the blended target from about 70 to 77."""
+    from roughcut.config import Workspace
+
+    ws = Workspace.init(tmp_path / "ws")
+    _ref(ws, "a", 62.0, True)
+    _ref(ws, "bb", 70.0, True)
+    _ref(ws, "ccc", 97.0, False, weight=2.0)
+    _ref(ws, "dddd", 98.0, False, weight=2.0)
+    prof = style.build_profile(ws)
+    assert prof["targets"]["speech.share"] == 62.0 and prof["range"]["speech.share"] == [62.0, 70.0]
+    assert prof["left_out"] == {"speech.share": ["ccc", "dddd"]}
+    assert prof["range"]["pacing.cuts_per_min"] == [21.0, 24.0]  # all four count for the rest
+    assert [r["slug"] for r in prof["references"]] == ["a", "bb", "ccc", "dddd"]
+
+
+def test_with_no_captions_anywhere_the_sound_is_all_there_is(tmp_path):
+    from roughcut.config import Workspace
+
+    ws = Workspace.init(tmp_path / "ws")
+    _ref(ws, "a", 80.0, False)
+    _ref(ws, "bb", 90.0, False)
+    prof = style.build_profile(ws)
+    assert prof["targets"]["speech.share"] == 80.0 and prof["left_out"] == {}
+
+
+def test_style_build_says_which_references_it_left_out(tmp_path, monkeypatch):
+    from click.testing import CliRunner
+
+    from roughcut.cli import main
+    from roughcut.config import Workspace
+
+    ws = Workspace.init(tmp_path / "ws")
+    monkeypatch.chdir(ws.root)
+    _ref(ws, "a", 62.0, True)
+    _ref(ws, "music-video", 97.0, False)
+    out = CliRunner().invoke(main, ["style", "build"]).output
+    assert "speech.share = 62.0" in out
+    assert (
+        "speech.share: from the references with captions only. Left out of this one number, kept for the rest: music-video"
+        in out
+    )
+
+
+def test_a_measured_reference_whose_video_was_deleted_is_not_downloaded_again(monkeypatch, tmp_path):
+    """The video is only needed to measure. Asking for the same link again, to get captions that
+    were refused, used to download and measure it all over."""
+    from roughcut.config import Workspace
+
+    ws = Workspace.init(tmp_path / "ws")
+    d = ws.taste_dir / "refs" / "trip"
+    d.mkdir(parents=True)
+    url = "https://example.invalid/watch?v=x"
+    (d / "meta.json").write_text(json.dumps({"name": "trip", "title": "Trip", "url": url, "weight": 2.0}))
+    (d / "notes.md").write_text("my notes")
+    synth.write_wav(d / "audio16k.wav", synth.mix(30.0, [(3.6, synth.voice(1.2)), (27.0, synth.voice(1.0))]))
+    (d / "metrics.json").write_text(
+        json.dumps({"metrics": {"speech.share": 97.0, "pacing.median_shot": 2.1}, "shots": []})
+    )
+    calls = _fake_ytdlp(monkeypatch, tmp_path, "ok")
+    monkeypatch.setattr(style, "_ytdlp_info", lambda url: {"title": "Trip", "channel": "Somebody"})
+    assert style.add_reference(ws, url, name="trip") == d
+    assert len(calls) == 1 and "--skip-download" in calls[0]  # captions only
+    after = json.loads((d / "metrics.json").read_text())["metrics"]
+    assert after["speech.share"] < 15 and "speech.longest_quiet" in after  # read from the captions now
+    assert after["pacing.median_shot"] == 2.1 and (d / "notes.md").read_text() == "my notes"
+    assert not list(d.glob("video.mp4"))
+    assert json.loads((d / "meta.json").read_text())["weight"] == 2.0
+    # And the command does not ask for notes that are already written.
+    from click.testing import CliRunner
+
+    from roughcut.cli import main
+
+    monkeypatch.chdir(ws.root)
+    out = CliRunner().invoke(main, ["style", "add", url, "--name", "trip"]).output
+    assert "Its notes are kept as they are. Next: `roughcut style build`." in out and "fill in notes.md" not in out

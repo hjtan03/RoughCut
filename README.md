@@ -114,7 +114,7 @@ and drops: [docs/resolve-compatibility.md](docs/resolve-compatibility.md).
 | `roughcut broll <project> [--count 10]` | rank every b-roll candidate by picture quality; sheet of the best and worst picks |
 | `roughcut eval <project> <labels.fcpxml> [--accept]` | score tightening against markers you placed by ear; fails if worse than the stored baseline |
 | `roughcut style add <link\|file>` / `style build` / `style list` / `style weight` / `style rm` | learn taste from references |
-| `roughcut taste show\|add\|rm\|keys\|style\|lint` | your rules and label styles |
+| `roughcut taste show\|add\|rm\|keys\|style\|lint` | your rules and label styles. A rule can give a range (`--range 70 80`) and be for one way of editing (`--only voiceover`) |
 | `roughcut selftest <clip or folder>` | 9-second Resolve import check: cuts at known frames, punch-in, mute, black gap, label, marker, with a checklist |
 | `roughcut process <folder>` | no-AI one-shot: new + ingest + draft + build |
 | `roughcut mics <project>` | separate audio files (an external mic's recording) and the clips they line up with |

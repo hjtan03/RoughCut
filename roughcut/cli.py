@@ -509,15 +509,19 @@ def check(name: str, plan_path: Path | None) -> None:
             click.echo(line)
     for w in tl.warnings:
         click.echo(f"  {'·' if is_standing(w) else '!'} {w}")
-    rows = compare(metrics, eff["targets"])
-    if rows:
+    rows = compare(metrics, eff["targets"], eff.get("ranges"))
+    from .metrics import audio_notes, unchecked_lines
+
+    left_out = unchecked_lines(eff.get("unchecked", {}))
+    if rows or left_out:
         click.echo("style check (this edit vs your taste):")
         for label, ours, target, verdict in rows:
             click.echo(
                 f"  {'✓' if verdict == 'ok' else '·'} {label}: {ours} vs {target}"
                 f"{'' if verdict == 'ok' else f' ({verdict})'}"
             )
-    from .metrics import audio_notes
+        for line in left_out:
+            click.echo(f"  – {line}")
 
     for note in audio_notes(eff["targets"]):
         click.echo(f"  ♪ {note}")
@@ -963,7 +967,14 @@ def style_add(source: str, name: str | None, weight: float) -> None:
     d = add_reference(ws, source, name, weight)
     m = json.loads((d / "metrics.json").read_text())["metrics"]
     click.echo(f"added {d.name}: " + ", ".join(f"{k}={v}" for k, v in m.items()))
-    click.echo(f"Next: read {d.relative_to(ws.root)}/sheets/*.jpg and fill in notes.md, then `roughcut style build`.")
+    from .style import list_refs
+
+    if next((r["notes_filled"] for r in list_refs(ws) if r["dir"] == d), False):
+        click.echo("Its notes are kept as they are. Next: `roughcut style build`.")
+    else:
+        click.echo(
+            f"Next: read {d.relative_to(ws.root)}/sheets/*.jpg and fill in notes.md, then `roughcut style build`."
+        )
 
 
 @style.command("list")
@@ -1026,6 +1037,11 @@ def style_build() -> None:
     for k, v in prof["targets"].items():
         lo, hi = prof["range"][k]
         click.echo(f"  {k} = {v}   (refs {lo}–{hi})")
+    for k, slugs in prof.get("left_out", {}).items():
+        click.echo(
+            f"{k}: from the references with captions only. Left out of this one number, kept for the rest: "
+            f"{', '.join(slugs)} (no captions, so their talking was read from the sound, where music counts as talking)"
+        )
 
 
 @main.group()
@@ -1055,11 +1071,13 @@ def taste_show(as_json: bool) -> None:
         click.echo("No taste yet: nothing learned from references, no rules. Edit by the craft defaults.")
         return
     click.echo("targets:")
+    scoped = {r["key"]: t.scope(r) for r in t.active_rules(data) if r.get("key")}
     for k, v in sorted(eff["targets"].items()):
-        click.echo(f"  {k} = {v}   ({eff['origin'].get(k)})")
+        shown = scoped[k] if eff["origin"].get(k, "").startswith("rule") and k in scoped else v
+        click.echo(f"  {k} = {shown}   ({eff['origin'].get(k)})")
     click.echo("rules:")
     for r in t.active_rules(data):
-        key = f"  [{r['key']}={r['value']}]" if r.get("key") else ""
+        key = f"  [{r['key']}={t.scope(r)}]" if r.get("key") else ""
         click.echo(f"  {r['id']} ({r['source']}, {r['added']}): {r['text']}{key}")
     styles = data.get("label_styles", {})
     if styles:
@@ -1073,14 +1091,40 @@ def taste_show(as_json: bool) -> None:
 @click.argument("text")
 @click.option("--key", help="Optional measurable key this rule sets (see `roughcut taste keys`).")
 @click.option("--value", help="Value for --key (number, true/false, or text).")
+@click.option(
+    "--range",
+    "span",
+    nargs=2,
+    type=float,
+    help="Instead of --value, for something an edit is measured on: the lowest and highest that are fine.",
+)
+@click.option(
+    "--only",
+    type=click.Choice(["voiceover", "no-voiceover"]),
+    help="The rule is for edits made this way; the others are not checked against its key.",
+)
 @click.option("--source", default="user", show_default=True, help="user | claude | ref:<slug>")
 @click.option("--replaces", multiple=True, help="Rule id(s) this one replaces.")
-def taste_add(text: str, key: str | None, value: str | None, source: str, replaces: tuple[str, ...]) -> None:
-    """Add a rule, e.g. roughcut taste add "keep captions lowercase" --key captions.case --value lower"""
+def taste_add(
+    text: str,
+    key: str | None,
+    value: str | None,
+    span: tuple[float, float] | None,
+    only: str | None,
+    source: str,
+    replaces: tuple[str, ...],
+) -> None:
+    """Add a rule, e.g. roughcut taste add "keep captions lowercase" --key captions.case --value lower
+
+    A range, for voiceover edits only:
+    roughcut taste add "talking 70 to 80 percent" --key speech.share --range 70 80 --only voiceover"""
     from . import taste as t
 
-    rule = t.add_rule(_ws(), text, key, _parse_value(value), source, list(replaces))
-    click.echo(f"added {rule['id']}")
+    try:
+        rule = t.add_rule(_ws(), text, key, _parse_value(value), source, list(replaces), span or None, only)
+    except ValueError as e:
+        raise click.ClickException(str(e)) from e
+    click.echo(f"added {rule['id']}" + (f": {key} = {t.scope(rule)}" if key else ""))
 
 
 def _parse_value(v: str | None):

@@ -64,7 +64,7 @@ def timeline_metrics(tl) -> dict[str, float]:
     for el in tl.elements:
         secs = el.tl_dur / rate
         if isinstance(el, Black):
-            blacks += 1
+            blacks += 0 if el.card else 1  # a text card is something to read, not a pause
             continue
         durations.append(secs)
         starts.append(el.tl_start / rate)

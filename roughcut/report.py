@@ -157,6 +157,29 @@ def _style_name(style: str | dict[str, Any]) -> str:
     )
 
 
+def first_pass_lines(project) -> list[str]:
+    """The question the edit answers, how it is told, and what the editor assumed without asking."""
+    from . import mode, storyboard
+
+    try:
+        sb = storyboard.load(project)
+    except storyboard.StoryboardError:
+        sb = None
+    how = mode.read(project)
+    if sb is None and how is None:
+        return []
+    out = []
+    if sb is not None:
+        out += [f"**The question:** {sb.question}", ""]
+    if how is not None:
+        told = "with your voiceover" if how == "voiceover" else "without a voiceover"
+        out += [f"Edited {told} (`roughcut mode {project.name}` changes that; each mode keeps its own plan).", ""]
+    if sb is not None and sb.assumptions:
+        out += ["## Assumptions", "", "Decided without asking. Say which to change.", ""]
+        out += [f"- {a}" for a in sb.assumptions] + [""]
+    return out
+
+
 def write_report(
     project,
     tl: Timeline,
@@ -176,6 +199,7 @@ def write_report(
         "",
     ]
 
+    L += first_pass_lines(project)
     L += ["## Files", ""]
     names = {
         "fcpxml": "Resolve timeline",
@@ -263,7 +287,8 @@ def write_report(
         same_item, above = el.item == above, el.item
         ln = f"{el.tl_dur / float(tl.rate):.1f}s"
         if isinstance(el, Black):
-            L.append(f"| {el.item} | {at} | {ln} | — | black | {_cell(el.why)} | |")
+            what = f"card: “{_cell(el.card)}”" if el.card else "black"
+            L.append(f"| {el.item} | {at} | {ln} | — | {what} | {_cell(el.why)} | |")
             continue
         flags = []
         if el.scale > 1.001:
@@ -284,7 +309,8 @@ def write_report(
         L += (
             ["## Labels", ""]
             + [
-                f"- {_tc(tl, ov.tl_start)} ({ov.tl_dur / float(tl.rate):.1f}s) “{ov.text}” · {_style_name(ov.style)}"
+                f"- {_tc(tl, ov.tl_start)} ({ov.tl_dur / float(tl.rate):.1f}s) “{ov.text}” · "
+                f"{'text card, ' if ov.card else ''}{_style_name(ov.style)}"
                 for ov in tl.overlays
             ]
             + [""]

@@ -90,6 +90,18 @@ PRESETS: dict[str, dict] = {
         "case": "lower",
         "animation": "type",
     },
+    # a text card: a sentence in the middle of a black beat, as typed
+    "card": {
+        "font": "Jost",
+        "size": 0.058,
+        "color": "#FFFFFF",
+        "pos": "center",
+        "align": "center",
+        "shadow": 0.0,
+        "max_width": 0.7,
+        "animation": "fade",
+        "fade": 0.3,
+    },
     # big reaction text in the middle of the frame
     "reaction": {
         "font": "Playfair Display Italic",
@@ -122,6 +134,7 @@ DEFAULTS = {
     "fade": 0.2,
     "x": None,
     "y": None,
+    "max_width": None,
 }
 
 POSITIONS = {"center", "top", "bottom", "left", "right", "top-left", "top-right", "bottom-left", "bottom-right"}
@@ -140,6 +153,7 @@ _NUMBERS: dict[str, tuple[float, float]] = {
     "fade": (0, 5),
     "x": (-1, 2),
     "y": (-1, 2),
+    "max_width": (0.05, 1),
 }
 _WORDS: dict[str, tuple[str, ...]] = {
     "case": ("lower", "upper", "title", "none"),
@@ -147,7 +161,7 @@ _WORDS: dict[str, tuple[str, ...]] = {
     "animation": ("none", "fade", "type", "pop"),
     "pos": tuple(sorted(POSITIONS)),
 }
-_OPTIONAL = {"font", "variation", "bg", "case", "x", "y"}  # may be null
+_OPTIONAL = {"font", "variation", "bg", "case", "x", "y", "max_width"}  # may be null
 
 
 def _check_style(st: dict) -> None:
@@ -244,13 +258,34 @@ def _emoji_image(seq: str, height: int) -> Image.Image | None:
     return img.resize((max(1, int(img.width * scale)), height), Image.Resampling.LANCZOS)
 
 
+def wrap(text: str, font: ImageFont.FreeTypeFont | ImageFont.ImageFont, limit: float) -> str:
+    """`text` with line breaks put in place of spaces so that no line is wider than `limit` pixels.
+    Line breaks already there are kept, and the text keeps its length: only spaces change."""
+    out = []
+    for line in text.split("\n"):
+        words, cur = line.split(" "), ""
+        rows = []
+        for w in words:
+            trial = f"{cur} {w}" if cur else w
+            if cur and font.getlength(trial) > limit:
+                rows.append(cur)
+                cur = w
+            else:
+                cur = trial
+        rows.append(cur)
+        out.append("\n".join(rows))
+    return "\n".join(out)
+
+
 def render_text(text: str, st: dict, width: int, height: int, chars: int | None = None) -> Image.Image:
     """Full-frame RGBA image with the label drawn. `chars` limits visible characters (typewriter)."""
     text = _apply_case(text, st["case"])
-    if chars is not None:
-        text = text[:chars]
     size = max(8, int(st["size"] * height))
     font = load_font(st["font"], size, st["variation"])
+    if st["max_width"]:
+        text = wrap(text, font, st["max_width"] * width)
+    if chars is not None:  # after wrapping: a line being typed on must not jump when it gets long
+        text = text[:chars]
     color = _rgba(st["color"])
     stroke = int(st["stroke"] * size)
     stroke_color = _rgba(st["stroke_color"])
@@ -472,7 +507,7 @@ def render_all(tl, out_dir: Path, taste_styles: dict | None = None) -> list[str]
         try:
             ov.file = render_label(ov.text, ov.style, out_dir, tl.rate, tl.width, tl.height, ov.tl_dur, taste_styles)
         except (ValueError, RuntimeError, subprocess.SubprocessError) as e:
-            errors.append(f'labels[{ov.number}] "{ov.text}": {e}')
+            errors.append(f'{ov.name} "{ov.text}": {e}')
     return errors
 
 

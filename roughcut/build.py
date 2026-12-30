@@ -28,7 +28,7 @@ from .analyze import HUM_WORD_OVERLAP, Analysis, analysis_error, load_analysis, 
 from .audio import AudioFeatures
 from .config import Settings
 from .media import MediaInfo, probe
-from .plan import Anchor, BlackItem, ClipItem, Plan
+from .plan import CARD_MAX_WORDS, Anchor, BlackItem, CardItem, ClipItem, Plan
 from .project import Project, Source
 from .transcribe import Word, join_words, normalize
 
@@ -77,6 +77,7 @@ class Black:
     section: str = ""
     tl_start: int = 0
     tl_dur: int = 0
+    card: str = ""  # the text of a text card; "" = a plain black beat
 
 
 Element = Piece | Black
@@ -91,6 +92,12 @@ class OverlayCue:
     tl_dur: int
     chapter: bool = False
     file: Path | None = None
+    card: int = 0  # the item number of the text card this is; 0 = a label of the plan
+
+    @property
+    def name(self) -> str:
+        """What messages call it."""
+        return f"the card of item {self.card}" if self.card else f"labels[{self.number}]"
 
 
 @dataclass
@@ -245,6 +252,9 @@ class Builder:
         for it in self.plan.items:
             if isinstance(it, BlackItem):
                 tl.elements.append(Black(item=it.number, seconds=it.dur, why=it.why, section=it.section))
+                continue
+            if isinstance(it, CardItem):
+                tl.elements.append(Black(item=it.number, seconds=it.dur, why=it.why, section=it.section, card=it.text))
                 continue
             try:
                 src = self.p.source(it.clip)
@@ -866,7 +876,42 @@ class Builder:
             tl.overlays.append(
                 OverlayCue(number=lb.number, text=lb.text, style=lb.style, tl_start=f, tl_dur=dur, chapter=lb.chapter)
             )
+        self._cards(tl)
         self._check_label_overlap(tl)
+
+    def _cards(self, tl: Timeline) -> None:
+        """A text card is a black beat with its text over all of it."""
+        from .overlays import resolve_style
+
+        cards = {it.number: it for it in self.plan.items if isinstance(it, CardItem)}
+        number = len(self.plan.labels)
+        for el in tl.elements:
+            if not isinstance(el, Black) or not el.card:
+                continue
+            it = cards[el.item]
+            try:
+                resolve_style(it.style, self.label_styles)
+            except ValueError as e:
+                tl.errors.append(f"items[{it.number}].style: {e}")
+                continue
+            number += 1
+            tl.overlays.append(
+                OverlayCue(
+                    number=number, text=it.text, style=it.style, tl_start=el.tl_start, tl_dur=el.tl_dur, card=it.number
+                )
+            )
+            words = len(it.text.split())
+            if words > CARD_MAX_WORDS:
+                tl.warnings.append(
+                    f"item {it.number}: the card has {words} words. A card is read in passing: keep it to "
+                    f"{CARD_MAX_WORDS} or fewer, or make it two"
+                )
+        minutes = tl.duration / 60
+        if len(cards) > max(2.0, minutes * 1.5):
+            tl.warnings.append(
+                f"{len(cards)} text cards in {tl.duration:.0f} s: more than about one a minute reads as slides. "
+                "Keep the ones the story needs"
+            )
 
     def _check_label_overlap(self, tl: Timeline) -> None:
         from .overlays import resolve_style
@@ -882,7 +927,7 @@ class Builder:
                 pa, pb = pos(a), pos(b)
                 if pa and pa == pb:
                     tl.warnings.append(
-                        f"labels {a.number} and {b.number} are on screen together in the same "
+                        f"{a.name} and {b.name} are on screen together in the same "
                         f"position ({pa}); move one or change its timing"
                     )
 

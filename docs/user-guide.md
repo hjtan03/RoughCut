@@ -52,6 +52,20 @@ moments that must stay, anything private that must go, captions or not, and whic
 answers are fine. Then it shows a storyboard, one line per section. This is the cheapest moment to change
 your mind.
 
+The storyboard is kept in `projects/tokyo/storyboard.json`: the story, the one question the video
+answers, and the beats in order, each with what carries it (talking on camera, voiceover, text or
+music). `roughcut storyboard tokyo` prints it as a short list.
+
+A project is edited in one of two modes, with your voiceover or without, and you can change your mind:
+
+```
+roughcut mode tokyo                 # which mode, and which plans exist
+roughcut mode tokyo no-voiceover    # switch; the voiceover plan is kept in plans/
+```
+
+Each mode has its own plan, so switching back brings the earlier edit back as it was. The storyboard is
+shared: Claude does not go through the footage again.
+
 ## 4. The build
 
 Claude writes `plan.json`, checks it and builds. Every build is a new folder, `projects/tokyo/out/v1`,

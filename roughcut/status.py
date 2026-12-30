@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
-from . import analyze, cachefile, media, pipeline, runlog
+from . import analyze, cachefile, media, mode, pipeline, runlog, storyboard
 from .analyze import ANALYSIS_VERSION, SourceCache
 from .build import BuildError, Timeline
 from .plan import PlanError
@@ -124,10 +124,18 @@ def lines(proj: Project) -> list[str]:
         out.append("footage.md: none yet")
         todo = todo or f"roughcut pack {name}"
 
+    first, first_todo = _first_pass(proj)
+    out += first
+    todo = todo or first_todo
+
     tl: Timeline | None = None
     if not proj.plan_file.is_file():
         out.append("plan.json: none yet")
-        todo = todo or f"write {proj.plan_file.name}, or: roughcut draft {name}"
+        todo = todo or (
+            f"write {proj.plan_file.name} from storyboard.json"
+            if first
+            else f"write {proj.plan_file.name}, or: roughcut draft {name}"
+        )
     else:
         try:
             with _hushed():
@@ -160,6 +168,8 @@ def lines(proj: Project) -> list[str]:
         held = _held(tl)
         if held:
             out += [f"held back for you: {len(held)}", *_some(held)]
+    if first:
+        out.append(f"stage: {stage(proj, current)}")
     last = runlog.last_run(proj.root)
     if last:
         out += _last_run(proj, *last)
@@ -167,6 +177,41 @@ def lines(proj: Project) -> list[str]:
         what = "go through the points above in" if tl and any(m.kind == "review" for m in tl.markers) else "look at"
         todo = f"{what} {os.path.relpath(built or proj.out_dir, proj.workspace.root)}/, import the .fcpxml into Resolve"
     return [*out, f"next: {todo}"]
+
+
+def _first_pass(proj: Project) -> tuple[list[str], str]:
+    """The storyboard and the mode: (lines, what to do first). Nothing for a project that has neither:
+    one edited before there were two ways to edit, or by hand."""
+    name = proj.name
+    how = mode.read(proj)
+    try:
+        sb = storyboard.load(proj)
+    except storyboard.StoryboardError as e:
+        lines = [f"storyboard.json: {len(e.errors)} problem(s)", *_some([f"  {x}" for x in e.errors])]
+        return lines, f"fix storyboard.json, then: roughcut storyboard {name}"
+    if sb is None and how is None:
+        return [], ""
+    out, todo = [], ""
+    if sb is None:
+        out.append("storyboard.json: none yet")
+        todo = f"write storyboard.json (the story, the question, the beats), then: roughcut storyboard {name}"
+    else:
+        out.append(f"storyboard.json: {len(sb.beats)} beat{'s' if len(sb.beats) != 1 else ''} · {sb.question}")
+    if how is None:
+        out.append("mode: not chosen")
+        todo = todo or f"roughcut mode {name} voiceover   (or: no-voiceover)"
+    else:
+        other = next(m for m in mode.MODES if m != how)
+        kept = f" (the {other} plan is kept in plans/{other}.json)" if mode.parked(proj, other).is_file() else ""
+        out.append(f"mode: {how}{kept}")
+    return out, todo
+
+
+def stage(proj: Project, built_current: bool) -> str:
+    """Where the edit is, in the words the workflow uses."""
+    if storyboard.path(proj).is_file() and mode.read(proj) and proj.plan_file.is_file():
+        return "built" if built_current else "first pass (plan written, not built yet)"
+    return "first pass"
 
 
 def _last_run(proj: Project, log_file: Path, ending: str, ok: bool) -> list[str]:

@@ -4,29 +4,9 @@ from __future__ import annotations
 
 import json
 
-import pytest
-
-from roughcut import analyze, cachefile, media, pipeline, status
-
-from .conftest import words_from
+from roughcut import analyze, cachefile, pipeline, status
 
 ITEM = {"clip": "C001", "in": 1.0, "out": 5.0, "tighten": False, "snap": False}
-
-
-@pytest.fixture
-def ready(fake, monkeypatch):
-    """One analysed clip, notes written, nothing planned yet."""
-    fake.add("C001", 10.0, words_from([(1.0, 1.4, "so"), (3.0, 3.4, "good")]))
-    proj = fake.project
-    monkeypatch.setattr(media, "discover", lambda paths, skip=(): [])
-    for s in proj.sources:
-        s.missing = s.changed = False
-        meta = analyze.SourceCache(proj, s).p("analysis.json")
-        meta.parent.mkdir(parents=True, exist_ok=True)
-        meta.write_text(json.dumps({"version": analyze.ANALYSIS_VERSION}))
-    proj.analysis_dir.mkdir(parents=True, exist_ok=True)
-    (proj.analysis_dir / "footage.md").write_text("notes")
-    return fake
 
 
 def said(fake) -> tuple[str, str]:

@@ -85,6 +85,8 @@ and drops: [docs/resolve-compatibility.md](docs/resolve-compatibility.md).
 | `roughcut new <project> <folders…>` | create a project (clips ordered by capture time across cameras); run again to add footage |
 | `roughcut ingest <project>` | transcribe + analyse every clip (cached per file) |
 | `roughcut pack <project>` | `analysis/footage.md` + contact sheets |
+| `roughcut storyboard <project>` | check `storyboard.json` (the first pass: story, the one question, beats) and print it as a short list |
+| `roughcut mode <project> [voiceover\|no-voiceover]` | show or choose how the project is edited; each mode keeps its own plan |
 | `roughcut draft <project>` | heuristic plan: all talking (retakes dropped), b-roll from the best-scoring window, a section and place label per scene |
 | `roughcut check <project>` | validate the plan, warnings, style check; writes nothing |
 | `roughcut build <project>` | FCPXML, captions, labels, chapters, preview, left-out reel, report → `out/vN/` |

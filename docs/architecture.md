@@ -61,6 +61,8 @@ A build runs in this order:
 | `words` | word times, and the plan item for a phrase |
 | **Editor's side** | |
 | `pack` | `footage.md` and contact sheets |
+| `storyboard` | `storyboard.json`: the story, the question and the beats, checked and printed |
+| `mode` | with a voiceover or without: which plan is `plan.json`, and where the other one waits |
 | `draft` | the first plan, without any AI |
 | `style`, `metrics`, `taste` | what reference vlogs measure, how an edit compares, your rules |
 | **Output** | |

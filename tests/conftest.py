@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import sys
@@ -9,7 +10,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from roughcut.analyze import Analysis
+from roughcut import media as media_mod
+from roughcut.analyze import ANALYSIS_VERSION, Analysis, SourceCache
 from roughcut.audio import AudioFeatures
 from roughcut.config import Settings, Workspace
 from roughcut.media import MediaInfo
@@ -119,6 +121,22 @@ class FakeProject:
 @pytest.fixture
 def fake(tmp_path):
     return FakeProject(tmp_path)
+
+
+@pytest.fixture
+def ready(fake, monkeypatch):
+    """One analysed clip, notes written, nothing planned yet."""
+    fake.add("C001", 10.0, words_from([(1.0, 1.4, "so"), (3.0, 3.4, "good")]))
+    proj = fake.project
+    monkeypatch.setattr(media_mod, "discover", lambda paths, skip=(): [])
+    for s in proj.sources:
+        s.missing = s.changed = False
+        meta = SourceCache(proj, s).p("analysis.json")
+        meta.parent.mkdir(parents=True, exist_ok=True)
+        meta.write_text(json.dumps({"version": ANALYSIS_VERSION}))
+    proj.analysis_dir.mkdir(parents=True, exist_ok=True)
+    (proj.analysis_dir / "footage.md").write_text("notes")
+    return fake
 
 
 def _can_make_footage() -> bool:

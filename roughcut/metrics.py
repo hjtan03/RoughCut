@@ -129,11 +129,19 @@ def talk_spans(tl) -> list[tuple[float, float]]:
     for el in tl.elements:
         if isinstance(el, Black):
             continue
+        if el.under_voice:
+            continue  # what is heard there is the voiceover
         t0 = el.tl_start / rate
         for w in el.words:
             start, end = max(w.start, el.src_in), min(w.end, el.src_out)
             if end > start:
                 out.append((t0 + start - el.src_in, t0 + end - el.src_in))
+    for cue in tl.voice:  # a voiceover line is talking: word by word once recorded, the whole line until then
+        t0, length = cue.tl_start / rate, cue.tl_dur / rate
+        if cue.words:
+            out += [(t0 + s, t0 + min(e, length)) for s, e, _ in cue.words if s < length]
+        else:
+            out.append((t0, t0 + length))
     return out
 
 

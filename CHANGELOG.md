@@ -1,5 +1,61 @@
 # Changelog
 
+## 2.3.0 (2026-12-30)
+
+Two ways to edit a project, with your voiceover or without, from one first pass over the footage. Numbers are
+pull requests.
+
+A plan without a storyboard, a mode or a `frame` builds to the same timeline as in 2.2.1. After updating, run
+`roughcut skill install` once: the skill is what starts the new workflow.
+
+### Two ways to edit (#70, #71, #72, #73)
+
+- **The first pass is a file.** `storyboard.json` holds the story, the one question the video answers, and the
+  beats: what each is for, which clips it uses, and what carries it (talking on camera, voiceover, text, music).
+  `roughcut storyboard <project>` checks it; `--brief` prints it the way it is shown to you.
+- **`roughcut mode <project> voiceover|no-voiceover`.** Each way of editing has its own plan, kept in `plans/`.
+  Switching does not redo the first pass, and switching back brings the earlier edit and its last build back.
+- **Voiceover.** The script is `projects/<name>/script.md`: numbered lines, yours to change, with `[BLANK: …]`
+  where only you know the fact. An item with `"vo": 3` plays under line 3 and is sized to it: at 145 words a
+  minute until there is a recording (`voiceover_wpm`), to your reading afterwards. Talking on camera, music
+  sequences and cards keep their length.
+- **`roughcut voiceover show|page|match`.** `page` writes `recording-page.html`: thumbnails, the numbered line,
+  seconds and tone for each beat, and a plain view to read from; it prints. `match` listens to whatever is in
+  `projects/<name>/voiceover/` (one long take or many files, any order), uses the last complete take of each
+  line, and lists lines that are missing, uncertain or worded differently, false starts, and what you said that
+  was not in the script. Numbers match written out or in digits.
+- **The re-edit is the next build**, as a new `out/vN`. The pictures are re-timed around the voice; the voice is
+  never stretched. It sits on its own audio track, levelled to the dialogue target, with camera sound and music
+  lowered under it; it is in the preview, drives the captions and counts as talking. A line nobody read is left
+  out with its pictures, or shown as a short text card. `build --scratch-voice` puts a computer voice in the
+  preview only, never in the FCPXML.
+- **Without voiceover** is its own edit: what is said on camera, short text cards (`{"card": "…"}`), labels and
+  music sequences. "I'm feeling lazy" runs it start to finish and lists its assumptions in report.md.
+- **`roughcut status`** shows the stage: first pass, waiting for recording, recording matched, re-edited.
+
+### Found by trying both on 150 clips (#77)
+
+- `check` prints where the time goes (talking, under the voiceover, pictures, each section) and compares the
+  length with the one the storyboard asks for. `storyboard` no longer prints the sum of whole clips as a
+  beat's length.
+- `pack` writes overview pages (`analysis/overview_NN.jpg`): every clip, three frames each, 20 to a page.
+  footage.md says how much b-roll there is and how much is too dark; `check` names an item too dark to read.
+- The draft drops a false start said without a pause. `words --find` reads a number as footage.md prints it.
+  `frames --big` for small text. A build says when its cut is the same as the last version's.
+
+### Style
+
+- **Dish label** (#74): `{"text": ["豚骨ラーメン", "Tonkotsu ramen", "¥980 ($6.50)"], "style": "dish"}` is three
+  lines in one label. Label styles gain `lines` (a size, colour or font per line) and `max_width`.
+- **Frame treatments** (#75): `"frame": "inset"` (the picture small on black), `"bars"` (widescreen bars, one
+  clip on V2) and `"blur"` (an upright clip with blurred sides). Resolve cannot blur from an FCPXML, so `blur`
+  is rendered as a clip in `projects/<name>/frames/`.
+- **Pace** (#76): report.md and the style check give the opening pace (cuts a minute in the first 2 minutes),
+  the body pace and the longest stretch without talking, for an edit and for every reference.
+- **References** (#69): talking in a reference with automatic captions is read from the words, not from how
+  long a line stays on screen (one vlog read 99 %, it is 69 %). A refused caption request no longer loses the
+  reference; the same `style add` later fetches only the captions.
+
 ## 2.2.1 (2026-12-29)
 
 **Update if you use `style rm`.** In 2.2.0 and earlier, `roughcut style rm /some/folder` deleted that folder,

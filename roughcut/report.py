@@ -190,6 +190,8 @@ def voiceover_lines(project, tl: Timeline) -> list[str]:
     waiting = len(tl.voice) - len(recorded)
     wpm = project.workspace.settings.voiceover_wpm
     L = ["## Voiceover", ""]
+    if tl.carry_over:
+        L += [f"**{tl.carry_over}**", ""]
     head = f"{len(tl.voice)} line{'s' if len(tl.voice) != 1 else ''}, {fmt_seconds(said)} of voice. "
     if not recorded:
         head += (
@@ -199,7 +201,12 @@ def voiceover_lines(project, tl: Timeline) -> list[str]:
     elif waiting:
         head += f"{len(recorded)} recorded; {waiting} still at the reading speed of {wpm:g} words a minute."
     else:
-        head += "All recorded: the pictures are timed to your reading."
+        head += "All recorded: the pictures are timed to your reading, and your voice is not stretched or squeezed."
+    if recorded:
+        head += (
+            " The voice is on its own audio track in the Resolve timeline, levelled to the dialogue target; camera "
+            "sound and music are lowered under it."
+        )
     L += [head, ""]
     if any(v.scratch for v in tl.voice):
         L += [
@@ -209,7 +216,12 @@ def voiceover_lines(project, tl: Timeline) -> list[str]:
         ]
     L += ["| line | at | time | items under it | |", "|---|---|---|---|---|"]
     for v in tl.voice:
-        state = "recorded" if v.state == "recorded" else "to record"
+        state = "to record"
+        if v.state == "recorded":
+            state = {
+                "changed": f"recorded, worded differently: “{_cell(v.heard)}”",
+                "uncertain": f"**uncertain, check it**: “{_cell(v.heard)}”",
+            }.get(v.match, "recorded")
         if v.short:
             state += f" · **no picture for {v.short / rate:.1f} s**"
         items = ", ".join(str(i) for i in v.items)
@@ -217,6 +229,7 @@ def voiceover_lines(project, tl: Timeline) -> list[str]:
     L.append("")
     if tl.voice_notes:
         L += ["Changed to fit the voice:", ""] + [f"- {n}" for n in tl.voice_notes] + [""]
+    L += _unused_speech(project)
     if waiting:
         L += [
             f"To record: open `projects/{project.name}/recording-page.html`, read the lines, and put the recording "
@@ -224,6 +237,29 @@ def voiceover_lines(project, tl: Timeline) -> list[str]:
             "",
         ]
     return L
+
+
+def _unused_speech(project) -> list[str]:
+    """What was said in the recordings and is in no take that is used (retakes and false starts aside)."""
+    from . import recording
+
+    takes = recording.load(project)
+    rest = [
+        u
+        for u in (takes or {}).get("unused", [])
+        if isinstance(u, dict) and not str(u.get("why", "")).startswith(("an earlier take", "a false start"))
+    ]
+    if not rest:
+        return []
+    return [
+        "Said in the recording but not used:",
+        "",
+        *[
+            f"- `{u.get('file')}` at {fmt_seconds(float(u.get('in', 0)))}: “{_cell(str(u.get('heard', '')))}” ({u.get('why')})"
+            for u in rest
+        ],
+        "",
+    ]
 
 
 def write_report(

@@ -502,7 +502,8 @@ def build(name: str, plan_path: Path | None, preview, reel, version, scratch_voi
 
 @main.group("voiceover")
 def voiceover_group() -> None:
-    """The voiceover of a project: its script (script.md) and the page to record from."""
+    """The voiceover of a project: its script (script.md), the page to record from, and matching
+    your recording to the lines."""
 
 
 def _voice_lines(proj):
@@ -561,6 +562,40 @@ def voiceover_page(name: str) -> None:
     click.echo(f"wrote {out.relative_to(proj.workspace.root)}")
     if tl is None:
         click.echo("  (no pictures on it yet: plan.json does not put any under the lines)")
+
+
+@voiceover_group.command("match")
+@click.argument("name")
+@click.option("--again", is_flag=True, help="Listen to every recording again instead of using what was heard before.")
+def voiceover_match(name: str, again: bool) -> None:
+    """Listen to the recordings in the project's voiceover/ folder and find each line of script.md
+    in them: one long take or many files, in any order, with retakes. The last complete take of each
+    line is used. Lists the lines that are missing, uncertain or worded differently, and what was
+    said but not used. Writes takes.json; the next build re-times the pictures to your reading."""
+    from . import recording, taste
+    from . import voiceover as vo
+
+    proj = _proj(name)
+    script = vo.load_script(proj)
+    if script is None:
+        raise click.ClickException(f"{proj.name} has no script.md to match a recording to.")
+    where = recording.folder(proj).relative_to(proj.workspace.root)
+    if not recording.files(proj):
+        raise click.ClickException(
+            f"There is no recording in {where}/ yet. Put your audio there (wav, m4a, mp3, aiff, flac…): one long "
+            "take or many files."
+        )
+    takes = recording.run(proj, script, taste.settings_for(proj), force=again)
+    for line in recording.summary(script, takes):
+        click.echo(line)
+    click.echo("")
+    click.echo(f"wrote {recording.takes_path(proj).relative_to(proj.workspace.root)}")
+    if any(row.get("state") != "missing" for row in takes["lines"].values()):
+        click.echo(f"Next: roughcut build {proj.name}   (re-times the pictures to your reading, as a new version)")
+        if proj.out_dir.is_dir() and any(proj.out_dir.glob("v*/timeline.json")):
+            click.echo("  ! A new version is a new timeline: changes made in Resolve to an earlier one are not in it.")
+    else:
+        click.echo("No line of the script was found in the recording. Is it the right file, and the right script?")
 
 
 @main.command("eval")

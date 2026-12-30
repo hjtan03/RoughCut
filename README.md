@@ -87,7 +87,7 @@ and drops: [docs/resolve-compatibility.md](docs/resolve-compatibility.md).
 | `roughcut pack <project>` | `analysis/footage.md` + contact sheets |
 | `roughcut storyboard <project>` | check `storyboard.json` (the first pass: story, the one question, beats) and print it as a short list |
 | `roughcut mode <project> [voiceover\|no-voiceover]` | show or choose how the project is edited; each mode keeps its own plan |
-| `roughcut voiceover show\|page <project>` | the lines of `script.md` with the time kept for each; write `recording-page.html` (pictures, numbered lines, target seconds, tone, and a script-only view) |
+| `roughcut voiceover show\|page\|match <project>` | the lines of `script.md` with the time kept for each; write `recording-page.html` (pictures, numbered lines, target seconds, tone, and a script-only view); match the recordings in `voiceover/` to the lines (last complete take of each; lists missing, uncertain and reworded lines) |
 | `roughcut draft <project>` | heuristic plan: all talking (retakes dropped), b-roll from the best-scoring window, a section and place label per scene |
 | `roughcut check <project>` | validate the plan, warnings, style check; writes nothing |
 | `roughcut build <project>` | FCPXML, captions, labels, chapters, preview, left-out reel, report → `out/vN/`. `--scratch-voice` reads unrecorded voiceover lines with a computer voice, in the preview only |

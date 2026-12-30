@@ -157,6 +157,11 @@ left out and the gap closes; labels on them go too). `gap`: seconds of pause aft
 
 `roughcut voiceover show <name>` lists every line with its seconds, blanks and lines without pictures.
 
+After a recording is matched (`roughcut voiceover match <name>` writes `takes.json`), a line's time is
+its take's, the voice is on its own audio track, and a line nobody read is left out with its pictures
+(the gap closes) unless you give it `"use": "card"`. The plan itself does not change: the same `vo`
+items are re-timed by the next build.
+
 ## other keys
 
 `section` on an item is a free label; when the project has a `storyboard.json`, use the beat's `id`, and

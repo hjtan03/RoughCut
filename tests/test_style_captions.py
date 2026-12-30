@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from roughcut import style
 
 from . import synth
@@ -88,6 +90,48 @@ def test_a_reference_measured_the_old_way_is_measured_again_from_the_files_it_ha
     assert after["metrics"]["speech.share"] < 15
     assert after["metrics"]["pacing.median_shot"] == 2.1  # nothing else is touched
     assert style.refresh_speech(d) is False  # and it is done once
+
+
+def test_a_reference_with_captions_knows_its_longest_stretch_without_talking(tmp_path):
+    d = tmp_path / "ref"
+    d.mkdir()
+    synth.write_wav(d / "audio16k.wav", synth.mix(30.0, [(3.6, synth.voice(1.2)), (27.0, synth.voice(1.0))]))
+    (d / "video.en.vtt").write_text(AUTO)
+    spans = style.subtitle_spans(AUTO)
+    m = style._speech_metrics(d)
+    from roughcut.metrics import longest_quiet
+
+    assert m["speech.longest_quiet"] == round(longest_quiet(spans, 30.0)[0], 1) and m["speech.longest_quiet"] > 5
+    # Without captions talking is heard, not read: music would count, so no figure is given.
+    (d / "video.en.vtt").unlink()
+    assert "speech.longest_quiet" not in style._speech_metrics(d) and "speech.share" in style._speech_metrics(d)
+
+
+def test_an_older_reference_gets_its_opening_and_body_pace_from_its_stored_shots(tmp_path):
+    d = tmp_path / "ref"
+    d.mkdir()
+    # 300 s: a cut every 2 s for two minutes, then every 6 s. One black beat among them.
+    edges = [*range(0, 120, 2), *range(120, 300, 6), 300]
+    shots = [[a, b, 80.0, 1.0] for a, b in zip(edges, edges[1:])]
+    shots[70][2] = 3.0  # a black beat is not a shot
+    (d / "metrics.json").write_text(
+        json.dumps(
+            {
+                "speech_version": style.SPEECH_VERSION,
+                "metrics": {"speech.share": 60.0},
+                "shots": shots,
+                "duration": 300.0,
+            }
+        )
+    )
+    assert style.refresh_pace(d) is True
+    after = json.loads((d / "metrics.json").read_text())
+    assert after["metrics"]["pacing.opening_cuts_per_min"] == 29.5  # 59 cuts in 2 minutes
+    assert after["metrics"]["pacing.body_cuts_per_min"] == pytest.approx(9.7, abs=0.05)  # 29 cuts in 3 minutes
+    assert after["metrics"]["speech.share"] == 60.0 and after["pace_version"] == style.PACE_VERSION
+    assert style.refresh_pace(d) is False
+    (d / "metrics.json").write_text(json.dumps({"metrics": {}, "shots": "broken", "duration": 300.0}))
+    assert style.refresh_pace(d) is False  # nothing to work from: left alone
 
 
 def _fake_ytdlp(monkeypatch, tmp_path, captions: str):

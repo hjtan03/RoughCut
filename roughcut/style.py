@@ -33,7 +33,7 @@ from . import cachefile, media
 from . import shots as shots_mod
 from .config import Workspace
 from .fonts import load_font
-from .metrics import METRICS, ShotList, shot_metrics
+from .metrics import METRICS, ShotList, longest_quiet, pace_metrics, shot_metrics
 from .safety import own_folder
 
 log = logging.getLogger("roughcut")
@@ -264,6 +264,7 @@ def analyze_reference(d: Path) -> dict:
         m.update(_speech_metrics(d, video))
     result = {
         "speech_version": SPEECH_VERSION,
+        "pace_version": PACE_VERSION,
         "metrics": m,
         "shots": [s.to_list() for s in shot_list],
         "punch_ins": [[round(t, 2), round(sc, 3)] for sc, t in punches],
@@ -346,7 +347,7 @@ def _lufs(video: Path) -> float | None:
 
 # How the talking share is measured. Raised when the method changes, so that references measured
 # before are read again from the files already in their folder (no download, no video decoding).
-SPEECH_VERSION = 2
+SPEECH_VERSION = 3  # 3: the longest stretch without talking, from captions
 
 
 def _speech_metrics(d: Path, video: Path | None = None) -> dict[str, float]:
@@ -364,11 +365,38 @@ def _speech_metrics(d: Path, video: Path | None = None) -> dict[str, float]:
         for s, e in subs:
             speech_mask[feat.idx(s) : feat.idx(e) + 1] = True
     out = {"speech.share": round(100 * float(speech_mask.mean()), 1) if len(speech_mask) else 0.0}
+    if subs:
+        # Only from captions. Measured from the sound, singing and music count as talking, and the
+        # longest quiet stretch (usually a music sequence) is exactly what would be missed.
+        out["speech.longest_quiet"] = round(longest_quiet(subs, feat.duration)[0], 1)
     quiet = ~speech_mask
     if quiet.any():
         level = feat.speech_level() - 20
         out["audio.music_bed"] = round(100 * float((feat.total_db[quiet] > level).mean()), 1)
     return out
+
+
+PACE_VERSION = 1
+
+
+def refresh_pace(d: Path) -> bool:
+    """Give a reference measured before opening and body pace existed those two numbers, from the
+    shots already stored with it. True if it changed."""
+    f = d / "metrics.json"
+    data = cachefile.read_json(f)
+    if not isinstance(data, dict) or data.get("pace_version") == PACE_VERSION:
+        return False
+    shots, total = data.get("shots"), data.get("duration")
+    if not isinstance(data.get("metrics"), dict) or not isinstance(shots, list) or not isinstance(total, (int, float)):
+        return False
+    try:
+        picture = [shots_mod.Shot.from_list(s) for s in shots]
+    except (TypeError, ValueError, IndexError):
+        return False
+    data["metrics"].update(pace_metrics([s.start for s in picture if s.luma >= 14 and s.duration > 0], float(total)))
+    data["pace_version"] = PACE_VERSION
+    f.write_text(json.dumps(data, indent=1))
+    return True
 
 
 def refresh_speech(d: Path) -> bool:
@@ -494,6 +522,7 @@ def list_refs(ws: Workspace) -> list[dict]:
         if not (d / "meta.json").is_file():
             continue
         refresh_speech(d)
+        refresh_pace(d)
         meta = json.loads((d / "meta.json").read_text())
         metrics = json.loads((d / "metrics.json").read_text())["metrics"] if (d / "metrics.json").is_file() else {}
         notes = (d / "notes.md").read_text() if (d / "notes.md").is_file() else ""

@@ -334,6 +334,22 @@ def test_the_voiceover_counts_as_talking_in_the_style_check(trip):
     assert spoken["speech.share"] == pytest.approx(100 * 9.0 / (9.0 + 0.7), abs=1.0)
 
 
+def test_a_voiceover_line_is_not_a_stretch_without_talking(trip):
+    """Narration over pictures is talking. The longest stretch without talking counted only what is
+    said on camera, so a narrated sequence read as one long silence."""
+    from roughcut.metrics import talk_spans
+
+    silent = timeline_metrics(trip.builder({"items": [{"clip": "C001", "in": 2.0, "out": 12.0}]}).build())
+    assert silent["speech.longest_quiet"] == pytest.approx(10.0, abs=0.1)
+    narrated = timeline_metrics(build(trip, [broll("C001", 2.0, 5.0, 1)], [line(1, 9.0)]))
+    assert narrated["speech.longest_quiet"] < 1.0  # not recorded yet: the whole line counts
+    # A talking clip used as a picture: what is heard there is the voice, word by word.
+    said = [(0.0, 0.4, "We"), (0.5, 0.9, "got"), (1.6, 2.0, "lost"), (2.1, 2.9, "again.")]
+    under = build(trip, [{**TALK, "vo": 1}], [line(1, 3.0, words=said, state="recorded")])
+    start = under.secs(under.voice[0].tl_start)
+    assert [round(a - start, 2) for a, _ in talk_spans(under)] == [0.0, 0.5, 1.6, 2.1]
+
+
 def test_music_under_a_line_is_a_bed_unless_the_plan_gives_its_level(trip, tmp_path, monkeypatch):
     from roughcut import build as build_mod
 

@@ -76,6 +76,12 @@ notes) always wins over this file.
 `roughcut frames` sheets: every cut shows the intended shot on both sides; no single-frame flashes;
 labels readable and on the right shot; punch-ins don't cut off heads. `report.md`: no unexpected
 warnings, length within the target, style check mostly ✓ (explain any misses to the user).
+`report.md` → **Pace** gives three numbers: cuts a minute in the first 2 minutes (the opening), cuts
+a minute after that (the body), and the longest stretch without talking, with its timecodes. An
+opening slower than the body, or a quiet stretch the user did not ask for (a music sequence is one
+on purpose), is worth a line to the user. References carry the same numbers (`roughcut style list`),
+so the style check compares them; a reference whose captions could not be fetched has no quiet
+stretch, and is left out of that target.
 
 ## Scenes and place names
 

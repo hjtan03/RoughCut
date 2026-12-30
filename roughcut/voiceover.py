@@ -160,6 +160,10 @@ class VoiceLine:
     file_in: float = 0.0
     gain_db: float = 0.0
     words: list[tuple[float, float, str]] = field(default_factory=list)  # (start, end, word) from the line's start
+    match: str = ""  # how well the take fits the line: ok | changed | uncertain
+    heard: str = ""  # what the take says
+    unrecorded: bool = False  # skipped because a recording was matched and this line is not in it
+    problem: str = ""  # something the user has to know about this line
 
 
 def lines_for(proj: Project, plan: Plan, settings: Settings) -> dict[int, VoiceLine] | None:
@@ -189,6 +193,9 @@ def lines_for(proj: Project, plan: Plan, settings: Settings) -> dict[int, VoiceL
             beat=ln.beat,
             blanks=ln.blanks,
         )
+    from . import recording
+
+    recording.apply(proj, out, settings)
     return out
 
 

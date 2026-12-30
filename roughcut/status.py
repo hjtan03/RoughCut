@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
-from . import analyze, cachefile, media, mode, pipeline, runlog, storyboard, voiceover
+from . import analyze, cachefile, media, mode, pipeline, recording, runlog, storyboard, voiceover
 from .analyze import ANALYSIS_VERSION, SourceCache
 from .build import BuildError, Timeline
 from .plan import PlanError
@@ -176,6 +176,8 @@ def lines(proj: Project) -> list[str]:
                 f"record the lines on projects/{name}/{voiceover.PAGE_NAME} and put the recording in "
                 f"projects/{name}/{voiceover.RECORDINGS_DIR}/"
             )
+        elif where.startswith("recording added") and (not todo or todo.startswith("roughcut build")):
+            todo = f"roughcut voiceover match {name}"  # before a rebuild: the build would use the old takes
     last = runlog.last_run(proj.root)
     if last:
         out += _last_run(proj, *last)
@@ -239,6 +241,27 @@ def _script(proj: Project) -> tuple[list[str], str]:
     made_from = voiceover.page_stamp(proj.root / voiceover.PAGE_NAME)
     if made_from is not None and made_from != voiceover.stamp(proj):
         out.append(f"  recording-page.html is older than script.md: roughcut voiceover page {name}")
+    found = recording.files(proj)
+    takes = recording.load(proj)
+    if found or takes is not None:
+        n = len(found)
+        line = f"voiceover/: {n} recording{'s' if n != 1 else ''}"
+        if takes is None:
+            line += ", not matched yet"
+        elif not recording.is_current(proj, takes):
+            line += ", changed since they were matched"
+        else:
+            numbers = {ln.number for ln in script}
+            rows = [r for k, r in takes["lines"].items() if k.isdigit() and int(k) in numbers and isinstance(r, dict)]
+            count = {s: sum(1 for r in rows if r.get("state") == s) for s in ("changed", "uncertain", "missing")}
+            line += f", {len(rows) - count['missing']} of {len(script)} lines matched"
+            extra = [
+                f"{count[s]} {word}"
+                for s, word in (("changed", "worded differently"), ("uncertain", "uncertain"), ("missing", "missing"))
+                if count[s]
+            ]
+            line += f" ({', '.join(extra)})" if extra else ""
+        out.append(line)
     return out, ""
 
 
@@ -246,9 +269,16 @@ def stage(proj: Project, built_current: bool) -> str:
     """Where the edit is, in the words the workflow uses."""
     if not (storyboard.path(proj).is_file() and mode.read(proj) and proj.plan_file.is_file()):
         return "first pass"
+    voiced = mode.read(proj) == "voiceover"
+    takes = recording.load(proj) if voiced else None
+    if voiced and (recording.files(proj) or takes is not None):
+        # A recording is in: from here on the stage is about the recording, not the first pass.
+        if takes is None or not recording.is_current(proj, takes):
+            return "recording added (not matched yet)"
+        return "re-edited" if built_current else "recording matched (not re-edited yet)"
     if not built_current:
         return "first pass (plan written, not built yet)"
-    if mode.read(proj) == "voiceover" and _waiting(proj):
+    if voiced and _waiting(proj):
         return "waiting for recording"
     return "built"
 
@@ -292,6 +322,9 @@ def _changed_since(proj: Project, built: Path) -> list[str]:
         voiceover.script_path(proj), built / voiceover.SCRIPT_NAME
     ):
         changed.append("script.md")
+    if (built / voiceover.SCRIPT_NAME).is_file() and recording.takes_path(proj).is_file():
+        if not _same(recording.takes_path(proj), built / recording.TAKES_NAME):
+            changed.append("the matched recording")
     return changed
 
 

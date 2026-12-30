@@ -63,6 +63,7 @@ A build runs in this order:
 | `pack` | `footage.md` and contact sheets |
 | `storyboard` | `storyboard.json`: the story, the question and the beats, checked and printed |
 | `mode` | with a voiceover or without: which plan is `plan.json`, and where the other one waits |
+| `recording` | the user's voiceover recordings: transcribed once, each script line found in them, the last complete take chosen, `takes.json` |
 | `voiceover` | `script.md` (the numbered lines), the time kept for each line, the arithmetic that sizes pictures to a line, the scratch voice for the preview, the recording page |
 | `draft` | the first plan, without any AI |
 | `style`, `metrics`, `taste` | what reference vlogs measure, how an edit compares, your rules |

@@ -84,6 +84,25 @@ the pictures, the numbered line, its target seconds and a note on tone, and a **
 read from while recording. It is one file, works offline and prints. After changing `script.md`, refresh
 it with `roughcut voiceover page tokyo`.
 
+Record however you like: one long take or many files, in any order. If a line goes wrong, say the whole
+line again. Put the audio in `projects/tokyo/voiceover/` (RoughCut only reads that folder), then:
+
+```
+roughcut voiceover match tokyo      # finds each line; uses the last complete take
+roughcut build tokyo                # a new version, re-timed to your reading
+```
+
+`match` lists what needs a look: lines that are **missing**, **uncertain** (used, but check them) or
+**worded differently** (used as you said them), ad-libs kept with their line, and anything said that was
+not used. It writes `projects/tokyo/takes.json`. The build then re-times the pictures around your voice;
+your voice is never stretched. Talking on camera and music sequences keep their length. The voice gets
+its own audio track in Resolve, levelled like your dialogue, with camera sound and music lowered under
+it. A line you never recorded is left out and the gap closes; Claude can turn it into a short text card
+if the story needs it.
+
+Every re-edit is a new version (`out/v2`, `v3`, …). **Changes you made in Resolve to an earlier version
+are not in the new one.** Finish the voiceover before you polish in Resolve.
+
 ## 4. The build
 
 Claude writes `plan.json`, checks it and builds. Every build is a new folder, `projects/tokyo/out/v1`,

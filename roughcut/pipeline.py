@@ -12,7 +12,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from . import cachefile, deliver, fcpxml, media, overlays, report, resolve, taste, voiceover
+from . import cachefile, deliver, fcpxml, media, overlays, recording, report, resolve, taste, voiceover
 from .analyze import timed
 from .build import Builder, BuildError, Timeline
 from .config import Workspace
@@ -241,8 +241,26 @@ def check(proj: Project, plan_path: Path | None = None) -> tuple[Timeline, dict,
         )
     tl.warnings += resolve.warnings(tl)
     tl.warnings += _storyboard_notes(proj, plan)
+    tl.warnings += _recording_notes(proj, tl)
     eff = taste.effective(ws)
     return tl, timeline_metrics(tl), eff
+
+
+def _recording_notes(proj: Project, tl: Timeline) -> list[str]:
+    """Recordings that the edit does not know about yet."""
+    if not tl.script:
+        return []
+    found = recording.files(proj)
+    takes = recording.load(proj)
+    match = f"`roughcut voiceover match {proj.name}`"
+    if found and takes is None:
+        n = len(found)
+        return [
+            f"{n} recording{'s' if n != 1 else ''} in voiceover/ {'are' if n != 1 else 'is'} not matched to the script yet: {match}"
+        ]
+    if takes is not None and not recording.is_current(proj, takes):
+        return [f"the recordings in voiceover/ have changed since they were matched: {match}"]
+    return []
 
 
 def _storyboard_notes(proj: Project, plan: Plan) -> list[str]:
@@ -282,6 +300,10 @@ def build(
             raise ValueError("--scratch-voice is heard in the preview only: leave out --no-preview")
         if voiceover.speaker() is None:
             raise ValueError("the scratch voice needs macOS `say` (or espeak-ng), and neither is installed")
+    try:
+        earlier: Path | None = latest_out(proj)
+    except (OSError, ValueError):
+        earlier = None
     out = proj.out_dir / plain_name(version or _next_version(proj), "version")
     if (out / "timeline.json").exists():  # the last file a build writes: a build that failed can be retried
         raise ValueError(
@@ -291,8 +313,17 @@ def build(
     shutil.copy2(plan_path, out / "plan.json")
     if (proj.root / "storyboard.json").is_file():
         shutil.copy2(proj.root / "storyboard.json", out / "storyboard.json")
-    if tl.voice or tl.voice_notes:  # the words this version was timed to
+    if tl.voice or tl.voice_notes:  # the words this version was timed to, and the takes it used
         shutil.copy2(voiceover.script_path(proj), out / voiceover.SCRIPT_NAME)
+        if recording.takes_path(proj).is_file():
+            shutil.copy2(recording.takes_path(proj), out / recording.TAKES_NAME)
+        if earlier is not None and earlier != out and (earlier / "timeline.json").is_file():
+            # Said where it cannot be missed: in the terminal now, and at the top of report.md.
+            tl.carry_over = (
+                f"{out.name} is a new timeline. Anything you changed in Resolve on {earlier.name} or an earlier "
+                f"version is not in it: make those changes again on {out.name}, or keep working in the old one."
+            )
+            log.warning("%s", tl.carry_over)
     tdata = taste.load(ws)
     styles = tdata.get("label_styles", {})
 
@@ -359,7 +390,8 @@ def build(
                 "state": v.state,
                 "items": v.items,
                 **({"no_picture": round(v.short / float(tl.rate), 3)} if v.short else {}),
-                **({"file": v.file.name, "file_in": round(v.file_in, 3)} if v.file else {}),
+                **({"file": v.file.name, "file_in": round(v.file_in, 3), "gain_db": v.gain_db} if v.file else {}),
+                **({"match": v.match} if v.match else {}),
                 "text": v.text,
             }
             for v in tl.voice

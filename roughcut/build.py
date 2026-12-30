@@ -138,8 +138,11 @@ class VoiceCue:
     tone: str = ""
     beat: str = ""
     file: Path | None = None  # the user's recording; never the scratch voice
+    info: MediaInfo | None = None  # that file, as probed
     file_in: float = 0.0
     gain_db: float = 0.0
+    match: str = ""  # ok | changed | uncertain
+    heard: str = ""  # what the take says
     words: list[tuple[float, float, str]] = field(default_factory=list)  # (start, end, word) from the line's start
     scratch: Path | None = None  # a synthetic reading for the preview only
 
@@ -222,6 +225,7 @@ class Timeline:
     voice: list[VoiceCue] = field(default_factory=list)
     script: dict[int, VoiceLine] = field(default_factory=dict)  # every line of script.md, by number
     voice_notes: list[str] = field(default_factory=list)  # what the voiceover changed in the edit
+    carry_over: str = ""  # set by a rebuild: changes made in Resolve to an earlier version are not in this one
     markers: list[MarkerCue] = field(default_factory=list)
     removed: list[Removed] = field(default_factory=list)
     filler_checks: list[FillerCheck] = field(default_factory=list)
@@ -275,6 +279,7 @@ class Builder:
         self._voice_blocks: list[_Block] = []
         self._voice_gone: set[int] = set()  # items whose pictures went with a skipped line
         self._voice_short: list[tuple[str, float, str]] = []  # (clip, seconds missing, what to say about it)
+        self._voice_files: dict[Path, MediaInfo] = {}
         self._overlay_n = len(plan.labels)  # cards are numbered after the plan's labels
 
     def analysis(self, src: Source) -> Analysis:
@@ -829,6 +834,7 @@ class Builder:
                 f"voiceover line{'s' if many else ''} {_numbers(missing)} {'are' if many else 'is'} not in "
                 f"script.md: the pictures planned for {'them' if many else 'it'} are left out"
             )
+        tl.warnings += [ln.problem for ln in self.voice.values() if ln.problem]
         unplaced = [n for n, ln in self.voice.items() if n not in placed and ln.use != "skip"]
         if unplaced:
             many = len(unplaced) != 1
@@ -848,10 +854,19 @@ class Builder:
                     gone += b.pieces
                     skipped = [n for n in b.vo if n in self.voice]
                     if skipped:
+                        many = len(skipped) != 1
+                        unread = all(self.voice[n].unrecorded for n in skipped)
                         tl.voice_notes.append(
-                            f"line{'s' if len(skipped) != 1 else ''} {_numbers(skipped)} skipped: "
-                            f"item{'' if len({p.item for p in b.pieces}) == 1 else 's'} {_items_of(b.pieces)} "
+                            f"line{'s' if many else ''} {_numbers(skipped)} "
+                            + (f"{'were' if many else 'was'} not recorded" if unread else "skipped")
+                            + f": item{'' if len({p.item for p in b.pieces}) == 1 else 's'} {_items_of(b.pieces)} "
                             "left out, the gap is closed"
+                            + (
+                                f' (to keep the point as text: {{"line": {skipped[0]}, "use": "card", "card": "…"}} '
+                                'under "voiceover")'
+                                if unread
+                                else ""
+                            )
                         )
             blocks = [b for b in g if b.lines]
             if not blocks:
@@ -1006,6 +1021,11 @@ class Builder:
                 hi = min(hi, q.src_in)
         return min(lo, p.src_in), max(hi, p.src_out)
 
+    def _voice_info(self, file: Path) -> MediaInfo:
+        if file not in self._voice_files:
+            self._voice_files[file] = probe(file)
+        return self._voice_files[file]
+
     def _voice_cues(self, tl: Timeline) -> None:
         """Where each line sits on the finished timeline, and whether there is picture under all of it."""
         for b in self._voice_blocks:
@@ -1038,11 +1058,18 @@ class Builder:
                     tone=ln.tone,
                     beat=ln.beat,
                     file=ln.file,
+                    info=self._voice_info(ln.file) if ln.file else None,
                     file_in=ln.file_in,
                     gain_db=ln.gain_db,
                     words=ln.words,
+                    match=ln.match,
+                    heard=ln.heard,
                 )
                 tl.voice.append(cue)
+                if ln.match == "uncertain":
+                    tl.markers.append(
+                        MarkerCue(at, f"VOICEOVER: is this line {ln.number}? Heard: “{ln.heard[:120]}”", "review")
+                    )
                 if cue.short:
                     tl.markers.append(
                         MarkerCue(

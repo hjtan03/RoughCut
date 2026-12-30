@@ -62,7 +62,7 @@ def _start_log(proj) -> None:
 
 
 # Commands that only look something up: they get a log file only when they fail.
-_LOOKUPS = {"status", "where", "words", "scenes", "mics", "check"}
+_LOOKUPS = {"status", "where", "words", "scenes", "mics", "check", "storyboard"}
 
 
 class _Group(click.Group):
@@ -77,6 +77,7 @@ class _Group(click.Group):
         from .analyze import STAGE_SECONDS
         from .build import BuildError
         from .plan import PlanError
+        from .storyboard import StoryboardError
 
         ctx.ensure_object(dict)
         STAGE_SECONDS.clear()
@@ -100,6 +101,8 @@ class _Group(click.Group):
             self._fail(ctx, run, e, "plan.json has problems:\n  - " + "\n  - ".join(e.errors))
         except BuildError as e:
             self._fail(ctx, run, e, "cannot build:\n  - " + "\n  - ".join(e.errors))
+        except StoryboardError as e:
+            self._fail(ctx, run, e, "storyboard.json has problems:\n  - " + "\n  - ".join(e.errors))
         except Exception as e:
             self._fail(ctx, run, e, *_explain(e))
         else:
@@ -326,6 +329,51 @@ def status(name: str) -> None:
     from .status import lines
 
     for line in lines(_proj(name)):
+        click.echo(line)
+
+
+@main.command("storyboard")
+@click.argument("name")
+def storyboard_cmd(name: str) -> None:
+    """Check storyboard.json (the first pass: the story, the one question, the beats) and print it as
+    a short list to approve."""
+    from . import mode as mode_mod
+    from . import storyboard as sb_mod
+
+    proj = _proj(name)
+    sb = sb_mod.load(proj)
+    if sb is None:
+        raise click.ClickException(
+            f"{proj.name} has no storyboard.json yet. It is written after reading footage.md: the story, the "
+            "one question the video answers, and the beats."
+        )
+    mode = mode_mod.read(proj)
+    for line in sb_mod.lines(sb, proj, mode):
+        click.echo(line)
+    if mode is None:
+        click.echo(f"Next: roughcut mode {proj.name} voiceover   (or: no-voiceover)")
+
+
+@main.command("mode")
+@click.argument("name")
+@click.argument("mode", required=False, type=click.Choice(["voiceover", "no-voiceover"]))
+def mode_cmd(name: str, mode: str | None) -> None:
+    """Show or choose how a project is edited: with your voiceover, or without.
+
+    Each mode has its own plan. Switching parks plan.json in plans/ and brings the other mode's plan
+    back; the storyboard, the script and your recordings stay as they are."""
+    from . import mode as mode_mod
+
+    proj = _proj(name)
+    if mode is None:
+        now = mode_mod.read(proj)
+        click.echo(f"{proj.name}: {now + ' mode' if now else 'no mode chosen yet'}")
+        for m in mode_mod.MODES:
+            here = proj.plan_file.is_file() and m == now
+            kept = mode_mod.parked(proj, m).is_file()
+            click.echo(f"  {m}: {'plan.json' if here else f'plans/{m}.json' if kept else 'no plan yet'}")
+        return
+    for line in mode_mod.switch(proj, mode):
         click.echo(line)
 
 

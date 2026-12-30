@@ -72,6 +72,26 @@ class BlackItem:
 
 
 @dataclass
+class CardItem:
+    """A short text card on black: a sentence the edit needs and nobody says."""
+
+    number: int
+    text: str
+    dur: float
+    why: str = ""
+    section: str = ""
+    style: str | dict[str, Any] = "card"
+
+
+CARD_MAX_WORDS = 12  # more than this is not read in passing
+
+
+def card_seconds(text: str) -> float:
+    """How long a card stays up when the plan does not say: time to read it once, unhurried."""
+    return round(min(6.0, max(1.8, 1.0 + 0.3 * len(text.split()))), 2)
+
+
+@dataclass
 class Label:
     number: int
     text: str
@@ -100,7 +120,7 @@ class Music:
 
 @dataclass
 class Plan:
-    items: list[ClipItem | BlackItem]
+    items: list[ClipItem | BlackItem | CardItem]
     title: str = "RoughCut"
     fps: str | None = None
     width: int | None = None
@@ -151,7 +171,7 @@ class Plan:
         if not isinstance(items_raw, list) or not items_raw:
             errs.append("items: must be a non-empty list")
             items_raw = []
-        items: list[ClipItem | BlackItem] = []
+        items: list[ClipItem | BlackItem | CardItem] = []
         for n, it in enumerate(items_raw, start=1):
             where = f"items[{n}]"
             if not isinstance(it, dict):
@@ -168,6 +188,31 @@ class Plan:
                         dur=dur or 0.0,
                         why=_text(it, "why", where, errs),
                         section=_text(it, "section", where, errs),
+                    )
+                )
+                continue
+            if "card" in it:
+                _extra(it, {"card", "dur", "why", "section", "style"}, where, errs)
+                text = _text(it, "card", where, errs)
+                if not text.strip():
+                    errs.append(f"{where}.card: the text of the card")
+                dur = _opt_num(it, "dur", card_seconds(text), where, errs)
+                if not 0 < dur <= 30:
+                    errs.append(f"{where}.dur: must be between 0 and 30 s")
+                style = it.get("style")
+                if style is None:
+                    style = "card"
+                elif not isinstance(style, (str, dict)):
+                    errs.append(f"{where}.style: a preset name or an object")
+                    style = "card"
+                items.append(
+                    CardItem(
+                        number=n,
+                        text=text,
+                        dur=dur,
+                        why=_text(it, "why", where, errs),
+                        section=_text(it, "section", where, errs),
+                        style=style,
                     )
                 )
                 continue

@@ -236,8 +236,23 @@ def check(proj: Project, plan_path: Path | None = None) -> tuple[Timeline, dict,
             "frame rate are read again"
         )
     tl.warnings += resolve.warnings(tl)
+    tl.warnings += _storyboard_notes(proj, plan)
     eff = taste.effective(ws)
     return tl, timeline_metrics(tl), eff
+
+
+def _storyboard_notes(proj: Project, plan: Plan) -> list[str]:
+    """Where the plan has drifted from the storyboard it was written from."""
+    from . import mode, storyboard
+
+    try:
+        sb = storyboard.load(proj)
+    except storyboard.StoryboardError as e:
+        n = len(e.errors)
+        return [f"storyboard.json has {n} problem{'s' if n != 1 else ''}: `roughcut storyboard {proj.name}` lists them"]
+    if sb is None:
+        return []
+    return storyboard.plan_notes(sb, [it.section for it in plan.items], mode.read(proj))
 
 
 def build(
@@ -261,6 +276,8 @@ def build(
         )
     own_folder(out)
     shutil.copy2(plan_path, out / "plan.json")
+    if (proj.root / "storyboard.json").is_file():
+        shutil.copy2(proj.root / "storyboard.json", out / "storyboard.json")
     tdata = taste.load(ws)
     styles = tdata.get("label_styles", {})
 
@@ -308,6 +325,7 @@ def build(
         "labels": [
             {
                 "n": o.number,
+                **({"card": o.card} if o.card else {}),
                 "text": o.text,
                 "at": round(o.tl_start / float(tl.rate), 3),
                 "dur": round(o.tl_dur / float(tl.rate), 3),
@@ -352,6 +370,8 @@ def _el_dict(tl: Timeline, e) -> dict:
     d = {"item": e.item, "at": round(e.tl_start / float(tl.rate), 3), "dur": round(e.tl_dur / float(tl.rate), 3)}
     if isinstance(e, Black):
         d["black"] = True
+        if e.card:
+            d["card"] = e.card
     else:
         d.update(
             clip=e.clip,
@@ -408,7 +428,8 @@ def where(proj: Project, when: str, version: str | None = None) -> str:
         f0 = round(e["at"] * float(rate))
         if f0 <= frame < f0 + round(e["dur"] * float(rate)):
             if e.get("black"):
-                return f"{when}{note} → item {e['item']} (black beat)"
+                what = f"text card: “{e['card']}”" if e.get("card") else "black beat"
+                return f"{when}{note} → item {e['item']} ({what})"
             src_t = e["src_in"] + (t - e["at"])
             line = f"{when}{note} → item {e['item']}: {e['clip']} at {src_t:.2f}s (piece {e['src_in']:.2f}–{e['src_out']:.2f}s"
             if e.get("scale", 1) > 1.001:

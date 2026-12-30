@@ -46,6 +46,12 @@ in Resolve and the report). Optional:
 
 A black beat: `{"black": 0.7, "why": "..."}` (0–30 s).
 
+A text card: `{"card": "Day two. I overslept.", "why": "bridge to the market", "section": "leg-2"}`: the
+sentence on black, for something the edit needs and nobody says. `dur` is optional (default: time to
+read it once, 1.8–6 s); `style` defaults to the `card` preset. Keep cards short and few: more than
+12 words, or more than about one a minute, is a warning. For text over a picture use a label with
+`"style": "card"` instead.
+
 What the build does for you (don't do it by hand): splits a range at camera cuts inside the file and
 trims slivers of the neighbouring shot; moves an in/out point that falls inside a word to the gap
 before/after it (with a warning); quantises everything to frames without drift.
@@ -63,13 +69,14 @@ before/after it (with a warning); quantises everything to frames without drift.
 ## labels
 
 `text` (emoji ok), `at`, `dur` (default 2.5), `style`, `chapter` (true = YouTube chapter title).
-Styles: presets `place`, `day`, `title`, `note`, `caption`, `time`, `reaction`, any style saved with
+Styles: presets `place`, `day`, `title`, `note`, `caption`, `time`, `reaction`, `card`, any style saved with
 `roughcut taste style`, or an object `{"preset": "note", ...overrides}` with keys:
 `font` (family name), `variation` ("Bold"), `size` (fraction of frame height), `color` (#RRGGBB or
 #RRGGBBAA), `pos` (center, top, bottom, left, right, top-left, top-right, bottom-left, bottom-right),
 `x`/`y` (0–1 centre position, overrides pos), `margin`, `shadow` (0–1), `stroke`, `stroke_color`,
 `bg` (pill colour), `pad`, `radius`, `case` (lower/upper/title, or none = as you typed it), `align`, `line_spacing`,
-`animation` (fade, type, pop, none), `fade` (s).
+`max_width` (share of the frame width at which long text wraps; not set = one line), `animation` (fade,
+type, pop, none), `fade` (s).
 Labels become transparent ProRes clips on V2+ in Resolve (editable, movable).
 
 | preset | where | size (of frame height) | look |
@@ -81,8 +88,9 @@ Labels become transparent ProRes clips on V2+ in Resolve (editable, movable).
 | `caption` | bottom centre | 3.6% | small sans, fades in |
 | `time` | top-right | 7% | condensed, typed on |
 | `reaction` | centre | 10% | serif italic, pops in |
+| `card` | centre | 5.8% | plain sans as typed, wraps at 70% of the width, fades in |
 
-Every preset except `title` shows the text in **lower case** (`"Nakameguro"` is drawn `nakameguro`);
+Every preset except `title` and `card` shows the text in **lower case** (`"Nakameguro"` is drawn `nakameguro`);
 for a proper name the user wants capitalised use `{"preset": "place", "case": "title"}`. Labels may
 overlap in time; each is drawn at its own position, so two that share a position (`day`, `title` and
 `reaction` are all centred) sit on top of each other: stagger them or move one with `pos`. `place` is
@@ -105,6 +113,9 @@ it stops; default: end of the edit), `gain_db` (default -18), `file_in` (start o
 Music goes on its own audio track; ducking and the final mix happen in Resolve.
 
 ## other keys
+
+`section` on an item is a free label; when the project has a `storyboard.json`, use the beat's `id`, and
+`check` says which beats have no item.
 
 `title`, `notes` (free text), `rejected` (list of what you or the draft left out and why, as
 `{"clip", "in", "out", "reason"}`: ignored by the build and not checked, useful to the user),

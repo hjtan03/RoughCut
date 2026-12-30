@@ -247,7 +247,7 @@ def write(tl: Timeline, path: Path, event_name: str = "RoughCut") -> Path:
                 spine,
                 "gap",
                 {
-                    "name": f"black · {el.why}" if el.why else "black",
+                    "name": f"card · {el.card[:60]}" if el.card else (f"black · {el.why}" if el.why else "black"),
                     "offset": fcp_time(offset),
                     "start": "0s",
                     "duration": fcp_time(duration),

@@ -12,7 +12,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from . import cachefile, deliver, fcpxml, media, overlays, report, resolve, taste
+from . import cachefile, deliver, fcpxml, media, overlays, report, resolve, taste, voiceover
 from .analyze import timed
 from .build import Builder, BuildError, Timeline
 from .config import Workspace
@@ -227,6 +227,10 @@ def check(proj: Project, plan_path: Path | None = None) -> tuple[Timeline, dict,
     plan = Plan.load(plan_path or proj.plan_file)
     b = Builder(proj, plan, settings=taste.settings_for(proj))
     b.label_styles = taste.load(ws).get("label_styles", {})
+    try:
+        b.voice = voiceover.lines_for(proj, plan, b.s)
+    except voiceover.ScriptError as e:
+        raise BuildError([f"script.md: {x}" for x in e.errors]) from e
     tl = b.build()
     old = stale_probes(proj)
     if old:
@@ -261,6 +265,7 @@ def build(
     preview: bool | None = None,
     reel: bool | None = None,
     version: str | None = None,
+    scratch_voice: bool = False,
 ) -> dict[str, Path | None]:
     ws = proj.workspace
     add_font_dirs(ws.settings.font_dirs)
@@ -269,6 +274,14 @@ def build(
         raise FileNotFoundError(f"No plan at {plan_path}. Write one, or run `roughcut draft {proj.name}`.")
     with timed("timeline"):
         tl, metrics, eff = check(proj, plan_path)
+    want_preview = preview if preview is not None else ws.settings.preview
+    if scratch_voice:
+        if not tl.voice:
+            raise ValueError("--scratch-voice reads voiceover lines aloud, and this plan has none")
+        if not want_preview:
+            raise ValueError("--scratch-voice is heard in the preview only: leave out --no-preview")
+        if voiceover.speaker() is None:
+            raise ValueError("the scratch voice needs macOS `say` (or espeak-ng), and neither is installed")
     out = proj.out_dir / plain_name(version or _next_version(proj), "version")
     if (out / "timeline.json").exists():  # the last file a build writes: a build that failed can be retried
         raise ValueError(
@@ -278,6 +291,8 @@ def build(
     shutil.copy2(plan_path, out / "plan.json")
     if (proj.root / "storyboard.json").is_file():
         shutil.copy2(proj.root / "storyboard.json", out / "storyboard.json")
+    if tl.voice or tl.voice_notes:  # the words this version was timed to
+        shutil.copy2(voiceover.script_path(proj), out / voiceover.SCRIPT_NAME)
     tdata = taste.load(ws)
     styles = tdata.get("label_styles", {})
 
@@ -303,7 +318,10 @@ def build(
             with timed("left-out reel"):
                 parts = deliver.reel_segments(proj, tl, encoder=s.video_encoder)
             joining = beside.submit(deliver.join_reel, parts, reel_file) if parts else None
-        if preview if preview is not None else s.preview:
+        if want_preview:
+            if scratch_voice:
+                with timed("scratch voice"):
+                    voiceover.scratch_voice(proj, tl, s.voiceover_wpm)
             log.info("rendering preview (%s)…", fmt_seconds(tl.duration))
             with timed("preview"):
                 outputs["preview"] = deliver.render_preview(
@@ -333,6 +351,20 @@ def build(
             for o in tl.overlays
         ],
         "captions": [[round(c.start, 3), round(c.end, 3), c.text] for c in tl.captions],
+        "voiceover": [
+            {
+                "line": v.line,
+                "at": round(v.tl_start / float(tl.rate), 3),
+                "dur": round(v.tl_dur / float(tl.rate), 3),
+                "state": v.state,
+                "items": v.items,
+                **({"no_picture": round(v.short / float(tl.rate), 3)} if v.short else {}),
+                **({"file": v.file.name, "file_in": round(v.file_in, 3)} if v.file else {}),
+                "text": v.text,
+            }
+            for v in tl.voice
+        ],
+        "voiceover_notes": tl.voice_notes,
         "gains": {
             g.clip: {
                 "speech_lufs": g.lufs,
@@ -357,6 +389,9 @@ def build(
         unused,
         overlays.missing_fonts(tl, styles),
     )
+    if tl.voice:
+        with timed("recording page"):
+            outputs["page"] = voiceover.write_page(proj, tl, tl.script, s.voiceover_wpm)
     _latest(proj, out)
     log.debug("built %s: %.3f s, %d shots", out, tl.duration, len(tl.pieces))
     for w in tl.warnings:
@@ -372,6 +407,8 @@ def _el_dict(tl: Timeline, e) -> dict:
         d["black"] = True
         if e.card:
             d["card"] = e.card
+        if e.short_for:
+            d["no_picture_for_line"] = e.short_for
     else:
         d.update(
             clip=e.clip,

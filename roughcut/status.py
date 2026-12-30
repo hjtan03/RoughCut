@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
-from . import analyze, cachefile, media, mode, pipeline, runlog, storyboard
+from . import analyze, cachefile, media, mode, pipeline, runlog, storyboard, voiceover
 from .analyze import ANALYSIS_VERSION, SourceCache
 from .build import BuildError, Timeline
 from .plan import PlanError
@@ -153,7 +153,7 @@ def lines(proj: Project) -> list[str]:
 
     out += _build_lines(proj)
     built = _last_build(proj)
-    current = built is not None and _same(proj.plan_file, built / "plan.json")
+    current = built is not None and not _changed_since(proj, built)
     if tl is not None and not current:
         todo = todo or f"roughcut build {name}"
 
@@ -169,7 +169,13 @@ def lines(proj: Project) -> list[str]:
         if held:
             out += [f"held back for you: {len(held)}", *_some(held)]
     if first:
-        out.append(f"stage: {stage(proj, current)}")
+        where = stage(proj, current)
+        out.append(f"stage: {where}")
+        if where == "waiting for recording":
+            todo = todo or (
+                f"record the lines on projects/{name}/{voiceover.PAGE_NAME} and put the recording in "
+                f"projects/{name}/{voiceover.RECORDINGS_DIR}/"
+            )
     last = runlog.last_run(proj.root)
     if last:
         out += _last_run(proj, *last)
@@ -204,14 +210,55 @@ def _first_pass(proj: Project) -> tuple[list[str], str]:
         other = next(m for m in mode.MODES if m != how)
         kept = f" (the {other} plan is kept in plans/{other}.json)" if mode.parked(proj, other).is_file() else ""
         out.append(f"mode: {how}{kept}")
+    if how == "voiceover":
+        lines, script_todo = _script(proj)
+        out += lines
+        todo = todo or script_todo
     return out, todo
+
+
+def _script(proj: Project) -> tuple[list[str], str]:
+    """The voiceover script: (lines, what to do first)."""
+    name = proj.name
+    try:
+        script = voiceover.load_script(proj)
+    except voiceover.ScriptError as e:
+        return [f"script.md: {len(e.errors)} problem(s)", *_some([f"  {x}" for x in e.errors])], "fix script.md"
+    if script is None:
+        return ["script.md: none yet"], (
+            f"ask what the footage cannot show (at most 8 short questions), then write script.md: "
+            f"numbered lines, then: roughcut voiceover show {name}"
+        )
+    wpm = proj.workspace.settings.voiceover_wpm
+    seconds = sum(voiceover.reserve_seconds(ln.text, wpm) for ln in script)
+    blanks = sum(len(ln.blanks) for ln in script)
+    out = [
+        f"script.md: {len(script)} line{'s' if len(script) != 1 else ''}, about {fmt_seconds(seconds)} at "
+        f"{wpm:g} words a minute" + (f", {blanks} blank{'s' if blanks != 1 else ''} to fill in" if blanks else "")
+    ]
+    made_from = voiceover.page_stamp(proj.root / voiceover.PAGE_NAME)
+    if made_from is not None and made_from != voiceover.stamp(proj):
+        out.append(f"  recording-page.html is older than script.md: roughcut voiceover page {name}")
+    return out, ""
 
 
 def stage(proj: Project, built_current: bool) -> str:
     """Where the edit is, in the words the workflow uses."""
-    if storyboard.path(proj).is_file() and mode.read(proj) and proj.plan_file.is_file():
-        return "built" if built_current else "first pass (plan written, not built yet)"
-    return "first pass"
+    if not (storyboard.path(proj).is_file() and mode.read(proj) and proj.plan_file.is_file()):
+        return "first pass"
+    if not built_current:
+        return "first pass (plan written, not built yet)"
+    if mode.read(proj) == "voiceover" and _waiting(proj):
+        return "waiting for recording"
+    return "built"
+
+
+def _waiting(proj: Project) -> bool:
+    """The last build has voiceover lines that nobody has read yet."""
+    built = _last_build(proj)
+    data = cachefile.read_json(built / "timeline.json") if built else None
+    cues = data.get("voiceover", []) if isinstance(data, dict) else []
+    return any(isinstance(c, dict) and c.get("state") != "recorded" for c in cues)
 
 
 def _last_run(proj: Project, log_file: Path, ending: str, ok: bool) -> list[str]:
@@ -238,10 +285,21 @@ def _same(a: Path, b: Path) -> bool:
         return False
 
 
+def _changed_since(proj: Project, built: Path) -> list[str]:
+    """What a build was made from that is different now: plan.json, and the script it was timed to."""
+    changed = [] if _same(proj.plan_file, built / "plan.json") else ["plan.json"]
+    if (built / voiceover.SCRIPT_NAME).is_file() and not _same(
+        voiceover.script_path(proj), built / voiceover.SCRIPT_NAME
+    ):
+        changed.append("script.md")
+    return changed
+
+
 def _build_lines(proj: Project) -> list[str]:
     out = _last_build(proj)
     if out is None:
         return ["last build: none yet"]
     when = datetime.fromtimestamp((out / "timeline.json").stat().st_mtime)
-    changed = "" if _same(proj.plan_file, out / "plan.json") else "; plan.json has changed since"
+    names = _changed_since(proj, out)
+    changed = f"; {' and '.join(names)} {'have' if len(names) > 1 else 'has'} changed since" if names else ""
     return [f"last build: {out.name}, {when:%Y-%m-%d %H:%M}{changed}"]

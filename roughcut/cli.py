@@ -78,6 +78,7 @@ class _Group(click.Group):
         from .build import BuildError
         from .plan import PlanError
         from .storyboard import StoryboardError
+        from .voiceover import ScriptError
 
         ctx.ensure_object(dict)
         STAGE_SECONDS.clear()
@@ -103,6 +104,8 @@ class _Group(click.Group):
             self._fail(ctx, run, e, "cannot build:\n  - " + "\n  - ".join(e.errors))
         except StoryboardError as e:
             self._fail(ctx, run, e, "storyboard.json has problems:\n  - " + "\n  - ".join(e.errors))
+        except ScriptError as e:
+            self._fail(ctx, run, e, "script.md has problems:\n  - " + "\n  - ".join(e.errors))
         except Exception as e:
             self._fail(ctx, run, e, *_explain(e))
         else:
@@ -473,19 +476,91 @@ def check(name: str, plan_path: Path | None) -> None:
 @click.option("--preview/--no-preview", default=None, help="Render a low-res preview of the edit.")
 @click.option("--reel/--no-reel", default=None, help="Render the reel of everything left out.")
 @click.option("--version", "version", help="Output folder name (default: next v1, v2, …; never overwrites).")
-def build(name: str, plan_path: Path | None, preview, reel, version) -> None:
+@click.option(
+    "--scratch-voice",
+    is_flag=True,
+    help="Read the voiceover lines that are not recorded yet with a computer voice, in the preview only, "
+    "to judge the timing. It is never in the Resolve timeline.",
+)
+def build(name: str, plan_path: Path | None, preview, reel, version, scratch_voice: bool) -> None:
     """Build the Resolve timeline (FCPXML), captions, labels, preview and report."""
     from .pipeline import build as do_build
 
     proj = _proj(name, need_clips=True)
-    outputs = do_build(proj, plan_path, preview=preview, reel=reel, version=version)
+    outputs = do_build(proj, plan_path, preview=preview, reel=reel, version=version, scratch_voice=scratch_voice)
     fcp = outputs["fcpxml"]
     assert fcp is not None  # build always writes it
     folder = fcp.parent
     click.echo(f"built {folder.relative_to(proj.workspace.root)}/")
-    for p in outputs.values():
-        if p:
+    for kind, p in outputs.items():
+        if p and kind != "page":
             click.echo(f"  {p.name}")
+    page = outputs.get("page")
+    if page:
+        click.echo(f"recording page: {page.relative_to(proj.workspace.root)}")
+
+
+@main.group("voiceover")
+def voiceover_group() -> None:
+    """The voiceover of a project: its script (script.md) and the page to record from."""
+
+
+def _voice_lines(proj):
+    """(lines by number, the lines that have pictures or None without a plan, the checked timeline or None)."""
+    from . import taste
+    from . import voiceover as vo
+    from .pipeline import check
+    from .plan import Plan
+
+    settings = taste.settings_for(proj)
+    if proj.plan_file.is_file():
+        plan = Plan.load(proj.plan_file)
+        lines = vo.lines_for(proj, plan, settings)
+        if lines is not None:
+            tl = check(proj)[0] if plan.voice_lines else None
+            return lines, set(plan.voice_lines), tl
+    script = vo.load_script(proj)
+    if script is None:
+        raise click.ClickException(
+            f"{proj.name} has no script.md yet. It is written in voiceover mode, after the storyboard: "
+            "numbered lines, one idea each."
+        )
+    lines = {
+        ln.number: vo.VoiceLine(
+            ln.number, ln.text, vo.reserve_seconds(ln.text, settings.voiceover_wpm), beat=ln.beat, blanks=ln.blanks
+        )
+        for ln in script
+    }
+    return lines, None, None
+
+
+@voiceover_group.command("show")
+@click.argument("name")
+def voiceover_show(name: str) -> None:
+    """List the lines of script.md: each one's number, the time kept for it, and what is still to sort
+    out (a blank to fill in, a line with no pictures)."""
+    from . import voiceover as vo
+
+    proj = _proj(name)
+    lines, placed, _tl = _voice_lines(proj)
+    for line in vo.show(proj, lines, placed, proj.workspace.settings.voiceover_wpm):
+        click.echo(line)
+
+
+@voiceover_group.command("page")
+@click.argument("name")
+def voiceover_page(name: str) -> None:
+    """Write recording-page.html in the project folder: for each beat the pictures, the numbered
+    line, its target seconds and a note on tone, with a script-only view to read from. Self-contained,
+    printable. Run it again after changing script.md."""
+    from . import voiceover as vo
+
+    proj = _proj(name)
+    lines, _placed, tl = _voice_lines(proj)
+    out = vo.write_page(proj, tl, lines, proj.workspace.settings.voiceover_wpm)
+    click.echo(f"wrote {out.relative_to(proj.workspace.root)}")
+    if tl is None:
+        click.echo("  (no pictures on it yet: plan.json does not put any under the lines)")
 
 
 @main.command("eval")

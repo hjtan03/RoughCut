@@ -93,6 +93,13 @@ LIMITS: dict[str, tuple[float | None, float | None]] = {
     "proxy_height": (90, 2160),
     "captions_max_words": (1, 50),
     "captions_max_seconds": (0.2, None),
+    "voiceover_wpm": (60, 300),
+    "voiceover_lead": (0, 5),
+    "voiceover_gap": (0, 30),
+    "voiceover_tail": (0, 5),
+    "voiceover_min_shot": (0.1, None),
+    "voiceover_duck_db": (-96, 0),
+    "voiceover_music_db": (-96, 0),
 }
 # Text settings with a fixed set of values. (`transcriber` is checked when it is used, with advice
 # on what to install.)
@@ -194,6 +201,15 @@ class Settings:
     loudness_max_gain: float = 12.0  # never boost or cut a clip by more than this (dB)
     loudness_peak_ceiling: float = -1.0  # and never boost a clip's true peak above this (dBTP)
 
+    # --- voiceover ---
+    voiceover_wpm: float = 145.0  # reading speed used to reserve time for a line before it is recorded
+    voiceover_lead: float = 0.3  # the picture starts this long before the line
+    voiceover_gap: float = 0.35  # pause between two lines
+    voiceover_tail: float = 0.4  # the picture stays this long after the last line
+    voiceover_min_shot: float = 1.2  # a picture under a line is never trimmed shorter than this
+    voiceover_duck_db: float = -15.0  # camera sound under a line
+    voiceover_music_db: float = -24.0  # music under a line, when the plan gives it no gain_db
+
     # --- punch-ins ---
     punch_scale: float = 1.12
 
@@ -288,6 +304,12 @@ loudness_peak_ceiling = -1.0
 
 # Punch-in scale used to hide jump cuts
 punch_scale = 1.12
+
+# Voiceover: the reading speed that reserves time for a line before you record it (words a minute),
+# and how far camera sound and music drop under your voice (dB)
+# voiceover_wpm = 145
+# voiceover_duck_db = -15
+# voiceover_music_db = -24
 
 # Audio files in the footage folder (an external mic's own recording) are lined up with their clips
 # mic_sync = true

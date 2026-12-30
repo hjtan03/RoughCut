@@ -32,9 +32,10 @@ def _hushed() -> Iterator[None]:
         log.setLevel(before)
 
 
-def _clip_state(proj: Project, src: Source) -> tuple[str, str]:
-    """(state, detail) of one clip: ready, skipped, missing, changed, old or new."""
-    if src.missing:
+def _clip_state(proj: Project, src: Source, away: bool = False) -> tuple[str, str]:
+    """(state, detail) of one clip: ready, skipped, missing, changed, old or new. `away`: its drive
+    or folder is gone, which is said once for all of them; what is known about the clip still counts."""
+    if src.missing and not away:
         return "missing", "file not found"
     if src.changed:
         return "changed", "the file was replaced after it was analysed"
@@ -98,13 +99,19 @@ def lines(proj: Project) -> list[str]:
     out = [f"{name}: {len(proj.sources)} clip(s), {fmt_seconds(sum(s.info.duration for s in proj.sources))}"]
     todo = ""  # the first thing in the way decides what to run next
 
-    states = [(s, *_clip_state(proj, s)) for s in proj.sources]
+    away = proj.away()
+    gone = set().union(*(clips for _text, clips in away)) if away else set()
+    states = [(s, *_clip_state(proj, s, s.id in gone)) for s in proj.sources]
     by: dict[str, list[tuple[Source, str]]] = {}
     for s, state, detail in states:
         by.setdefault(state, []).append((s, detail))
     ready = len(by.get("ready", []))
     size = sum(_size(SourceCache(proj, s).dir) for s in {s.key: s for s in proj.sources}.values())
     out.append(f"analysed: {ready} of {len(proj.sources)} (cache {_human(size)})")
+    out += [f"footage: {text}" for text, _clips in away]
+    if away:
+        drives = all(text.startswith("the drive") for text, _ in away)
+        todo = f"{'connect the drive' if drives else 'put the footage folder back'}, then: roughcut status {name}"
     problems = [
         f"  {s.id} {s.name}: {detail}"
         for state in ("skipped", "missing", "changed", "old")
@@ -116,8 +123,8 @@ def lines(proj: Project) -> list[str]:
         out.append(f"new in the footage folder: {len(fresh)} file(s)")
     if not proj.sources and not fresh:
         todo = f"add video to {', '.join(proj.footage) or 'the footage folder'}, then: roughcut ingest {name}"
-    elif fresh or any(by.get(k) for k in ("new", "old", "changed")):
-        todo = f"roughcut ingest {name}"
+    elif not away and (fresh or any(by.get(k) for k in ("new", "old", "changed"))):
+        todo = f"roughcut ingest {name}"  # with the drive away there is nothing to ingest from
 
     notes = proj.analysis_dir / "footage.md"
     if not notes.is_file():
@@ -129,7 +136,9 @@ def lines(proj: Project) -> list[str]:
     todo = todo or first_todo
 
     tl: Timeline | None = None
-    if not proj.plan_file.is_file():
+    if away and proj.plan_file.is_file():
+        out.append("plan.json: not checked while its footage is away")
+    elif not proj.plan_file.is_file():
         out.append("plan.json: none yet")
         todo = todo or (
             f"write {proj.plan_file.name} from storyboard.json"

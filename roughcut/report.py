@@ -363,11 +363,13 @@ def write_report(
     issues = list(tl.warnings)
     if fonts_missing:
         issues.append("fonts not installed, labels used a fallback: " + ", ".join(sorted(set(fonts_missing))))
-    portrait = sorted({p.clip for p in pieces if p.src.info.width < p.src.info.height})
+    # An upright clip with blurred sides was rendered to fill the frame: nothing is pillarboxed there.
+    blurred = {id(p) for p in pieces if p.frame is not None and p.frame.kind == "blur"}
+    portrait = sorted({p.clip for p in pieces if p.src.info.width < p.src.info.height and id(p) not in blurred})
     if portrait and tl.width > tl.height:
         issues.append(
             f"portrait clips in a landscape timeline ({', '.join(portrait)}): Resolve will pillarbox them; "
-            "scale or blur-fill them in Resolve if you prefer"
+            'give the item `"frame": "blur"` for blurred sides, or scale them in Resolve'
         )
     vfr = sorted({p.clip for p in pieces if p.src.info.variable_rate})
     if vfr:

@@ -182,7 +182,10 @@ reference, never copy one creator's graphics, wording or music.
 - Never write into `projects/<name>/voiceover/`: it holds the user's recordings. roughcut makes the
   empty folder itself.
 - Times in plan.json are seconds in the source file, exactly as footage.md shows them.
-- Don't move, rename, delete or re-encode the user's footage. RoughCut only reads it.
+- Don't move, rename, delete or re-encode the user's footage. RoughCut only reads it. Never copy it
+  either: footage on an external drive stays there, and `roughcut new` takes the folder on the drive.
+  When a command says a drive is not connected, ask the user to connect it and run the command again.
+  Do not look for the files elsewhere, and do not edit paths in `project.json`.
 - Music must be the user's own or licensed; ask where it is (`music_dirs` in roughcut.toml).
 - Settings in `roughcut.toml` (`audio_fillers`, loudness limits, `video_encoder`, scene distances)
   are the user's. Change one only when they ask, and say what you changed.

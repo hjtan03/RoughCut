@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import cachefile
+from . import cachefile, media
 from .config import Workspace
 from .media import MediaInfo
 
@@ -91,6 +91,32 @@ class Project:
                 return s
         known = ", ".join(s.id for s in self.sources[:12])
         raise KeyError(f"unknown clip id {sid!r} (known: {known}{'...' if len(self.sources) > 12 else ''})")
+
+    def away(self) -> list[tuple[str, set[str]]]:
+        """Footage that cannot be reached because a whole drive or folder is gone: what is away, in
+        words, and the clips it holds. A single missing file in a folder that is there is not in
+        here: those are named one by one."""
+        groups: dict[tuple[str, Path], list[Source]] = {}
+        for s in self.sources:
+            why = media.away(Path(s.path)) if s.missing else None
+            if why:
+                groups.setdefault(why, []).append(s)
+        out = []
+        for (kind, where), clips in groups.items():
+            n = f"{len(clips)} of this project's {len(self.sources)} clips"
+            if kind == "drive":
+                folders = sorted({str(Path(s.path).parent) for s in clips})
+                under = folders[0] if len(folders) == 1 else f"{where}, in {len(folders)} folders"
+                text = f"the drive “{where.name}” is not connected: {n} are on it ({under})"
+            else:
+                text = f"the footage folder {where} is not there: {n} are in it"
+            out.append((text, {s.id for s in clips}))
+        return out
+
+    def away_error(self) -> str | None:
+        """What to tell someone whose command needs footage that is away, or None if it is all here."""
+        away = self.away()
+        return with_fix(away[0][0]) if away else None
 
     def cache_dir(self, src: Source) -> Path:
         d = self.workspace.cache_dir / src.key
@@ -174,6 +200,16 @@ class Project:
             proj.sources.append(src)
         proj.name_sources()
         return proj
+
+
+def with_fix(text: str) -> str:
+    """One of `Project.away`'s sentences, with what to do about it."""
+    fix = (
+        "Connect it and run this again"
+        if text.startswith("the drive")
+        else "If it was moved or renamed, put it back where it was and run this again"
+    )
+    return f"{text}. {fix}"
 
 
 def sort_key(info: MediaInfo, order: str) -> tuple:

@@ -26,6 +26,15 @@ def _ws() -> Workspace:
         raise click.ClickException(str(e)) from e
 
 
+def _footage_here(proj):
+    """For a command that reads the original files: stop with one sentence when their drive or
+    folder is away, instead of whatever the command makes of a project with no clips."""
+    text = proj.away_error()
+    if text:
+        raise click.ClickException(text[0].upper() + text[1:] + ".")
+    return proj
+
+
 def _proj(name: str, need_clips: bool = False):
     from .project import Project
 
@@ -251,7 +260,7 @@ def skill_install(dest: Path, copy: bool) -> None:
 
 @main.command()
 @click.argument("name")
-@click.argument("footage", nargs=-1, required=True, type=click.Path(exists=True, path_type=Path))
+@click.argument("footage", nargs=-1, required=True, type=click.Path(path_type=Path))
 @click.option(
     "--order",
     type=click.Choice(["capture", "name"]),
@@ -738,7 +747,7 @@ def broll(name: str, count: int) -> None:
     """Rank every b-roll candidate by picture quality and make a sheet of the best and worst picks."""
     from .broll import picks_sheet, too_dark
 
-    proj = _proj(name)
+    proj = _footage_here(_proj(name))
     path, top, bottom = picks_sheet(proj, count)
     for title, rows in (("best", top), ("worst", bottom)):
         if rows:

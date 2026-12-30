@@ -1,6 +1,6 @@
 ---
 name: roughcut
-description: Edit the user's travel vlogs into a DaVinci Resolve timeline with the roughcut CLI. Use when the user asks to edit, cut, rough-cut or assemble vlog footage, to learn a style from YouTube vlogs they like, to apply feedback to an edit ("3:12 is too long"), or mentions RoughCut.
+description: Edit the user's travel vlogs into a DaVinci Resolve timeline with the roughcut CLI, with their own voiceover or without. Use when the user asks to edit, cut, rough-cut or assemble vlog footage ("edit my Tokyo trip"), says how ("with voiceover", "no voiceover", "I'm feeling lazy"), has recorded a voiceover for an edit, wants a style learned from YouTube vlogs they like, gives feedback on an edit ("3:12 is too long"), or mentions RoughCut.
 ---
 
 # RoughCut: you are the editor, the CLI is your hands
@@ -26,8 +26,9 @@ is not the skill of this roughcut version, these instructions are out of date: t
 `roughcut skill install`, and read them again.
 
 Coming back to a project, or unsure what is done: `roughcut status <name>` says which clips are
-analysed or skipped, whether the last build matches plan.json, what is waiting for a person to look
-at, and the command to run next. An error is one line that says what to do; when it ends with
+analysed or skipped, which mode the project is in and what stage it has reached (first pass, waiting
+for recording, recording matched, re-edited), whether the last build matches plan.json, what is
+waiting for a person to look at, and the command to run next. An error is one line that says what to do; when it ends with
 `Details: …/logs/….log`, or `status` names a log under "what went wrong", read that file before trying
 anything else.
 
@@ -52,26 +53,47 @@ anything else.
    Do this before drafting: the draft writes the scene names into its labels. A scene you cannot name
    stays `Scene N`; that is fine as long as no label with that text ships. footage.md shows the new
    names after the next `roughcut pack <name> --no-sheets`; draft and build read them directly.
-4. **Ask before planning.** One message with numbered questions: target length, who is in it (name
-   spellings), the story/theme of this episode, must-keep moments, anything to cut (private moments,
-   strangers' faces, copyrighted music playing in the room), caption mode, music they own.
-   Default anything unanswered and say which defaults you took. Skip asking only if the user said
-   they are away; then state your assumptions at the top of the storyboard.
-5. **Storyboard.** A short list (one line per section: time range, clips, the moment, labels/music),
-   plus the theme. Wait for approval. Long prose storyboards don't get read. Count what is usable first:
-   when it is shorter than the length asked for, say so and offer the honest length. Don't fill the gap
-   with repeats or with b-roll nobody asked for. If the user is away, deliver the shorter edit and say why.
-6. **Plan.** Start from `roughcut draft <name> --out projects/<name>/draft.json` if useful (it finds
+4. **First pass: the storyboard.** Decide the story, the one question the video answers, the best
+   moments, and the beats in order; each beat says what it is for, which clips it uses, and what
+   carries the story there (talking on camera, voiceover, text or music). Write it to
+   `projects/<name>/storyboard.json` and run `roughcut storyboard <name>`, which checks it and prints
+   a short list. The file, the rules and both modes are in
+   [references/two-ways-to-edit.md](references/two-ways-to-edit.md): read it before your first
+   storyboard of a session. Count what is usable first: when it is shorter than the length asked for,
+   say so and offer the honest length. Don't fill the gap with repeats or with b-roll nobody asked for.
+5. **Show it, and ask which mode.** Show the printed list (never the JSON; long prose storyboards
+   don't get read). If the user has not said, ask: with your voiceover, or without? In the same
+   message ask only what would change the storyboard and that you cannot know: the target length,
+   anything to leave out (private moments, strangers' faces, copyrighted music in the room), name
+   spellings, music they own. Default anything unanswered and write each default into `assumptions`.
+   Then `roughcut mode <name> voiceover` or `roughcut mode <name> no-voiceover`.
+   - "no voiceover" picks the second mode. **"I'm feeling lazy" picks it and means no questions at
+     all**: take every default, list them in `assumptions`, and run to the end.
+   - Away or silent user: same as lazy, and say so in the delivery.
+6. **Plan, for the mode.** Every item names its beat in `section` and has a `why`.
+   - **Voiceover**: ask at most 8 short questions about what the footage cannot show, write the
+     numbered lines to `projects/<name>/script.md` (never invent a fact: leave `[BLANK: …]`), give
+     each picture under a line `"vo": <line>`, build the first pass (offer `--scratch-voice`), hand
+     over `recording-page.html`, and stop until the recording is in `projects/<name>/voiceover/`.
+     Then `roughcut voiceover match <name>`, pass on what it lists, and build again. Each step is in
+     two-ways-to-edit.md.
+   - **No voiceover**: a different edit, not the voiceover one with holes. What the user says on
+     camera carries it, with a few short text cards, place and dish labels, map markers and music
+     sequences. Drop moments that only work with narration.
+
+   Start from `roughcut draft <name> --out projects/<name>/draft.json` if useful (it finds
    retakes, takes b-roll from the best-scoring window of each silent stretch, files items under their
    scene and starts each scene with a place label that is also a chapter), then write
-   `projects/<name>/plan.json` yourself with a `why` on every item. The draft is everything usable,
-   not a cut to length (half an hour for a six-minute vlog is normal), it only finds retakes inside
-   one clip (`Said in more than one clip` in footage.md has the others), it puts each place label on the scene's first item (move it to the establishing shot),
-   and it sets `"captions": "none"` (ask, or keep that default). Writing a long plan with a small
-   script is fine. For a cut inside a sentence use `roughcut words <name> --find "the words"`: it prints
-   the item to paste; see "Cutting inside a sentence" in
+   `projects/<name>/plan.json` yourself. The draft is everything usable, not a cut to length (half an
+   hour for a six-minute vlog is normal), it knows nothing of the storyboard, it only finds retakes
+   inside one clip (`Said in more than one clip` in footage.md has the others), it puts each place
+   label on the scene's first item (move it to the establishing shot), and it sets
+   `"captions": "none"` (ask, or keep that default). Writing a long plan with a small script is fine.
+   For a cut inside a sentence use `roughcut words <name> --find "the words"`: it prints the item to
+   paste; see "Cutting inside a sentence" in
    [references/reading-the-analysis.md](references/reading-the-analysis.md). A draft label that still reads
-   `Scene 3` or `Scene 3, 35.66N 139.70E` must be renamed or removed before a build goes to the user. Follow [references/editing-craft.md](references/editing-craft.md) and the taste.
+   `Scene 3` or `Scene 3, 35.66N 139.70E` must be renamed or removed before a build goes to the user.
+   Follow [references/editing-craft.md](references/editing-craft.md) and the taste.
 7. **Check loop.** `roughcut check <name>` until there are no errors; read every warning and either
    fix the plan or accept it on purpose. Compare the style check with the targets; fix big misses
    (shots far longer than the taste's median usually means a long hold that needs b-roll or a cut).
@@ -97,11 +119,14 @@ anything else.
    matched, say the timeline still plays the camera's audio. Say "none" for a category that is
    empty (no "Possible fillers left in" section means there were none). If the user wants chapters,
    point at `chapters.txt` (YouTube format; when the first chapter label is not at the start it
-   opens with an automatic `0:00 intro`). When the user is away, put your assumptions at the top of
-   `projects/<name>/storyboard.md` and repeat them in the delivery message.
+   opens with an automatic `0:00 intro`). Whatever you decided without asking is in `assumptions` in
+   storyboard.json and under "Assumptions" in report.md: repeat it in the delivery message. In
+   voiceover mode say where the project stands (first pass and waiting for the recording, or re-edited)
+   and, after a re-edit, that changes made in Resolve to an earlier version are not in this one.
 10. **Write it down.** Keep `projects/<name>/history.md`, a few dated lines per round: the version you sent,
    what you assumed, what the user answered, what you changed. You will not remember this conversation;
-   the next session reads that file and `storyboard.md` first when it comes back to the project.
+   the next session reads that file, `roughcut storyboard <name>` and `roughcut status <name>` first
+   when it comes back to the project.
 
 ## Feedback rounds
 
@@ -127,6 +152,10 @@ reference, never copy one creator's graphics, wording or music.
 
 - Only write facts the footage supports. Labels and captions come from what is said or shown; a
   word marked `word?` in footage.md is uncertain: ask or leave it out. Never invent prices, places, names.
+- A voiceover script is the user speaking: never put an event, a feeling or a fact in their mouth
+  that they did not give you. What you do not know is a `[BLANK: …]`. `script.md` is theirs to
+  change, and their wording wins over yours.
+- Never write into `projects/<name>/voiceover/`: it holds the user's recordings.
 - Times in plan.json are seconds in the source file, exactly as footage.md shows them.
 - Don't move, rename, delete or re-encode the user's footage. RoughCut only reads it.
 - Music must be the user's own or licensed; ask where it is (`music_dirs` in roughcut.toml).

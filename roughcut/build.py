@@ -30,7 +30,7 @@ from .config import Settings
 from .frames import Frame, FrameCue
 from .media import MediaInfo, probe
 from .plan import CARD_MAX_WORDS, Anchor, BlackItem, CardItem, ClipItem, Plan
-from .project import Project, Source
+from .project import Project, Source, with_fix
 from .transcribe import Word, join_words, normalize
 from .voiceover import VoiceLine, fit, spread_words
 
@@ -315,6 +315,7 @@ class Builder:
             height=int(self.plan.height or self.s.timeline_height),
         )
         self.tl = tl
+        away = self.p.away()
         for it in self.plan.items:
             if isinstance(it, BlackItem):
                 tl.elements.append(Black(item=it.number, seconds=it.dur, why=it.why, section=it.section))
@@ -328,7 +329,11 @@ class Builder:
                 tl.errors.append(f"item {it.number}: {e.args[0]}")
                 continue
             if src.missing:
-                tl.errors.append(f"item {it.number}: {src.id} file is missing ({src.path})")
+                why = next((text for text, clips in away if src.id in clips), None)
+                if why is None:
+                    tl.errors.append(f"item {it.number}: {src.id} file is missing ({src.path})")
+                elif with_fix(why) not in tl.errors:
+                    tl.errors.append(with_fix(why))  # said once, not for every item that uses the drive
                 continue
             if src.id not in self._analysis and analysis_error(self.p, src):
                 tl.errors.append(

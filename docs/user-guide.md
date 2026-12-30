@@ -26,6 +26,11 @@ Give Claude links to two to four vlogs you wish you had cut: *"learn my style fr
 how long shots are held, how often text appears, how loud the talking is, and writes notes. You can do
 this later; without it Claude edits by general vlog craft.
 
+What you decide is kept as rules (`roughcut taste show`). A rule can be one number or a range, and can
+be for one way of editing only: *"talking 70 to 80 percent, in voiceover edits"* means an edit without
+voiceover is not measured against it. Once a reference is measured, its downloaded video can be
+deleted; the measurements, contact sheets and notes are what the style is built from.
+
 ## 2. Bring in the footage
 
 Put everything from the trip in one folder: all cameras, the phone, and the recording from a separate
@@ -41,6 +46,27 @@ roughcut pack tokyo
 
 You can stop `ingest` with Ctrl-C and start it again; finished clips are kept. At the end it lists clips
 it **skipped** and why. The usual one is a file cut off when the battery died.
+
+### Footage on an external drive
+
+Leave it there. Point RoughCut at the folder on the drive, and it reads the files where they are:
+
+```bash
+roughcut new tokyo "/Volumes/T7/Tokyo 2026"
+```
+
+Nothing is copied to the computer's own disk. What RoughCut keeps in the workspace is its own work: the
+transcripts, the measurements, and a small 540p working copy of each clip for contact sheets and previews
+(about 2 % of the size of 4K camera files: 100 GB of footage is about 2 GB). `roughcut ingest tokyo
+--no-proxy` leaves those working copies out; sheets and previews are then made from the drive and are
+slower. The timeline you import into Resolve points at the files on the drive, so the drive has to be
+connected for Resolve too.
+
+When the drive is not connected, `status`, `check`, `build`, `ingest` and `broll` say so in one sentence
+(`the drive “T7” is not connected: 212 of this project's 212 clips are on it`) and change nothing.
+Connect it and run the command again: the analysis is still there, nothing is redone. Reading is fine
+without the drive: `status`, `pack`, `scenes`, `words`, the storyboard and the script. Keep the drive's
+name and the folder's place on it the same between sessions; a renamed drive is a different path.
 
 `roughcut scenes tokyo` shows how the clips were grouped by time and place. Claude names the scenes from
 signs and what people say. Tell it the ones it cannot know: *"scene 4 is teamLab"*.
@@ -204,6 +230,7 @@ next build quick. Your footage is never part of a clean-up.
 | `No roughcut.toml found` | you are outside the workspace: `cd ~/Vlogs` |
 | `skipped C007 …` | the file cannot be read. Try playing it; copy it from the card again |
 | `was replaced on disk after it was analysed` | `roughcut ingest <project>` |
-| *Media Offline* in Resolve | the footage was moved after the build. Move it back, or relink by folder |
+| `the drive “T7” is not connected` | connect the drive the footage is on and run the command again. Nothing was changed |
+| *Media Offline* in Resolve | the footage was moved after the build, or its drive is not connected. Connect it, move it back, or relink by folder |
 | labels in the wrong font | `roughcut doctor` lists the missing fonts; they are free |
 | the picture in the preview looks washed out | HDR footage. The preview is not colour-managed; Resolve is |

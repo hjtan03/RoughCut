@@ -415,6 +415,7 @@ def test_the_report_says_what_each_one_is_in_resolve(built):
     assert "## Frame treatments" in report
     assert "- item 1 (C001): widescreen bars (2.39:1). In Resolve: the bars are a clip on V2" in report
     assert "- item 2 (C002): blurred sides. In Resolve: rendered as a new clip (`frames/blur_C002_" in report
+    assert "portrait clips in a landscape timeline" not in report  # the upright clip fills the frame now
     assert "- item 3 (C001): small on black (50%), outlined. In Resolve: the clip's Zoom is 0.50" in report
 
 

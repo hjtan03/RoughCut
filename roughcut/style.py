@@ -109,6 +109,15 @@ def add_reference(ws: Workspace, source: str, name: str | None = None, weight: f
         title = info.get("title") or source
         channel = info.get("channel") or info.get("uploader") or ""
         d = _new_ref_dir(ws, name or (f"{channel}-{title}" if channel else title), source)
+        if _kept_without_video(d):
+            # Measured, and its video deleted to save space. Only captions can still be missing:
+            # fetch those, and read the talking again from them and the sound that was kept.
+            _ytdlp_captions(source, d)
+            data = json.loads((d / "metrics.json").read_text())
+            data["metrics"].update(_speech_metrics(d))
+            data["speech_version"] = SPEECH_VERSION
+            (d / "metrics.json").write_text(json.dumps(data, indent=1))
+            return d
         video = _ytdlp_download(source, d)
         meta = {
             "name": name or title,
@@ -132,6 +141,15 @@ def add_reference(ws: Workspace, source: str, name: str | None = None, weight: f
     if not notes.exists():
         notes.write_text(NOTES_TEMPLATE.format(title=meta["title"], url=meta["url"]))
     return d
+
+
+def _kept_without_video(d: Path) -> bool:
+    """A reference that was measured and whose video file is gone: its measurements, sheets, notes
+    and sound are what the style is built from, so it is not downloaded again."""
+    data = cachefile.read_json(d / "metrics.json")
+    measured = isinstance(data, dict) and isinstance(data.get("metrics"), dict)
+    has_video = any(p.suffix in _VIDEO_TYPES for p in d.glob("video.*"))
+    return measured and not has_video and (d / "audio16k.wav").is_file()
 
 
 # What `python -m yt_dlp` does, without the current folder on the import path: a json.py lying in the
@@ -527,8 +545,20 @@ def list_refs(ws: Workspace) -> list[dict]:
         metrics = json.loads((d / "metrics.json").read_text())["metrics"] if (d / "metrics.json").is_file() else {}
         notes = (d / "notes.md").read_text() if (d / "notes.md").is_file() else ""
         filled = notes.strip() != NOTES_TEMPLATE.format(title=meta.get("title", ""), url=meta.get("url", "")).strip()
-        refs.append({"slug": d.name, "dir": d, "meta": meta, "metrics": metrics, "notes_filled": filled})
+        refs.append(
+            {
+                "slug": d.name,
+                "dir": d,
+                "meta": meta,
+                "metrics": metrics,
+                "notes_filled": filled,
+                "captions": bool(_subtitle_spans(d)),
+            }
+        )
     return refs
+
+
+NEEDS_CAPTIONS = ("speech.share",)  # wrong when read from the sound of a video with music
 
 
 def build_profile(ws: Workspace) -> dict:
@@ -538,12 +568,19 @@ def build_profile(ws: Workspace) -> dict:
         raise RuntimeError("No style references yet. Add some with `roughcut style add <youtube link>`.")
     targets: dict[str, float] = {}
     spread: dict[str, list[float]] = {}
+    left_out: dict[str, list[str]] = {}
+    some_captions = any(r["captions"] for r in refs)
     for key in METRICS:
+        # A reference without captions has its talking read from the sound, where music and singing
+        # count as talking. Where others have captions, it stays out of that one number.
+        by_sound = [r for r in refs if key in NEEDS_CAPTIONS and some_captions and not r["captions"]]
         vals = [
             (r["metrics"][key], float(r["meta"].get("weight", 1.0)))
             for r in refs
-            if isinstance(r["metrics"].get(key), (int, float))
+            if isinstance(r["metrics"].get(key), (int, float)) and r not in by_sound
         ]
+        if by_sound:
+            left_out[key] = [r["slug"] for r in by_sound]
         if not vals:
             continue
         targets[key] = round(_weighted_median(vals), 3)
@@ -560,6 +597,7 @@ def build_profile(ws: Workspace) -> dict:
         ],
         "targets": targets,
         "range": spread,
+        "left_out": left_out,
     }
     (ws.taste_dir / "profile.json").write_text(json.dumps(profile, indent=1))
     return profile

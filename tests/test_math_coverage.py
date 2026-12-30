@@ -287,9 +287,10 @@ def test_timeline_rate_that_is_not_a_rate_is_refused(pal):
     assert errors(pal, plan(ONE, timeline={"fps": "fast"})) == ["timeline fps 'fast' is not a frame rate"]
 
 
-def test_missing_source_file_is_named_with_its_item(pal):
-    pal.project.sources[0].missing = True
-    assert errors(pal, plan(ONE)) == ["item 1: C001 file is missing (/x/C001.mov)"]
+def test_missing_source_file_is_named_with_its_item(pal, tmp_path):
+    src = pal.project.sources[0]
+    src.path, src.missing = str(tmp_path / "C001.mov"), True  # its folder is there: only this file is gone
+    assert errors(pal, plan(ONE)) == [f"item 1: C001 file is missing ({tmp_path / 'C001.mov'})"]
 
 
 def test_builder_builds_a_black_only_plan_at_the_project_rate(pal):

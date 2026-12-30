@@ -98,7 +98,7 @@ and drops: [docs/resolve-compatibility.md](docs/resolve-compatibility.md).
 | `roughcut init <dir>` | create a workspace |
 | `roughcut doctor` | what this workspace will really use: ffmpeg, encoders, Whisper model (downloaded or not), fillers, loudness, mic sync, fonts, skill |
 | `roughcut skill install` | make the skill available to Claude Code |
-| `roughcut new <project> <folders…>` | create a project (clips ordered by capture time across cameras); run again to add footage |
+| `roughcut new <project> <folders…>` | create a project (clips ordered by capture time across cameras); run again to add footage. The folders can be on an external drive: nothing is copied, and commands say when the drive is not connected |
 | `roughcut ingest <project>` | transcribe + analyse every clip (cached per file) |
 | `roughcut pack <project>` | `analysis/footage.md` + contact sheets, and overview pages of every clip |
 | `roughcut storyboard <project>` | check `storyboard.json` (the first pass: story, the one question, beats) and print it as a short list (`--brief`: the list to show you, without clip ids) |
@@ -114,7 +114,7 @@ and drops: [docs/resolve-compatibility.md](docs/resolve-compatibility.md).
 | `roughcut broll <project> [--count 10]` | rank every b-roll candidate by picture quality; sheet of the best and worst picks |
 | `roughcut eval <project> <labels.fcpxml> [--accept]` | score tightening against markers you placed by ear; fails if worse than the stored baseline |
 | `roughcut style add <link\|file>` / `style build` / `style list` / `style weight` / `style rm` | learn taste from references |
-| `roughcut taste show\|add\|rm\|keys\|style\|lint` | your rules and label styles |
+| `roughcut taste show\|add\|rm\|keys\|style\|lint` | your rules and label styles. A rule can give a range (`--range 70 80`) and be for one way of editing (`--only voiceover`) |
 | `roughcut selftest <clip or folder>` | 9-second Resolve import check: cuts at known frames, punch-in, mute, black gap, label, marker, with a checklist |
 | `roughcut process <folder>` | no-AI one-shot: new + ingest + draft + build |
 | `roughcut mics <project>` | separate audio files (an external mic's recording) and the clips they line up with |

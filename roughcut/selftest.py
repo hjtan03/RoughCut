@@ -252,7 +252,11 @@ def run_selftest(
 ) -> dict[str, Path | None]:
     """Build the selftest timeline. Clips come from `footage` (files or folders) or an existing project."""
     if from_project:
-        pool = list(Project.load(ws, from_project).sources)
+        source = Project.load(ws, from_project)
+        away = source.away_error()
+        if away:
+            raise ValueError(away[0].upper() + away[1:] + ".")
+        pool = list(source.sources)
     else:
         from . import media
 

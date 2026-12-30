@@ -397,6 +397,41 @@ def file_identity(path: Path | str) -> tuple[int, int] | None:
     return (st.st_dev, st.st_ino)
 
 
+def drive_of(path: Path) -> tuple[str, Path] | None:
+    """(name, where it is mounted) of the removable drive a path is on, judged from the path alone:
+    /Volumes/NAME on a Mac, /media/USER/NAME, /run/media/USER/NAME or /mnt/NAME on Linux."""
+    parts = path.parts
+    for root, depth in (("/Volumes", 1), ("/run/media", 2), ("/media", 2), ("/mnt", 1)):
+        head = Path(root).parts
+        if parts[: len(head)] == head and len(parts) > len(head) + depth - 1:
+            mount = Path(*parts[: len(head) + depth])
+            return mount.name, mount
+    return None
+
+
+def away(path: Path) -> tuple[str, Path] | None:
+    """Why a path that is not there is not there, when the reason is bigger than the one file:
+    ("drive", where it mounts) if its drive is not connected, ("folder", the highest folder that is
+    gone) if its folder is. None when the folder is there and only the file is missing."""
+    if path.exists():
+        return None
+    drive = drive_of(path)
+    if drive and not drive[1].exists():
+        return "drive", drive[1]
+    gone = path
+    while gone.parent != gone and not gone.parent.exists():
+        gone = gone.parent
+    return None if gone == path else ("folder", gone)
+
+
+def not_there(path: Path) -> str:
+    """One sentence for a file or folder the user pointed at that cannot be reached."""
+    why = away(path)
+    if why and why[0] == "drive":
+        return f"The drive “{why[1].name}” is not connected ({path}). Connect it and run this again."
+    return f"{path} is not there. Check the path, and that the drive it is on is connected."
+
+
 def discover(paths: list[Path], skip: Iterable[Path] = ()) -> list[Path]:
     """Find video files under the given files/folders, skipping derived-media folders. Each file
     is returned once, under its canonical path, even when the folders overlap or reach it through
@@ -410,7 +445,7 @@ def discover(paths: list[Path], skip: Iterable[Path] = ()) -> list[Path]:
                 found.append(p)
             continue
         if not p.is_dir():
-            raise FileNotFoundError(f"{p} is not there. Check the path, and that the drive it is on is connected.")
+            raise FileNotFoundError(not_there(p))
         for dirpath, dirnames, filenames in os.walk(p):
             dirnames[:] = sorted(
                 d

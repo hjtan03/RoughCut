@@ -284,7 +284,7 @@ def write_report(
         L += (
             ["## Labels", ""]
             + [
-                f"- {_tc(tl, ov.tl_start)} ({ov.tl_dur / float(tl.rate):.1f}s) “{ov.text}” · {_style_name(ov.style)}"
+                f"- {_tc(tl, ov.tl_start)} ({ov.tl_dur / float(tl.rate):.1f}s) “{' / '.join(ov.text.split(chr(10)))}” · {_style_name(ov.style)}"
                 for ov in tl.overlays
             ]
             + [""]

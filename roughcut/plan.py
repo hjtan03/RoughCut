@@ -235,6 +235,12 @@ class Plan:
                 errs.append(f"{where}: must be an object")
                 continue
             _extra(lb, {"text", "at", "dur", "style", "chapter"}, where, errs)
+            if isinstance(lb.get("text"), list):  # one entry per line: ["豚骨ラーメン", "Tonkotsu ramen", "¥980"]
+                if all(isinstance(x, str) for x in lb["text"]):
+                    lb = {**lb, "text": "\n".join(x.strip() for x in lb["text"] if x.strip())}
+                else:
+                    errs.append(f"{where}.text: a list of lines must hold only text")
+                    lb = {**lb, "text": ""}
             text = _text(lb, "text", where, errs)
             if not text.strip():
                 errs.append(f"{where}.text: required")

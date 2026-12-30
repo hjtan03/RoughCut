@@ -242,7 +242,9 @@ def check(proj: Project, plan_path: Path | None = None) -> tuple[Timeline, dict,
     tl.warnings += resolve.warnings(tl)
     tl.warnings += _storyboard_notes(proj, plan)
     tl.warnings += _recording_notes(proj, tl, {n for it in plan.items for n in getattr(it, "vo", ())})
-    eff = taste.effective(ws)
+    from . import mode as mode_mod
+
+    eff = taste.effective(ws, mode_mod.read(proj))
     return tl, timeline_metrics(tl), eff
 
 
@@ -403,6 +405,7 @@ def build(
         "fps": str(tl.rate),
         "metrics": metrics,
         "targets": eff["targets"],
+        "target_ranges": eff.get("ranges", {}),
         "warnings": tl.warnings,
         "elements": [_el_dict(tl, e) for e in tl.elements],
         "labels": [
@@ -454,6 +457,8 @@ def build(
         eff["origin"],
         unused,
         overlays.missing_fonts(tl, styles),
+        ranges=eff.get("ranges"),
+        unchecked=eff.get("unchecked"),
     )
     if tl.voice:
         with timed("recording page"):

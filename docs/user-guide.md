@@ -26,6 +26,11 @@ Give Claude links to two to four vlogs you wish you had cut: *"learn my style fr
 how long shots are held, how often text appears, how loud the talking is, and writes notes. You can do
 this later; without it Claude edits by general vlog craft.
 
+What you decide is kept as rules (`roughcut taste show`). A rule can be one number or a range, and can
+be for one way of editing only: *"talking 70 to 80 percent, in voiceover edits"* means an edit without
+voiceover is not measured against it. Once a reference is measured, its downloaded video can be
+deleted; the measurements, contact sheets and notes are what the style is built from.
+
 ## 2. Bring in the footage
 
 Put everything from the trip in one folder: all cameras, the phone, and the recording from a separate

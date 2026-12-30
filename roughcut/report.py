@@ -301,6 +301,8 @@ def write_report(
     origin: dict,
     unused: list,
     fonts_missing: list[str],
+    ranges: dict[str, list[float]] | None = None,
+    unchecked: dict[str, str] | None = None,
 ) -> Path:
     L: list[str] = [f"# {tl.title}", ""]
     pieces = tl.pieces
@@ -381,21 +383,20 @@ def write_report(
     if pace:
         L += ["## Pace", "", *pace, ""]
 
-    rows = compare(metrics, targets)
-    if rows:
-        from .metrics import METRICS, audio_notes, label_for
+    from .metrics import METRICS, audio_notes, label_for, unchecked_lines
 
+    rows = compare(metrics, targets, ranges)
+    left_out = unchecked_lines(unchecked or {})
+    if rows or left_out:
         keys = {label_for(k): k for k in METRICS}
-        L += [
-            "## Style check (your edit vs your taste)",
-            "",
-            "| metric | this edit | target | | from |",
-            "|---|---|---|---|---|",
-        ]
+        L += ["## Style check (your edit vs your taste)", ""]
+        if rows:
+            L += ["| metric | this edit | target | | from |", "|---|---|---|---|---|"]
         for label, ours, target, verdict in rows:
             flag = "✓" if verdict == "ok" else f"**{verdict}**"
             L.append(f"| {label} | {ours} | {target} | {flag} | {origin.get(keys.get(label, ''), '')} |")
-        L += [""] + [f"- {n}" for n in audio_notes(targets)] + [""]
+        L += [""] + [f"- Left out: {n}." for n in left_out]
+        L += [f"- {n}" for n in audio_notes(targets)] + [""]
 
     L += ["## Timeline", "", "| # | at | len | clip | source | why | |", "|---|---|---|---|---|---|---|"]
     above = 0  # item number of the row above: only a later piece of the same item goes without its why

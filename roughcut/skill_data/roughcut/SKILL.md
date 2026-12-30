@@ -42,6 +42,9 @@ anything else.
 2. **Project.** `roughcut new <name> <footage folders>` then `roughcut ingest <name>` (long; cached,
    safe to stop and re-run; it ends with how many clips were analysed and any it `skipped` with the
    reason) then `roughcut pack <name>`. Tell the user about every skipped, missing or unreadable clip.
+   A big ingest first says how much it will write to the disk. If it stops because too little would be
+   left free, nothing was started: give the user its numbers and ask what they want. Never add
+   `--low-disk` or `--no-proxy` on your own, and do not change `min_free_gb`.
    A separate mic's recording belongs in the footage folder with the video: ingest lines it up by
    itself (`roughcut mics <name>` shows the result).
 3. **Read everything.** Read `projects/<name>/analysis/footage.md` in full: the Scenes table, the

@@ -176,6 +176,7 @@ decides what gets cut must read settings through that function.
 | `cut_threshold` | 0.55 | shots | how different two frames must be to count as a camera cut | ingest |
 | `sheet_columns`, `sheet_rows`, `sheet_thumb_width` | 6, 5, 320 | pack | contact sheet layout | pack |
 | `proxy_height` | 540 | media | size of the working copies | ingest |
+| `min_free_gb` | 10 | cacheinfo, cli | an ingest that writes 1 GB or more stops before it starts if it would leave less than this free; 0 = never | next ingest |
 | `video_encoder` | `"auto"` | media, deliver | H.264 encoder for proxies, preview, reel | next new file |
 | `ingest_workers`, `render_workers` | 0, 0 | pipeline, deliver | how much runs at once; 0 = decide from the machine | next run |
 | `preview`, `cut_reel` | true, true | pipeline | render them on every build | build |

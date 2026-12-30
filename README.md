@@ -99,7 +99,7 @@ and drops: [docs/resolve-compatibility.md](docs/resolve-compatibility.md).
 | `roughcut doctor` | what this workspace will really use: ffmpeg, encoders, Whisper model (downloaded or not), fillers, loudness, mic sync, fonts, skill |
 | `roughcut skill install` | make the skill available to Claude Code |
 | `roughcut new <project> <folders…>` | create a project (clips ordered by capture time across cameras); run again to add footage. The folders can be on an external drive: nothing is copied, and commands say when the drive is not connected |
-| `roughcut ingest <project>` | transcribe + analyse every clip (cached per file) |
+| `roughcut ingest <project>` | transcribe + analyse every clip (cached per file); a big one says how much it will write first, and stops if that would leave under 10 GB free |
 | `roughcut pack <project>` | `analysis/footage.md` + contact sheets, and overview pages of every clip |
 | `roughcut storyboard <project>` | check `storyboard.json` (the first pass: story, the one question, beats) and print it as a short list (`--brief`: the list to show you, without clip ids) |
 | `roughcut mode <project> [voiceover\|no-voiceover]` | show or choose how the project is edited; each mode keeps its own plan |

@@ -182,3 +182,4 @@ Change these only when the user asks; say what you changed.
 | `mic_sync` | true | line audio files in the footage folder up with clips |
 | `video_encoder` | auto | H.264 encoder for proxies, preview and reel. `auto` = hardware for proxies, x264 for preview and reel pieces (faster, because many are made at once). `libx264` or `h264_videotoolbox` forces one for everything. Never affects the Resolve timeline, which uses the original files. |
 | `ingest_workers` / `render_workers` | 0 (automatic) | how much runs at once |
+| `min_free_gb` | 10 | a big ingest stops before it starts if it would leave less than this many GB free on the workspace's disk |

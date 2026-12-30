@@ -91,6 +91,7 @@ LIMITS: dict[str, tuple[float | None, float | None]] = {
     "sheet_rows": (1, 20),
     "sheet_thumb_width": (32, 1920),
     "proxy_height": (90, 2160),
+    "min_free_gb": (0, None),
     "captions_max_words": (1, 50),
     "captions_max_seconds": (0.2, None),
     "voiceover_wpm": (60, 300),
@@ -231,6 +232,7 @@ class Settings:
     sheet_rows: int = 5
     sheet_thumb_width: int = 320
     proxy_height: int = 540
+    min_free_gb: float = 10.0  # a big ingest stops before it starts if it would leave less than this free
     video_encoder: str = "auto"  # auto | libx264 | h264_videotoolbox
 
     # --- output ---
@@ -289,6 +291,9 @@ whisper_model = "large-v3-turbo"
 # H.264 encoder for proxies, the preview and the left-out reel. "auto" = hardware for proxies when the
 # Mac has it, x264 for preview and reel pieces. Or "libx264" / "h264_videotoolbox" for everything.
 # video_encoder = "auto"
+# An ingest that writes 1 GB or more says so first, and stops before it starts if that would leave less
+# than this many GB free on the workspace's disk (0 = never stop for this).
+# min_free_gb = 10
 
 # Pause tightening inside talking shots
 min_pause = 0.45

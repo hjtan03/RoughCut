@@ -298,13 +298,24 @@ def _refit(src: Source, transcript: tr.Transcript, feat: audio_mod.AudioFeatures
         )
 
 
-def _proxy_height(cache: SourceCache) -> int | None:
-    """The height the cached proxy was made at, or None if that was never recorded (a proxy from
-    before this was tracked: it is not made again on a guess, that is the slowest picture step)."""
+def proxy_height_at(folder: Path) -> int | None:
+    """The height the proxy in this cache folder was made at, or None if that was never recorded (a
+    proxy from before this was tracked: it is not made again on a guess, that is the slowest picture step)."""
     try:
-        return int(json.loads(cache.p("proxy.json").read_text())["height"])
+        return int(json.loads((folder / "proxy.json").read_text())["height"])
     except (OSError, ValueError, KeyError, TypeError):
         return None
+
+
+def _proxy_height(cache: SourceCache) -> int | None:
+    return proxy_height_at(cache.dir)
+
+
+def proxy_wanted(folder: Path, height: int, force: bool = False) -> bool:
+    """Will an ingest make a proxy in this cache folder? Yes when there is none, when everything is
+    redone, or when the one there was made at another height. Asked before an ingest too, to say how
+    much it will write, so it must not create anything."""
+    return force or not (folder / media.PROXY).is_file() or proxy_height_at(folder) not in (None, height)
 
 
 def _note_proxy_height(cache: SourceCache, height: int) -> None:
@@ -330,7 +341,7 @@ def stage_picture(
     info = src.info
     if not info.has_video:
         return [Shot(0.0, info.duration, 0.0, 0.0)], None
-    if proxy and (cache.proxy is None or force or _proxy_height(cache) not in (None, s.proxy_height)):
+    if proxy and proxy_wanted(cache.dir, s.proxy_height, force):
         log.info("  %s: making %dp proxy", src.id, s.proxy_height)
         with timed("proxies"):
             media.make_proxy(Path(src.path), cache.p(media.PROXY), s.proxy_height, s.video_encoder)

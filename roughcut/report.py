@@ -6,6 +6,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+from . import frames
 from .build import Black, Timeline
 from .metrics import compare
 from .timebase import fmt_seconds, frames_to_timecode
@@ -416,6 +417,10 @@ def write_report(
     L.append("")
 
     L += loudness_lines(tl)
+
+    framed = frames.notes(tl)
+    if framed:
+        L += ["## Frame treatments", "", *framed, ""]
 
     if tl.overlays:
         L += (

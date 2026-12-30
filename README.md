@@ -211,6 +211,9 @@ Resolve timeline with the camera muted is not built.
   anything that happens between sampled frames; the preview is for you to watch.
 - Labels are rendered as ProRes 4444 clips (3–5 MB per second at 1080p) into `projects/<name>/labels/`,
   shared by every build of that project. Style changes need a rebuild, or restyle them in Resolve.
+- Blurred sides for an upright clip (`"frame": "blur"`) are rendered into `projects/<name>/frames/` as a
+  ProRes clip (about 10 MB per second at 1080p), because Resolve cannot rebuild a blur from the timeline
+  file. Widescreen bars and small-on-black stay editable in Resolve.
 - Audio crossfades, the final mix and colour happen in Resolve. Music is placed at a fixed gain; duck it
   under talking in Fairlight.
 - FCPXML import is tested against the spec and the DTD, not against every Resolve version: import

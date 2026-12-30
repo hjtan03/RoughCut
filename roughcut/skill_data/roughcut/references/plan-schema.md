@@ -45,6 +45,25 @@ in Resolve and the report). Optional:
 | `snap` | true | snap in/out to the quietest nearby frame, never inside a word. `false` = exact times. |
 | `vo` | | the voiceover line this picture plays under: a number of `script.md`, or a list (`[3, 4]`). See **voiceover** below. |
 | `room` | the camera shot around the range | `[from, to]` in source seconds: how far a `vo` picture may be lengthened to fit its line. |
+| `frame` | full frame | another way to show the picture, see below: `"inset"`, `"bars"` or `"blur"`. |
+
+### frame
+
+| value | what you see | options | in Resolve |
+|---|---|---|---|
+| `"inset"` | the picture small, centred on black | `{"kind": "inset", "scale": 0.8, "border": 0}`: `scale` 0.2–0.95 of the frame; `border` a white line around it, 0–0.02 of the frame height (0.004 is a hairline) | the clip's own Zoom; the line is a clip on V2 |
+| `"bars"` | black bars above and below | `{"kind": "bars", "ratio": 2.39}`: the shape of the picture left between them | one clip on V2 over each unbroken run of items with the same bars |
+| `"blur"` | an upright clip in the middle, a blurred copy of itself filling the sides | none | **a rendered clip** in `projects/<name>/frames/`, used in place of the camera file |
+
+- `inset` is for a picture that is a note beside the story: a phone screenshot, an old photo, a clip
+  from another day. It sets the size, so it cannot be combined with a `punch` number.
+- `bars` are for one sequence that should feel like cinema (usually with music, without talking), not
+  for a whole video. Give every item of the sequence the same `frame`. A label shown during it is moved
+  inside the picture by itself.
+- `blur` is for upright phone clips; on a clip that already fills the frame it is left out with a
+  warning. The rendered clip has about a second to spare at each end; to use another part of the
+  camera file, change `in`/`out` and build again.
+- Use them rarely and for a reason the viewer could name. Check `report.md` → "Frame treatments".
 
 A black beat: `{"black": 0.7, "why": "..."}` (0–30 s).
 

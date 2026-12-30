@@ -69,6 +69,7 @@ A build runs in this order:
 | `style`, `metrics`, `taste` | what reference vlogs measure, how an edit compares, your rules |
 | **Output** | |
 | `overlays`, `fonts` | labels |
+| `frames` | frame treatments: small on black, widescreen bars, blurred sides |
 | `deliver` | captions, chapters, preview, left-out reel |
 | `report` | `report.md` |
 | `resolve` | warnings for what Resolve is reported to drop or misread |

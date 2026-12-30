@@ -167,6 +167,10 @@ Do this when the cut is right. Changes you make in Resolve do not flow back to R
 4. Captions: **File → Import → Subtitle…**. Right-click the file in the Media Pool and choose *Insert
    Selected Subtitles to Timeline Using Timecode*.
 5. Labels are clips on V2: move, trim or delete them. Music is on its own audio track.
+6. Frame treatments, if the edit has any (report.md lists them): widescreen bars are a clip on V2 you can
+   delete; a small picture on black is the clip's own Zoom; an upright clip with **blurred sides is a
+   rendered clip** from `projects/<name>/frames/`, not your camera file. To change which part of the
+   camera file it shows, ask Claude and rebuild.
 
 What is left for you: colour, the mix (duck the music under talking), crossfades, and the joke only you
 know how to time. [resolve-compatibility.md](resolve-compatibility.md) says what Resolve keeps and drops.

@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import Any, TypeGuard, overload
 
 from .config import MAX_SIZE, MIN_SIZE
+from .frames import Frame
+from .frames import parse as parse_frame
 
 SCHEMA = "roughcut.plan/1"
 
@@ -63,6 +65,7 @@ class ClipItem:
     snap: bool = True
     vo: tuple[int, ...] = ()  # the voiceover lines this picture plays under; the build sizes it to them
     room: tuple[float, float] | None = None  # source seconds it may grow into; None = its camera shot
+    frame: Frame | None = None  # shown small on black, behind bars, or with blurred sides
 
 
 @dataclass
@@ -260,10 +263,14 @@ class Plan:
                     "snap",
                     "vo",
                     "room",
+                    "frame",
                 },
                 where,
                 errs,
             )
+            frame = parse_frame(it.get("frame"), f"{where}.frame", errs)
+            if frame and frame.kind != "bars" and _is_number(it.get("punch")):
+                errs.append(f"{where}: punch and frame {frame.kind} both set the picture's size. Leave one out")
             clip = it.get("clip")
             if not isinstance(clip, str) or not clip:
                 errs.append(f'{where}.clip: required (a clip id like "C003")')
@@ -302,6 +309,7 @@ class Plan:
                     snap=_flag(it, "snap", True, where, errs),
                     vo=_line_numbers(it.get("vo"), f"{where}.vo", errs),
                     room=_room(it.get("room"), tin, tout, where, errs),
+                    frame=frame,
                 )
             )
 

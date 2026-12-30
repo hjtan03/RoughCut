@@ -521,14 +521,22 @@ def render_label(
     height: int,
     n_frames: int,
     taste_styles: dict | None = None,
+    clear: float = 0.0,
 ) -> Path:
-    """Render one label to `out_dir/label_<hash>.mov` (ProRes 4444 + alpha). Cached by content."""
+    """Render one label to `out_dir/label_<hash>.mov` (ProRes 4444 + alpha). Cached by content.
+    `clear`: a share of the frame height at the top and bottom that the label must stay out of
+    (widescreen bars): a label placed at the top or bottom moves that far inwards."""
     st = resolve_style(style, taste_styles)
+    shift = 0
+    if clear and st["y"] is None and st["pos"].startswith(("top", "bottom")):
+        shift = round(clear * height) * (1 if st["pos"].startswith("top") else -1)
     # The font file that will really be drawn is part of the key: a label made with a fallback
     # because the font was missing must be made again once the font is installed.
     font_file = " ".join(Path(find_font(name) or find_font(None) or "builtin").name for name in _fonts_of(st))
     key = hashlib.sha1(
-        json.dumps([text, st, str(rate), width, height, n_frames, font_file], sort_keys=True).encode()
+        json.dumps(
+            [text, st, str(rate), width, height, n_frames, font_file, *([shift] if shift else [])], sort_keys=True
+        ).encode()
     ).hexdigest()[:12]
     out_dir.mkdir(parents=True, exist_ok=True)
     slug = "".join(ch for ch in text.lower() if ch.isalnum() or ch == " ").strip().replace(" ", "-")[:28] or "label"
@@ -540,7 +548,7 @@ def render_label(
         tmpd = Path(tmp)
         lines = []
         fd = 1.0 / float(rate)
-        frames = list(_frames(text, st, width, height, n_frames, rate))
+        frames = [(_moved(img, shift), hold) for img, hold in _frames(text, st, width, height, n_frames, rate)]
         for i, (img, hold) in enumerate(frames):
             f = tmpd / f"f{i:04d}.png"
             img.save(f, compress_level=1)
@@ -589,11 +597,22 @@ def render_label(
     return mov
 
 
+def _moved(img: Image.Image, dy: int) -> Image.Image:
+    """The picture moved down by `dy` pixels (up when negative)."""
+    if not dy:
+        return img
+    out = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    out.paste(img, (0, dy))
+    return out
+
+
 def render_all(tl, out_dir: Path, taste_styles: dict | None = None) -> list[str]:
     errors = []
     for ov in tl.overlays:
         try:
-            ov.file = render_label(ov.text, ov.style, out_dir, tl.rate, tl.width, tl.height, ov.tl_dur, taste_styles)
+            ov.file = render_label(
+                ov.text, ov.style, out_dir, tl.rate, tl.width, tl.height, ov.tl_dur, taste_styles, clear=ov.clear
+            )
         except (ValueError, RuntimeError, subprocess.SubprocessError) as e:
             errors.append(f'{ov.name} "{ov.text}": {e}')
     return errors

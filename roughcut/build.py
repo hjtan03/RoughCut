@@ -23,10 +23,11 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-from . import loudness, timebase
+from . import frames, loudness, timebase
 from .analyze import HUM_WORD_OVERLAP, Analysis, analysis_error, load_analysis, load_audio
 from .audio import AudioFeatures
 from .config import Settings
+from .frames import Frame, FrameCue
 from .media import MediaInfo, probe
 from .plan import CARD_MAX_WORDS, Anchor, BlackItem, CardItem, ClipItem, Plan
 from .project import Project, Source
@@ -74,6 +75,9 @@ class Piece:
     vo: tuple[int, ...] = ()  # the voiceover lines this picture plays under
     under_voice: bool = False  # a line is spoken over it: its own sound is lowered, its words are not the talking
     want_frames: int | None = None  # the exact length a voiceover line needs it to have
+    frame: Frame | None = None  # a frame treatment (see frames.py)
+    rendered: Path | None = None  # the clip made for it, when the treatment has to be rendered
+    rendered_in: int = 0  # timeline frames into that clip where this piece starts
 
     @property
     def is_talk(self) -> bool:
@@ -111,6 +115,8 @@ class OverlayCue:
     def name(self) -> str:
         """What messages call it."""
         return f"the card of item {self.card}" if self.card else f"labels[{self.number}]"
+
+    clear: float = 0.0  # share of the frame height, top and bottom, under widescreen bars while it shows
 
 
 @dataclass
@@ -234,6 +240,7 @@ class Timeline:
     voice_notes: list[str] = field(default_factory=list)  # what the voiceover changed in the edit
     carry_over: str = ""  # set by a rebuild: changes made in Resolve to an earlier version are not in this one
     markers: list[MarkerCue] = field(default_factory=list)
+    frames: list[FrameCue] = field(default_factory=list)  # bars and outlines, as clips over the picture
     removed: list[Removed] = field(default_factory=list)
     filler_checks: list[FillerCheck] = field(default_factory=list)
     left_out_lines: list[LeftOutLine] = field(default_factory=list)
@@ -339,11 +346,14 @@ class Builder:
             raise BuildError(tl.errors)
         self._assign_punch(tl)
         self._quantise(tl)
+        frames.check(tl)
+        tl.frames = frames.cues(tl)
         self._check_repeats(tl)
         self._check_short(tl)
         self._check_dark(tl)
         self._voice_cues(tl)
         self._overlays(tl)
+        frames.keep_labels_clear(tl)
         self._markers(tl)
         self._captions(tl)
         self._music(tl)
@@ -450,6 +460,7 @@ class Builder:
             )
         for pc in pieces:
             pc.scale = self._item_scale(it)
+            pc.frame = it.frame
         return pieces
 
     def _volume(self, it: ClipItem, src: Source, a: Analysis) -> float | None:
@@ -481,6 +492,8 @@ class Builder:
         return round(gain + (it.volume_db or 0.0), 1)
 
     def _item_scale(self, it: ClipItem) -> float:
+        if it.frame is not None and it.frame.kind == "inset":
+            return it.frame.scale
         if isinstance(it.punch, (int, float)):
             return float(it.punch)
         return 1.0  # "auto" decided in _assign_punch, "none" stays 1.0
@@ -1099,6 +1112,9 @@ class Builder:
                 prev = None
                 continue
             it = items[el.item]
+            if it.frame is not None and it.frame.kind != "bars":
+                prev = el  # its size is the treatment's: no punch-in on top of it
+                continue
             if it.punch == "auto" and el.is_talk and prev is not None and self._is_jump(prev, el):
                 el.jump = True
                 el.scale = 1.0 if prev.scale > 1.0 else self.punch_scale

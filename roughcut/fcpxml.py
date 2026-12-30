@@ -270,7 +270,7 @@ def write(tl: Timeline, path: Path, event_name: str = "RoughCut") -> Path:
                         "ref": oid,
                         "lane": str(lanes.get(id(cue), 1)),
                         "offset": fcp_time(local),
-                        "name": f"label · {cue.text[:40]}",
+                        "name": f"label · {' / '.join(cue.text.split(chr(10)))[:40]}",
                         "start": "0s",
                         "duration": fcp_time(cue.tl_dur * fd),
                         "format": seq_fmt,

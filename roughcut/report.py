@@ -421,7 +421,7 @@ def write_report(
         L += (
             ["## Labels", ""]
             + [
-                f"- {_tc(tl, ov.tl_start)} ({ov.tl_dur / float(tl.rate):.1f}s) “{ov.text}” · "
+                f"- {_tc(tl, ov.tl_start)} ({ov.tl_dur / float(tl.rate):.1f}s) “{' / '.join(ov.text.split(chr(10)))}” · "
                 f"{'text card, ' if ov.card else ''}{_style_name(ov.style)}"
                 for ov in tl.overlays
             ]

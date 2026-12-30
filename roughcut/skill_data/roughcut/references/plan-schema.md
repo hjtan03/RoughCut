@@ -70,15 +70,17 @@ before/after it (with a warning); quantises everything to frames without drift.
 
 ## labels
 
-`text` (emoji ok), `at`, `dur` (default 2.5), `style`, `chapter` (true = YouTube chapter title).
-Styles: presets `place`, `day`, `title`, `note`, `caption`, `time`, `reaction`, `card`, any style saved with
+`text` (emoji ok; several lines as `"a\nb"` or as a list `["a", "b"]`), `at`, `dur` (default 2.5),
+`style`, `chapter` (true = YouTube chapter title).
+Styles: presets `place`, `day`, `title`, `note`, `caption`, `dish`, `time`, `reaction`, `card`, any style saved with
 `roughcut taste style`, or an object `{"preset": "note", ...overrides}` with keys:
 `font` (family name), `variation` ("Bold"), `size` (fraction of frame height), `color` (#RRGGBB or
 #RRGGBBAA), `pos` (center, top, bottom, left, right, top-left, top-right, bottom-left, bottom-right),
 `x`/`y` (0–1 centre position, overrides pos), `margin`, `shadow` (0–1), `stroke`, `stroke_color`,
 `bg` (pill colour), `pad`, `radius`, `case` (lower/upper/title, or none = as you typed it), `align`, `line_spacing`,
 `max_width` (share of the frame width at which long text wraps; not set = one line), `animation` (fade,
-type, pop, none), `fade` (s).
+type, pop, none), `fade` (s), `lines` (a list, one object per line of the text, each changing that line
+only: `scale` (of `size`), `font`, `variation`, `color`, `case`).
 Labels become transparent ProRes clips on V2+ in Resolve (editable, movable).
 
 | preset | where | size (of frame height) | look |
@@ -88,11 +90,18 @@ Labels become transparent ProRes clips on V2+ in Resolve (editable, movable).
 | `title` | centre | 9% | serif, fades in; keeps your capitals |
 | `note` | top-left | 6.5% | handwriting, pops in |
 | `caption` | bottom centre | 3.6% | small sans, fades in |
+| `dish` | bottom-left | 5%, then 3.1% | three lines in one label: the local name, plain English, the price (yellow); as you typed them |
 | `time` | top-right | 7% | condensed, typed on |
 | `reaction` | centre | 10% | serif italic, pops in |
 | `card` | centre | 5.8% | plain sans as typed, wraps at 70% of the width, fades in |
 
-Every preset except `title` and `card` shows the text in **lower case** (`"Nakameguro"` is drawn `nakameguro`);
+A dish: `{"text": ["豚骨ラーメン", "Tonkotsu ramen", "¥980 ($6.50)"], "at": {...}, "dur": 3.5, "style": "dish"}`.
+Local name, what it is in plain words, the price: each only if the footage shows or says it (a menu, a
+receipt, the user saying it). Never work out a price or a translation of your own; leave the line out,
+and the label has two lines. A name in Japanese, Chinese, Korean or Thai is drawn in a system font that
+has those characters when the label's font does not.
+
+Every preset except `title`, `dish` and `card` shows the text in **lower case** (`"Nakameguro"` is drawn `nakameguro`);
 for a proper name the user wants capitalised use `{"preset": "place", "case": "title"}`. Labels may
 overlap in time; each is drawn at its own position, so two that share a position (`day`, `title` and
 `reaction` are all centred) sit on top of each other: stagger them or move one with `pos`. `place` is

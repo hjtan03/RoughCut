@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 import random
+import shutil
 import subprocess
 import xml.etree.ElementTree as ET
 from fractions import Fraction
@@ -281,16 +282,37 @@ PLAN = {
         {"clip": "C003", "in": 4.3, "out": 8.6, "vo": 2, "why": "street 2", "section": "street"},
         {"clip": "C003", "in": 11.8, "out": 15.2, "vo": 3, "why": "shutters", "section": "street"},
         TALK,
-        {"clip": "C002", "in": 9.6, "out": 12.5, "vo": 4, "room": [9.2, 14.0], "why": "tofu", "section": "market"},
-        {"clip": "C002", "in": 14.6, "out": 17.5, "vo": 5, "room": [14.1, 19.5], "why": "nobody", "section": "market"},
+        {"clip": "C004", "in": 2.0, "out": 5.0, "vo": 4, "room": [0.5, 19.5], "why": "tofu", "section": "market"},
+        {"clip": "C004", "in": 22.0, "out": 25.0, "vo": 5, "room": [20.5, 39.5], "why": "nobody", "section": "market"},
         {"clip": "C001", "in": 0.3, "out": 2.5, "vo": 6, "why": "after", "section": "market"},
     ],
 }
 
 
+def with_market_footage(footage: Path, out: Path) -> Path:
+    """The sample clips plus C004: 40 s of wordless market footage, shot last. However slowly the
+    test voice of this machine reads (`say` and espeak-ng differ by a third), there is footage for it."""
+    for f in footage.iterdir():
+        if f.is_file():
+            shutil.copy2(f, out / f.name)
+    subprocess.run(
+        [
+            *("ffmpeg", "-y", "-v", "error"),
+            *("-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30000/1001:d=40"),
+            *("-f", "lavfi", "-i", "anoisesrc=d=40:c=pink:a=0.004"),
+            *("-c:v", "libx264", "-preset", "veryfast", "-crf", "30", "-pix_fmt", "yuv420p"),
+            *("-c:a", "aac", "-ac", "2", "-metadata", "creation_time=2026-07-03T18:00:00Z"),
+            str(out / "D_market.mp4"),
+        ],
+        check=True,
+    )
+    return out
+
+
 @pytest.fixture(scope="module")
 def trip(footage, tmp_path_factory):
     """Built once without a recording (v1); then recorded, matched and re-edited (v2)."""
+    footage = with_market_footage(footage, tmp_path_factory.mktemp("trip_footage"))
     ws = tmp_path_factory.mktemp("ws")
     tmp = tmp_path_factory.mktemp("voice")
     assert run(ws, "init", ".").exit_code == 0

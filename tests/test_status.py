@@ -29,7 +29,11 @@ def test_what_to_run_next(ready):
     proj, name = ready.project, ready.project.name
     text, todo = said(ready)
     assert "analysed: 1 of 1" in text and "last build: none yet" in text
-    assert todo == f"next: write plan.json, or: roughcut draft {name}"
+    assert "storyboard.json: none yet" in text and "stage: first pass" in text
+    assert todo == (
+        f"next: write storyboard.json (the story, the question, the beats), then: roughcut storyboard {name}"
+        f"   (or, for a quick cut with no story: roughcut draft {name})"
+    )
     (proj.analysis_dir / "footage.md").unlink()
     text, todo = said(ready)
     assert "footage.md: none yet" in text and todo == f"next: roughcut pack {name}"

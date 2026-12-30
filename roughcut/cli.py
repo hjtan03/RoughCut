@@ -337,7 +337,8 @@ def status(name: str) -> None:
 
 @main.command("storyboard")
 @click.argument("name")
-def storyboard_cmd(name: str) -> None:
+@click.option("--brief", is_flag=True, help="The list to show the user: no clip ids, no times.")
+def storyboard_cmd(name: str, brief: bool) -> None:
     """Check storyboard.json (the first pass: the story, the one question, the beats) and print it as
     a short list to approve."""
     from . import mode as mode_mod
@@ -351,8 +352,10 @@ def storyboard_cmd(name: str) -> None:
             "one question the video answers, and the beats."
         )
     mode = mode_mod.read(proj)
-    for line in sb_mod.lines(sb, proj, mode):
+    for line in sb_mod.brief(sb, mode) if brief else sb_mod.lines(sb, proj, mode):
         click.echo(line)
+    if brief:
+        return
     if mode is None:
         click.echo(f"Next: roughcut mode {proj.name} voiceover   (or: no-voiceover)")
 
@@ -416,10 +419,18 @@ def pack(name: str, every: float, no_sheets: bool) -> None:
     from .pack import pack as do_pack
 
     proj = _proj(name, need_clips=True)
+    from . import storyboard as sb_mod
+    from .scenes import scenes_for
+
     p = do_pack(proj, every=every, sheets=not no_sheets)
     n = len(list((proj.analysis_dir / "sheets").glob("*.jpg")))
-    click.echo(f"wrote {p.relative_to(proj.workspace.root)} and {n} contact sheets")
-    click.echo(f"Next: read it, then name the scenes: roughcut scenes {name}")
+    made = f"and {n} contact sheets" if not no_sheets else "(the contact sheets are left as they were)"
+    click.echo(f"wrote {p.relative_to(proj.workspace.root)} {made}")
+    unnamed = sum(1 for s in scenes_for(proj) if not s.given_name)
+    if unnamed:
+        click.echo(f"Next: read it, then name the scenes: roughcut scenes {name}")
+    elif not sb_mod.path(proj).is_file() and not proj.plan_file.is_file():
+        click.echo(f"Next: the first pass. Write storyboard.json, then: roughcut storyboard {name}")
 
 
 @main.command()
@@ -439,6 +450,23 @@ def draft(name: str, force: bool, out: Path | None) -> None:
     click.echo(f"wrote {target} ({len(plan['items'])} items, {len(plan['rejected'])} rejected)")
 
 
+def _no_plan(proj) -> str:
+    """One line for a project with no plan.json: what to write it from."""
+    from . import mode as mode_mod
+    from . import storyboard as sb_mod
+
+    how = mode_mod.read(proj)
+    if how:
+        other = next(m for m in mode_mod.MODES if m != how)
+        kept = f" (the {other} plan, with its times and cuts, is in plans/{other}.json)"
+        return f"{proj.name} has no {how} plan yet: write plan.json from storyboard.json" + (
+            kept if mode_mod.parked(proj, other).is_file() else ""
+        )
+    if sb_mod.path(proj).is_file():
+        return f"{proj.name} has no plan.json yet. Choose the mode first: roughcut mode {proj.name} voiceover   (or: no-voiceover)"
+    return f"{proj.name} has no plan.json yet. Write storyboard.json first, or: roughcut draft {proj.name}"
+
+
 @main.command()
 @click.argument("name")
 @click.option("--plan", "plan_path", type=click.Path(exists=True, path_type=Path))
@@ -449,13 +477,29 @@ def check(name: str, plan_path: Path | None) -> None:
     from .timebase import fmt_seconds
 
     proj = _proj(name, need_clips=True)
+    if plan_path is None and not proj.plan_file.is_file():
+        raise click.ClickException(_no_plan(proj))
     tl, metrics, eff = do_check(proj, plan_path)
     click.echo(
         f"OK: {fmt_seconds(tl.duration)}, {len(tl.pieces)} shots, {len(tl.overlays)} labels, "
         f"{len(tl.captions)} caption lines, {len(tl.markers)} markers"
     )
+    from . import storyboard as sb_mod
+
+    try:
+        sb = sb_mod.load(proj)
+    except sb_mod.StoryboardError:
+        sb = None  # its problems are among the warnings below
+    from . import mode as mode_mod
+    from .resolve import is_standing
+
+    for line in sb_mod.length_lines(tl, sb.target if sb else None):
+        click.echo(line)
+    if sb is not None:
+        for line in sb_mod.cover_lines(sb, [el.section for el in tl.elements], mode_mod.read(proj)):
+            click.echo(line)
     for w in tl.warnings:
-        click.echo(f"  ! {w}")
+        click.echo(f"  {'·' if is_standing(w) else '!'} {w}")
     rows = compare(metrics, eff["targets"])
     if rows:
         click.echo("style check (this edit vs your taste):")
@@ -498,6 +542,32 @@ def build(name: str, plan_path: Path | None, preview, reel, version, scratch_voi
     page = outputs.get("page")
     if page:
         click.echo(f"recording page: {page.relative_to(proj.workspace.root)}")
+    same = _same_cut_as(folder)
+    if same:
+        click.echo(
+            f"same cut as {same}: every shot is where it was. Only labels, captions, markers or sound "
+            "can differ, so the cut sheets need no second look."
+        )
+
+
+def _same_cut_as(folder: Path) -> str:
+    """The name of the version before `folder` when both have exactly the same pictures at the same
+    times; "" otherwise."""
+    from . import cachefile
+
+    def number(p: Path) -> int:
+        return int(p.name[1:]) if p.name[1:].isdigit() and p.name.startswith("v") else -1
+
+    def cut(p: Path):
+        data = cachefile.read_json(p / "timeline.json")
+        return data.get("elements") if isinstance(data, dict) else None
+
+    older = [p for p in folder.parent.iterdir() if p.is_dir() and 0 <= number(p) < number(folder)]
+    if not older:
+        return ""
+    before = max(older, key=number)
+    now = cut(folder)
+    return before.name if now and now == cut(before) else ""
 
 
 @main.group("voiceover")
@@ -586,7 +656,7 @@ def voiceover_match(name: str, again: bool) -> None:
             "take or many files."
         )
     takes = recording.run(proj, script, taste.settings_for(proj), force=again)
-    for line in recording.summary(script, takes):
+    for line in recording.summary(script, takes, proj.workspace.settings.voiceover_wpm):
         click.echo(line)
     click.echo("")
     click.echo(f"wrote {recording.takes_path(proj).relative_to(proj.workspace.root)}")
@@ -662,7 +732,7 @@ def eval_cmd(name: str, labels: Path, accept: bool) -> None:
 @click.option("--count", type=click.IntRange(1, 50), default=10, show_default=True, help="How many of each.")
 def broll(name: str, count: int) -> None:
     """Rank every b-roll candidate by picture quality and make a sheet of the best and worst picks."""
-    from .broll import picks_sheet
+    from .broll import picks_sheet, too_dark
 
     proj = _proj(name)
     path, top, bottom = picks_sheet(proj, count)
@@ -671,6 +741,12 @@ def broll(name: str, count: int) -> None:
             click.echo(f"{title}:")
         for c in rows:
             click.echo(f"  {c.clip} {c.pick.start:7.1f}–{c.pick.end:<7.1f} {c.pick.text()}")
+    dark = too_dark(proj)
+    if dark:
+        click.echo(
+            f"not ranked: {dark} stretch{'es' if dark != 1 else ''} too dark to use "
+            '(listed as "dark shots" in footage.md)'
+        )
     click.echo(f"wrote {path.relative_to(proj.workspace.root)}")
 
 
@@ -745,15 +821,16 @@ def where(name: str, time: str, version: str | None) -> None:
     "timecode, as `roughcut where` takes them. Written as qa/at_NN.jpg.",
 )
 @click.option("--labels", is_flag=True, help="The middle of every label instead of every cut (qa/labels_NN.jpg).")
+@click.option("--big", is_flag=True, help="Frames three times the size, two across: to read a small label.")
 @click.option("--version")
-def frames(name: str, at: str | None, labels: bool, version: str | None) -> None:
+def frames(name: str, at: str | None, labels: bool, big: bool, version: str | None) -> None:
     """Contact sheets of the frames around every cut (from the preview), for checking by eye."""
     from .pipeline import cut_frames
 
     if at and labels:
         raise click.UsageError("use --at or --labels, not both")
     times = [x.strip() for x in at.split(",") if x.strip()] if at else None
-    for p in cut_frames(_proj(name), version, times, labels=labels):
+    for p in cut_frames(_proj(name), version, times, width=960 if big else 320, labels=labels):
         click.echo(p)
 
 

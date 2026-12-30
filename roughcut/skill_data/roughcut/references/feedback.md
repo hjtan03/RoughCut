@@ -3,7 +3,8 @@
 The user watches the preview or the Resolve timeline and sends notes with times.
 
 1. Collect every note from the message. For each time: `roughcut where <project> <time>`
-   (accepts `3:12`, `192.5`, or Resolve timecode `00:03:12:05`; the build's timeline starts at 00:00:00:00).
+   (accepts `3:12`, `192.5`, or Resolve timecode `00:03:12:05`; the build's timeline starts at 00:00:00:00;
+   `3:12` is real seconds and a 29.97 timecode runs a little behind them, about 0.2 s by minute three).
    It prints the plan item, the source clip + second, the words, and any label on screen.
    Run `where` for **every** note before you edit anything: it reads the latest build, and after a
    rebuild the same time points somewhere else. A user's time is approximate: when it falls within a

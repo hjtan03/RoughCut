@@ -255,7 +255,7 @@ def test_a_line_shown_as_a_card_puts_its_short_text_over_the_pictures(trip):
     assert tl.voice == []
     (ov,) = tl.overlays
     cover = tl.pieces[-1]
-    assert (ov.text, ov.style, ov.tl_dur) == ("¥1,200 for this", "card", frames(2.2))
+    assert (ov.text, ov.style, ov.tl_dur) == ("¥1,200 for this", {"preset": "card", "bg": "#000000B3"}, frames(2.2))
     assert ov.tl_start == cover.tl_start + LEAD and ov.card == 2
     assert not cover.under_voice and cover.volume_db is None  # nobody speaks: the camera sound stays
 

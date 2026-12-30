@@ -47,6 +47,13 @@ STRETCHED_MIN_S = 0.6
 STRETCHED_FACTOR = 2.5
 
 
+# A voiceover line shown as text sits over its pictures, where plain white text can vanish.
+VOICE_CARD = {"preset": "card", "bg": "#000000B3"}
+
+# Sections that may show footage used again later: an opening promises what is coming.
+OPENINGS = ("teaser", "hook", "cold open", "intro", "preview")
+
+
 @dataclass
 class Piece:
     item: int
@@ -334,6 +341,7 @@ class Builder:
         self._quantise(tl)
         self._check_repeats(tl)
         self._check_short(tl)
+        self._check_dark(tl)
         self._voice_cues(tl)
         self._overlays(tl)
         self._markers(tl)
@@ -1013,7 +1021,7 @@ class Builder:
             if q is p or q.clip != p.clip:
                 continue
             other = items[q.item]
-            if other.allow_repeat or other.section.lower() in ("teaser", "cold open", "intro", "preview"):
+            if other.allow_repeat or other.section.lower() in OPENINGS:
                 continue  # a teaser may show what comes later
             if q.src_out <= p.src_in + 1e-3:
                 lo = max(lo, q.src_out)
@@ -1040,7 +1048,7 @@ class Builder:
                         OverlayCue(
                             number=self._overlay_n,
                             text=ln.card,
-                            style="card",
+                            style=dict(VOICE_CARD),  # over a picture, not on black: it needs a backing
                             tl_start=at,
                             tl_dur=n,
                             card=b.pieces[0].item,
@@ -1146,18 +1154,42 @@ class Builder:
                 el.tl_dur = max(1, timebase.seconds_to_frames(el.seconds, tl.rate))
             pos += el.tl_dur
 
+    def _check_dark(self, tl: Timeline) -> None:
+        """Say which items show a shot too dark to read: sometimes the moment is worth it, and then
+        the person grading has to know."""
+        limit = self.p.workspace.settings.dark_luma
+        dark: dict[int, str] = {}
+        for pc in tl.pieces:
+            if pc.item in dark or pc.src.missing:
+                continue
+            try:
+                shots = self.analysis(pc.src).shots
+            except FileNotFoundError:
+                continue
+            for sh in shots:
+                inside = min(pc.src_out, sh.end) - max(pc.src_in, sh.start)
+                if sh.luma < limit and inside > 0.5 * (pc.src_out - pc.src_in):
+                    dark[pc.item] = f"item {pc.item} ({pc.clip} {sh.start:.1f}–{sh.end:.1f}, brightness {sh.luma:.0f})"
+                    break
+        if dark:
+            tl.warnings.append(
+                f"very dark picture (under {limit:g} of 255): {'; '.join(dark.values())}. Keep it only if the "
+                "moment needs it, and tell the user it will need lifting in Resolve."
+            )
+
     def _check_repeats(self, tl: Timeline) -> None:
         items = {it.number: it for it in self.plan.items if isinstance(it, ClipItem)}
         used: dict[str, list[Piece]] = {}
         for pc in tl.pieces:
             it = items[pc.item]
-            repeat_ok = it.allow_repeat or it.section.lower() in ("teaser", "cold open", "intro", "preview")
+            repeat_ok = it.allow_repeat or it.section.lower() in OPENINGS
             for other in used.get(pc.clip, []):
                 overlap = min(pc.src_out, other.src_out) - max(pc.src_in, other.src_in)
                 if overlap > 0.25 and not repeat_ok:
                     tl.warnings.append(
                         f"item {pc.item}: {pc.clip} {pc.src_in:.2f}–{pc.src_out:.2f}s plays footage already used in "
-                        f'item {other.item} ({overlap:.1f}s overlap). Set "allow_repeat": true if intended.'
+                        f'item {other.item} ({overlap:.1f}s overlap). Set "allow_repeat": true if intended; an opening that '
+                        f"shows what comes later is a section named {', '.join(OPENINGS[:2])}, intro or preview."
                     )
                     tl.markers.append(MarkerCue(pc.tl_start, f"REPEAT: same footage as item {other.item}", "warning"))
                     break

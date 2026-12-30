@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
-from . import analyze, cachefile, media, mode, pipeline, recording, runlog, storyboard, voiceover
+from . import analyze, cachefile, media, mode, pipeline, recording, resolve, runlog, storyboard, voiceover
 from .analyze import ANALYSIS_VERSION, SourceCache
 from .build import BuildError, Timeline
 from .plan import PlanError
@@ -140,9 +140,10 @@ def lines(proj: Project) -> list[str]:
         try:
             with _hushed():
                 tl, _metrics, _eff = pipeline.check(proj)
+            real = [w for w in tl.warnings if not resolve.is_standing(w)]
             out.append(
-                f"plan.json: {fmt_seconds(tl.duration)}, {len(tl.pieces)} shots, {len(tl.warnings)} warning(s)"
-                + (f" (listed by: roughcut check {name})" if tl.warnings else "")
+                f"plan.json: {fmt_seconds(tl.duration)}, {len(tl.pieces)} shots, {len(real)} warning(s)"
+                + (f" (listed by: roughcut check {name})" if real else "")
             )
         except (PlanError, BuildError) as e:
             out += [f"plan.json: {len(e.errors)} problem(s)", *_some([f"  {x}" for x in e.errors])]
@@ -172,10 +173,11 @@ def lines(proj: Project) -> list[str]:
         where = stage(proj, current)
         out.append(f"stage: {where}")
         if where == "waiting for recording":
-            todo = todo or (
+            record = (
                 f"record the lines on projects/{name}/{voiceover.PAGE_NAME} and put the recording in "
                 f"projects/{name}/{voiceover.RECORDINGS_DIR}/"
             )
+            todo = todo or (f"{_blanks_first(proj)}{record}")
         elif where.startswith("recording added") and (not todo or todo.startswith("roughcut build")):
             todo = f"roughcut voiceover match {name}"  # before a rebuild: the build would use the old takes
     last = runlog.last_run(proj.root)
@@ -188,8 +190,8 @@ def lines(proj: Project) -> list[str]:
 
 
 def _first_pass(proj: Project) -> tuple[list[str], str]:
-    """The storyboard and the mode: (lines, what to do first). Nothing for a project that has neither:
-    one edited before there were two ways to edit, or by hand."""
+    """The storyboard and the mode: (lines, what to do first). Nothing for a project that has neither
+    but already has a plan or a build: one edited before there were two ways to edit, or by hand."""
     name = proj.name
     how = mode.read(proj)
     try:
@@ -197,12 +199,15 @@ def _first_pass(proj: Project) -> tuple[list[str], str]:
     except storyboard.StoryboardError as e:
         lines = [f"storyboard.json: {len(e.errors)} problem(s)", *_some([f"  {x}" for x in e.errors])]
         return lines, f"fix storyboard.json, then: roughcut storyboard {name}"
-    if sb is None and how is None:
-        return [], ""
+    started = proj.plan_file.is_file() or _last_build(proj) is not None
+    if sb is None and how is None and started:
+        return [], ""  # edited before there were two ways to edit, or by hand: nothing to ask for
     out, todo = [], ""
     if sb is None:
         out.append("storyboard.json: none yet")
         todo = f"write storyboard.json (the story, the question, the beats), then: roughcut storyboard {name}"
+        if how is None:  # nothing at all yet: the first pass is the way in, the draft is the shortcut
+            return out, f"{todo}   (or, for a quick cut with no story: roughcut draft {name})"
     else:
         out.append(f"storyboard.json: {len(sb.beats)} beat{'s' if len(sb.beats) != 1 else ''} · {sb.question}")
     if how is None:
@@ -216,6 +221,18 @@ def _first_pass(proj: Project) -> tuple[list[str], str]:
         lines, script_todo = _script(proj)
         out += lines
         todo = todo or script_todo
+    elif how == "no-voiceover":
+        unused = [
+            name
+            for name, there in (
+                ("script.md", voiceover.script_path(proj).is_file()),
+                (f"{len(recording.files(proj))} recording(s) in voiceover/", bool(recording.files(proj))),
+                ("takes.json", recording.takes_path(proj).is_file()),
+            )
+            if there
+        ]
+        if unused:
+            out.append(f"kept for the voiceover edit, not used in this one: {', '.join(unused)}")
     return out, todo
 
 
@@ -267,7 +284,12 @@ def _script(proj: Project) -> tuple[list[str], str]:
 
 def stage(proj: Project, built_current: bool) -> str:
     """Where the edit is, in the words the workflow uses."""
-    if not (storyboard.path(proj).is_file() and mode.read(proj) and proj.plan_file.is_file()):
+    how = mode.read(proj)
+    if how and storyboard.path(proj).is_file() and not proj.plan_file.is_file():
+        other = next(m for m in mode.MODES if m != how)
+        if mode.parked(proj, other).is_file():  # switched: the other edit is whole, this one not begun
+            return f"first pass of the {how} edit (no plan yet; the {other} edit is kept)"
+    if not (storyboard.path(proj).is_file() and how and proj.plan_file.is_file()):
         return "first pass"
     voiced = mode.read(proj) == "voiceover"
     takes = recording.load(proj) if voiced else None
@@ -281,6 +303,18 @@ def stage(proj: Project, built_current: bool) -> str:
     if voiced and _waiting(proj):
         return "waiting for recording"
     return "built"
+
+
+def _blanks_first(proj: Project) -> str:
+    """ "fill in the blanks, then " when the script still has any: reading a blank aloud helps nobody."""
+    try:
+        script = voiceover.load_script(proj) or []
+    except voiceover.ScriptError:
+        return ""
+    numbers = [str(ln.number) for ln in script if ln.blanks]
+    if not numbers:
+        return ""
+    return f"fill in the blank{'s' if len(numbers) != 1 else ''} in script.md (line {', '.join(numbers)}), then "
 
 
 def _waiting(proj: Project) -> bool:
@@ -333,6 +367,17 @@ def _build_lines(proj: Project) -> list[str]:
     if out is None:
         return ["last build: none yet"]
     when = datetime.fromtimestamp((out / "timeline.json").stat().st_mtime)
+    made_in, now = _mode_of(out), mode.read(proj)
+    if made_in and now and made_in != now:
+        # The other edit's build: it is not out of date, it is just not this one.
+        return [f"last build: {out.name}, {when:%Y-%m-%d %H:%M}, the {made_in} edit; no {now} build yet"]
     names = _changed_since(proj, out)
     changed = f"; {' and '.join(names)} {'have' if len(names) > 1 else 'has'} changed since" if names else ""
-    return [f"last build: {out.name}, {when:%Y-%m-%d %H:%M}{changed}"]
+    which = f" ({made_in})" if made_in else ""
+    return [f"last build: {out.name}{which}, {when:%Y-%m-%d %H:%M}{changed}"]
+
+
+def _mode_of(build: Path) -> str:
+    data = cachefile.read_json(build / "timeline.json")
+    found = data.get("mode") if isinstance(data, dict) else None
+    return found if isinstance(found, str) else ""

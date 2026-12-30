@@ -241,13 +241,14 @@ def check(proj: Project, plan_path: Path | None = None) -> tuple[Timeline, dict,
         )
     tl.warnings += resolve.warnings(tl)
     tl.warnings += _storyboard_notes(proj, plan)
-    tl.warnings += _recording_notes(proj, tl)
+    tl.warnings += _recording_notes(proj, tl, {n for it in plan.items for n in getattr(it, "vo", ())})
     eff = taste.effective(ws)
     return tl, timeline_metrics(tl), eff
 
 
-def _recording_notes(proj: Project, tl: Timeline) -> list[str]:
-    """Recordings that the edit does not know about yet."""
+def _recording_notes(proj: Project, tl: Timeline, placed: set[int]) -> list[str]:
+    """Recordings that the edit does not know about yet, and what the recordings it knows mean for
+    the edit. `placed`: the lines the plan gives pictures to."""
     if not tl.script:
         return []
     found = recording.files(proj)
@@ -260,7 +261,26 @@ def _recording_notes(proj: Project, tl: Timeline) -> list[str]:
         ]
     if takes is not None and not recording.is_current(proj, takes):
         return [f"the recordings in voiceover/ have changed since they were matched: {match}"]
-    return []
+    out = []
+    for ln in tl.script.values():
+        if ln.unrecorded and ln.number in placed:
+            out.append(
+                f"voiceover line {ln.number} was not recorded: it is left out with its pictures and the gap closes. "
+                f'If the story needs the point, show it as text: {{"line": {ln.number}, "use": "card", "card": "…"}} '
+                'under "voiceover"'
+            )
+    quiet: dict[str, float] = {}
+    for ln in tl.script.values():
+        if ln.file is not None and ln.quiet_by > 0:
+            quiet[ln.file.name] = ln.quiet_by
+    if quiet:
+        which = ", ".join(f"{name} by {by:g} dB" for name, by in sorted(quiet.items()))
+        out.append(
+            f"your voice stays under the talking on camera ({which}): its loudest moments are already at full "
+            "level, so it cannot be turned up further without distorting. Put a limiter on the voice track in "
+            "Resolve, or record a little further from the microphone"
+        )
+    return out
 
 
 def _storyboard_notes(proj: Project, plan: Plan) -> list[str]:
@@ -353,6 +373,12 @@ def build(
             if scratch_voice:
                 with timed("scratch voice"):
                     voiceover.scratch_voice(proj, tl, s.voiceover_wpm)
+                gaps = [str(c.line) for c in tl.voice if c.file is None and voiceover.BLANK.search(c.text)]
+                if gaps:
+                    log.info(
+                        "scratch voice: line %s has a blank; it reads the rest and stays silent for the blank",
+                        ", ".join(gaps),
+                    )
             log.info("rendering preview (%s)…", fmt_seconds(tl.duration))
             with timed("preview"):
                 outputs["preview"] = deliver.render_preview(
@@ -364,7 +390,10 @@ def build(
     unused = deliver.unused_ranges(proj, tl)
     for src, why in deliver.unusable_sources(proj):
         log.warning("%s (%s) is in neither the edit nor the left-out reel: %s", src.id, src.name, why)
+    from . import mode as mode_mod
+
     stats = {
+        "mode": mode_mod.read(proj),  # which of the two edits this version is; None before there were two
         "duration": round(tl.duration, 3),
         "fps": str(tl.rate),
         "metrics": metrics,
@@ -423,7 +452,10 @@ def build(
     )
     if tl.voice:
         with timed("recording page"):
-            outputs["page"] = voiceover.write_page(proj, tl, tl.script, s.voiceover_wpm)
+            page = voiceover.write_page(proj, tl, tl.script, s.voiceover_wpm)
+            # Once every line is read there is nothing to record: the page is kept up to date, not pointed at.
+            waiting = any(ln.use == "voice" and ln.state != "recorded" for ln in tl.script.values())
+            outputs["page"] = page if waiting else None
     _latest(proj, out)
     log.debug("built %s: %.3f s, %d shots", out, tl.duration, len(tl.pieces))
     for w in tl.warnings:
@@ -580,10 +612,14 @@ def cut_frames(
     else:
         for prev, cur in zip(data["elements"], data["elements"][1:]):
             c = cur["at"]
-            pairs += [(f"#{prev['item']} end", max(0.0, c - 2 * fd)), (f"#{cur['item']} start", c + fd)]
+            if prev["item"] == cur["item"]:  # a cut inside one item: a pause or a filler taken out
+                names = (f"#{prev['item']} before cut", f"#{cur['item']} after cut")
+            else:
+                names = (f"#{prev['item']} end", f"#{cur['item']} start")
+            pairs += [(names[0], max(0.0, c - 2 * fd)), (names[1], c + fd)]
     frames = media.grab_frames(video, [t for _, t in pairs], width)
     font = load_font(None, 14)
-    cols = 6
+    cols = 6 if width <= 480 else 2  # big frames: two across, to read what is small
     sheets = []
     qa = out / "qa"
     own_folder(qa)

@@ -263,6 +263,132 @@ def test_the_summary_lists_missing_uncertain_changed_adlibs_retakes_and_unused(t
     assert "Ad-libs kept with their line:\n  5. “Not one person.”" in joined
     assert "Retakes (the last complete one is used): line 5 ×2" in joined
     assert (
-        "Said but not used:\n  take.m4a 0:" in joined
+        "Said but not used (a whole sentence of your own: say if it should go in):\n  take.m4a 0:" in joined
         and "“Hang on let me get some water.” (not in the script)" in joined
     )
+
+
+# ---------------------------------------------------------------- what a real try-out got wrong
+
+
+def test_a_number_is_the_same_written_out_or_in_digits():
+    """ "Three thousand was what I had left" was read, heard as "3,000 was…", and reported missing."""
+    script = parse_script(
+        "1. Three thousand was what I had left after the flight.\n"
+        "2. I had nine percent battery and forty minutes to walk.\n"
+        "3. It cost $20, which is four hundred and fifty yen more than 1,130.\n"
+    )
+    recs = [
+        rec(
+            "3,000 was what I had left after the flight.",
+            "I had 9% battery and 40 minutes to walk.",
+            "It cost twenty dollars, which is 450 yen more than one thousand one hundred thirty.",
+        )
+    ]
+    found = match(script, recs)
+    assert not found.missing and not found.unused
+    assert {n: (t.state, t.similarity, t.changes) for n, t in found.chosen.items()} == {
+        1: ("ok", 1.0, []),
+        2: ("ok", 1.0, []),
+        3: ("ok", 1.0, []),
+    }
+    assert heard(recs, found.chosen[1]).startswith("3,000 was") and heard(recs, found.chosen[2]).endswith("walk.")
+
+
+def test_a_number_the_recogniser_wrote_as_two_words_is_one_number():
+    """`10` and `,000` came out as "ten zero", and "ten thousand" was listed as reworded."""
+    script = parse_script("1. Under ten thousand yen a day.\n2. Day one total, 1,130.\n")
+    recs = [rec("Under 10 ,000 yen a day.", "Day one total, 1 ,130 .")]
+    found = match(script, recs)
+    assert [(t.state, t.changes) for t in found.chosen.values()] == [("ok", []), ("ok", [])]
+    assert heard(recs, found.chosen[2]).endswith("1 ,130")  # the take runs to the end of the number
+    spoken = recording.word_tokens(recs[0].words)
+    assert spoken[1:3] == [["ten"], ["thousand"]]
+    assert spoken[9:11] == [["one", "thousand", "one", "hundred"], ["thirty"]]
+
+
+@pytest.mark.parametrize(
+    "text,said",
+    [
+        ("3,000", ["three", "thousand"]),
+        ("¥450", ["four", "hundred", "fifty", "yen"]),
+        ("9%", ["nine", "percent"]),
+        ("1.5 km", ["one", "point", "five", "km"]),
+        ("four hundred and fifty", ["four", "hundred", "fifty"]),
+        ("salt and five peppers", ["salt", "and", "five", "peppers"]),  # not the "and" of a number
+        ("Forty-five", ["forty", "five"]),
+        ("10,000,000", ["ten", "million"]),
+    ],
+)
+def test_numbers_as_they_are_said(text, said):
+    from roughcut.transcribe import spoken_tokens
+
+    assert spoken_tokens(text) == said
+
+
+def test_the_recognisers_spelling_is_not_a_change_of_wording():
+    """Five lines were listed as "worded differently" for "Wenno", "hand cards" and digits, and the
+    one line the reader really reworded was filed "as written" at 93 %."""
+    script = parse_script(
+        "1. It was dark and quiet. Just shutters and handcarts.\n"
+        "2. I was going to Ueno and ended up at the end of the line.\n"
+        "3. I told her it was good. She gave me a second piece for free.\n"
+    )
+    recs = [
+        rec(
+            "It was dark and quiet. Just shutters and hand cards.",
+            "I was going to Wenno and ended up at the end of the line.",
+            "I told her it was really good, and she gave me a second piece for free.",
+        )
+    ]
+    found = match(script, recs)
+    assert [found.chosen[n].state for n in (1, 2, 3)] == ["ok", "changed", "changed"]
+    # A place name spelt another way is one word swapped: listed, with the word, for a person to judge.
+    assert found.chosen[2].changes == ["“ueno” → “wenno”"]
+    assert found.chosen[3].changes == ["added “really”", "added “and”"]
+    assert found.adlibs == {} and not found.unused  # "hand cards." is the end of line 1, not an aside
+    assert heard(recs, found.chosen[1]).endswith("hand cards.")
+
+
+def test_what_differs_is_said_in_words():
+    from roughcut.recording import differences
+
+    line = line_tokens("I had nine percent battery and no idea how to ask.")
+    assert differences(line, line_tokens("I had nine battery and no clue how to ask them.")) == [
+        "left out “percent”",
+        "“idea” → “clue”",
+        "added “them”",
+    ]
+    assert differences(line, line) == []
+    assert differences(line_tokens("two hand carts"), line_tokens("two handcarts")) == []
+
+
+def test_the_summary_says_what_differs_which_starts_were_false_and_how_fast_it_was_read(tmp_path):
+    script = parse_script("1. I told her it was good. She gave me a second piece for free.\n2. Then it rained on us.\n")
+    recs = [
+        rec(
+            "Then it rained. Sorry.",
+            "I told her it was really good, and she gave me a second piece for free.",
+            2.0,
+            "Honestly, I nearly went back to bed.",
+            2.0,
+            "Then it rained on us.",
+        )
+    ]
+    found = match(script, recs)
+    proj = type("P", (), {"root": tmp_path, "name": "t"})()
+    (tmp_path / "voiceover").mkdir()
+    takes = recording.to_json(script, recs, found, proj)
+    assert takes["lines"]["1"]["changes"] == ["added “really”", "added “and”"]
+    out = recording.summary(script, takes, wpm=145)
+    text = "\n".join(out)
+    assert "     differs: added “really”; added “and”" in out
+    assert "False starts left out: line 2" in out
+    assert "Said but not used (a whole sentence of your own: say if it should go in):" in out
+    pace = recording.summary(script, takes, wpm=100)[-1]
+    assert " of voice, read at about 155 words a minute" in pace
+    assert "(the first pass kept time for 100: `voiceover_wpm = 155` in roughcut.toml" in pace
+    assert "voiceover_wpm" not in out[-1] and "Ad-libs kept" not in text  # 155 is close enough to 145
+    # Read at the speed the first pass assumed, there is nothing to change.
+    seconds, rate = recording.reading_pace(script, takes)
+    assert "voiceover_wpm" not in "\n".join(recording.summary(script, takes, wpm=round(rate)))

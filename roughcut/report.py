@@ -174,9 +174,11 @@ def first_pass_lines(project) -> list[str]:
     if how is not None:
         told = "with your voiceover" if how == "voiceover" else "without a voiceover"
         out += [f"Edited {told} (`roughcut mode {project.name}` changes that; each mode keeps its own plan).", ""]
-    if sb is not None and sb.assumptions:
+    if sb is not None and sb.confirmed:
+        out += ["## What you told me", ""] + [f"- {a}" for a in sb.confirmed] + [""]
+    if sb is not None and sb.assumed(how):
         out += ["## Assumptions", "", "Decided without asking. Say which to change.", ""]
-        out += [f"- {a}" for a in sb.assumptions] + [""]
+        out += [f"- {a}" for a in sb.assumed(how)] + [""]
     return out
 
 
@@ -201,11 +203,23 @@ def voiceover_lines(project, tl: Timeline) -> list[str]:
     elif waiting:
         head += f"{len(recorded)} recorded; {waiting} still at the reading speed of {wpm:g} words a minute."
     else:
-        head += "All recorded: the pictures are timed to your reading, and your voice is not stretched or squeezed."
-    if recorded:
+        unread = [str(ln.number) for ln in tl.script.values() if ln.unrecorded]
         head += (
-            " The voice is on its own audio track in the Resolve timeline, levelled to the dialogue target; camera "
-            "sound and music are lowered under it."
+            f"Line {', '.join(unread)} not recorded, and left out; the rest is recorded: "
+            if unread
+            else "All recorded: "
+        ) + "the pictures are timed to your reading, and your voice is not stretched or squeezed."
+    if recorded:
+        quiet = max((ln.quiet_by for ln in tl.script.values() if ln.file is not None), default=0.0)
+        level = (
+            f"about {quiet:g} dB under the dialogue target, because its loudest moments leave no room to turn it up "
+            '(see "Check these")'
+            if quiet > 0
+            else "levelled to the dialogue target"
+        )
+        head += (
+            f" The voice is on its own audio track in the Resolve timeline, {level}; camera sound and music are "
+            "lowered under it."
         )
     L += [head, ""]
     if any(v.scratch for v in tl.voice):
@@ -226,6 +240,20 @@ def voiceover_lines(project, tl: Timeline) -> list[str]:
             state += f" · **no picture for {v.short / rate:.1f} s**"
         items = ", ".join(str(i) for i in v.items)
         L.append(f"| {v.line} | {_tc(tl, v.tl_start)} | {v.tl_dur / rate:.1f} s | {items} | {state} |")
+    voiced = {v.line for v in tl.voice}
+    for ln in tl.script.values():  # every line of the script has a row: none goes missing without a word
+        if ln.number in voiced:
+            continue
+        fate = (
+            f"shown as text: “{_cell(ln.card)}”"
+            if ln.use == "card"
+            else "**not recorded: left out**"
+            if ln.unrecorded
+            else "left out (the plan skips it)"
+            if ln.use == "skip"
+            else "no pictures in the plan"
+        )
+        L.append(f"| {ln.number} | | | | {fate} |")
     L.append("")
     if tl.voice_notes:
         L += ["Changed to fit the voice:", ""] + [f"- {n}" for n in tl.voice_notes] + [""]
@@ -423,7 +451,12 @@ def write_report(
         L += [
             f"## Not used ({fmt_seconds(total)})",
             "",
-            "Everything here is in the left-out reel. Ask for any of it back by clip + time.",
+            (
+                "Everything here is in the left-out reel. Ask for any of it back by clip + time."
+                if outputs.get("reel")
+                else "No left-out reel was made for this build (`roughcut build "
+                f"{project.name} --reel` makes one). Ask for any of this back by clip + time."
+            ),
             "",
         ]
         for src, a, b in unused[:80]:

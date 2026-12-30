@@ -32,6 +32,17 @@ def read(proj: Project) -> str | None:
     return mode if mode in MODES else None
 
 
+def last_build_in(proj: Project, mode: str) -> Path | None:
+    """The newest out/vN that was built in `mode`, or None. A build made before versions recorded
+    their mode belongs to neither."""
+    folders = [p for p in proj.out_dir.glob("v*") if p.is_dir() and p.name[1:].isdigit()]
+    for folder in sorted(folders, key=lambda p: int(p.name[1:]), reverse=True):
+        data = cachefile.read_json(folder / "timeline.json")
+        if isinstance(data, dict) and data.get("mode") == mode:
+            return folder
+    return None
+
+
 def switch(proj: Project, new: str) -> list[str]:
     """Make `new` the project's mode. Returns what happened, in lines for the user."""
     if new not in MODES:
@@ -51,6 +62,17 @@ def switch(proj: Project, new: str) -> list[str]:
     elif plan.is_file():
         out.append(f"plan.json is kept as the {new} plan")
     else:
-        out.append(f"there is no {new} plan yet: write plan.json from storyboard.json")
+        where = f" (times and cuts: plans/{old}.json)" if old and old != new and parked(proj, old).is_file() else ""
+        out.append(f"there is no {new} plan yet: write plan.json from storyboard.json{where}")
+    built = last_build_in(proj, new)
+    if built is not None:
+        # That edit's own last build is the current one again: `frames`, `where` and `status` read it,
+        # and nothing has to be built twice to get back to where the user was.
+        cachefile.write_text(proj.out_dir / "LATEST", built.name + "\n")
+        out.append(f"{built.name} is the last {new} build, and the current one again")
+    if new == "no-voiceover":
+        kept = [n for n in ("script.md", "takes.json", "voiceover") if (proj.root / n).exists()]
+        if kept:
+            out.append(f"kept for the voiceover edit, untouched: {', '.join(kept)}")
     cachefile.write_json(state_file(proj), {"mode": new})
     return [f"{proj.name} is now in {new} mode", *out]

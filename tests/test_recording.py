@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from roughcut import mode, recording, voiceover
+from roughcut import mode, recording, report, voiceover
 from roughcut.build import Black, Piece
 from roughcut.cli import main
 from roughcut.config import Settings
@@ -578,4 +578,72 @@ def test_switching_modes_both_ways_loses_nothing(trip):
     res = run(ws, "check", "trip")
     assert res.exit_code == 0, res.output
     status = run(ws, "status", "trip").output
-    assert "5 of 6 lines matched" in status and "stage: recording matched (not re-edited yet)" in status
+    # Back where it was: the voiceover edit's own last build is the current one, with nothing to rebuild.
+    assert "5 of 6 lines matched" in status, status
+    assert "stage: re-edited" in status and "last build: v2 (voiceover)" in status, status
+    assert (root / "out" / "LATEST").read_text().strip() == "v2"
+
+
+# ---------------------------------------------------------------- what the build says about the voice
+
+
+def test_a_voice_that_cannot_reach_the_target_is_said_not_hidden(tmp_path):
+    """Both takes peaked near full level and sat 3 dB under the talking, while the report said
+    "levelled to the dialogue target" and nothing was flagged."""
+    from roughcut import pipeline
+
+    fake = recorded_project(tmp_path, {1: (2.0, 6.5)})
+    takes = json.loads(recording.takes_path(fake.project).read_text())
+    takes["files"][0] |= {"lufs": -18.6, "peak": -0.7}
+    recording.takes_path(fake.project).write_text(json.dumps(takes))
+    tl = build(fake, plan_for(1))
+    line = tl.script[1]
+    assert (line.gain_db, line.quiet_by) == (-0.3, pytest.approx(2.9))
+    (note,) = [n for n in pipeline._recording_notes(fake.project, tl, {1}) if "your voice" in n]
+    assert note.startswith("your voice stays under the talking on camera (take.wav by 2.9 dB): its loudest")
+    assert "limiter on the voice track in Resolve" in note
+    head = "\n".join(report.voiceover_lines(fake.project, tl))
+    assert "about 2.9 dB under the dialogue target" in head and ", levelled to the dialogue target" not in head
+
+
+def test_a_voice_with_room_is_levelled_and_nothing_is_flagged(tmp_path):
+    from roughcut import pipeline
+
+    fake = recorded_project(tmp_path, {1: (2.0, 6.5)})
+    takes = json.loads(recording.takes_path(fake.project).read_text())
+    takes["files"][0] |= {"lufs": -20.0, "peak": -9.0}
+    recording.takes_path(fake.project).write_text(json.dumps(takes))
+    tl = build(fake, plan_for(1))
+    assert (tl.script[1].gain_db, tl.script[1].quiet_by) == (4.0, 0.0)
+    assert pipeline._recording_notes(fake.project, tl, {1}) == []
+    assert ", levelled to the dialogue target" in "\n".join(report.voiceover_lines(fake.project, tl))
+
+
+def test_check_says_what_happens_to_a_line_nobody_read(tmp_path):
+    """After the match `check` printed OK and nothing else; the line and its picture went silently."""
+    from roughcut import pipeline
+
+    fake = recorded_project(tmp_path, {1: (2.0, 6.5)})
+    tl = build(fake, plan_for(1, 2))
+    notes = pipeline._recording_notes(fake.project, tl, {1, 2})
+    (note,) = [n for n in notes if "not recorded" in n]  # lines the plan has no pictures for are not its business
+    assert note.startswith("voiceover line 2 was not recorded: it is left out with its pictures")
+    assert '{"line": 2, "use": "card", "card": "…"}' in note
+    table = "\n".join(report.voiceover_lines(fake.project, tl))
+    assert "| 2 | | | | **not recorded: left out** |" in table
+    assert "Line 2, 3, 4, 5, 6 not recorded, and left out; the rest is recorded: the pictures" in table
+    assert "All recorded" not in table
+    shown = voiceover.show(fake.project, tl.script, {1, 2}, 145)
+    assert any("[not recorded: left out]" in ln for ln in shown)
+    assert shown[-1].startswith("1 line recorded · 0:04.5 of voice") and "to record" not in shown[-1]
+
+
+def test_a_line_shown_as_text_has_a_row_and_a_backing(tmp_path):
+    """White text straight onto a bright picture was unreadable, and the report said "All recorded"
+    without a word about the line."""
+    fake = recorded_project(tmp_path, {1: (2.0, 6.5)})
+    plan = {**plan_for(1, 2), "voiceover": [{"line": 2, "use": "card", "card": "It rained"}]}
+    tl = build(fake, plan)
+    (card,) = [o for o in tl.overlays if o.text == "It rained"]
+    assert card.style == {"preset": "card", "bg": "#000000B3"}
+    assert "| 2 | | | | shown as text: “It rained” |" in "\n".join(report.voiceover_lines(fake.project, tl))

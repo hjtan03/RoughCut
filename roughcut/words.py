@@ -68,20 +68,23 @@ def table(proj: Project, src: Source, span: tuple[float, float] | None = None) -
 
 def find(words: list[Word], text: str, fillers: set[str]) -> list[tuple[int, int]]:
     """(first, last) word numbers of every place `text` is said. Capitals, punctuation and fillers
-    said in between do not matter."""
-    want = [n for n in map(normalize, text.split()) if n]
-    said = [normalize(w.text) for w in words]
-    out = []
-    for i in range(len(words)):
+    said in between do not matter, and neither does how the recogniser split a number: "1,130" is
+    found whether it wrote one word or `1` and `,130`."""
+    want = normalize(text).split()
+    said = [(part, n) for n, w in enumerate(words) for part in normalize(w.text).split()]
+    out: list[tuple[int, int]] = []
+    for i in range(len(said)):
+        if i and said[i - 1][1] == said[i][1]:
+            continue  # only from the start of a word
         k, j = 0, i
         while k < len(want) and j < len(said):
-            if said[j] == want[k]:
+            if said[j][0] == want[k]:
                 k += 1
-            elif k == 0 or said[j] not in fillers:
+            elif k == 0 or said[j][0] not in fillers:
                 break
             j += 1
         if want and k == len(want):
-            out.append((i, j - 1))
+            out.append((said[i][1], said[j - 1][1]))
     return out
 
 

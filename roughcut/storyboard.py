@@ -21,6 +21,7 @@ from .project import Project
 from .timebase import fmt_seconds
 
 SCHEMA = "roughcut.storyboard/1"
+MODES = ("voiceover", "no-voiceover")
 CARRIERS = ("talk", "voiceover", "text", "music")
 WITHOUT = ("talk", "text", "music", "drop")
 WHAT = {
@@ -58,8 +59,12 @@ class Beat:
     without_voiceover: str  # what carries it in an edit without voiceover; "drop" = the beat goes
     clips: list[Moment] = field(default_factory=list)
     note: str = ""
+    only: str = ""  # the one mode this beat is in; "" = both
 
     def carried_by(self, mode: str | None) -> str:
+        """What carries the beat in an edit of this mode; "drop" when the beat is not in it."""
+        if self.only and mode and self.only != mode:
+            return "drop"
         return self.without_voiceover if mode == "no-voiceover" else self.carrier
 
 
@@ -69,7 +74,17 @@ class Storyboard:
     question: str
     beats: list[Beat]
     moments: list[Moment] = field(default_factory=list)
-    assumptions: list[str] = field(default_factory=list)
+    assumptions: list[str] = field(default_factory=list)  # for both edits
+    confirmed: list[str] = field(default_factory=list)  # what the user answered: theirs, not assumed
+    assumptions_only: dict[str, list[str]] = field(default_factory=dict)  # mode -> for that edit alone
+
+    def assumed(self, mode: str | None) -> list[str]:
+        """The assumptions behind the edit in this mode. With no mode chosen: all of them, each of
+        the one-mode ones saying which edit it is about."""
+        if mode:
+            return self.assumptions + self.assumptions_only.get(mode, [])
+        return self.assumptions + [f"({m} edit) {a}" for m, some in self.assumptions_only.items() for a in some]
+
     target: float | None = None  # the length asked for, in seconds
 
     def beats_in(self, mode: str | None) -> list[Beat]:
@@ -157,7 +172,12 @@ def from_dict(d: Any, proj: Project | None = None) -> Storyboard:
     if not isinstance(d, dict):
         raise StoryboardError(["storyboard.json must be a JSON object"])
     errs: list[str] = []
-    _extra(d, {"schema", "story", "question", "beats", "moments", "assumptions", "target_length"}, "storyboard", errs)
+    _extra(
+        d,
+        {"schema", "story", "question", "beats", "moments", "assumptions", "confirmed", "target_length"},
+        "storyboard",
+        errs,
+    )
     if d.get("schema", SCHEMA) != SCHEMA:
         errs.append(f"schema must be {SCHEMA!r}")
     story = _text(d, "story", "storyboard", errs, required=True)
@@ -166,12 +186,25 @@ def from_dict(d: Any, proj: Project | None = None) -> Storyboard:
     if target is not None and not (_is_number(target) and target > 0):
         errs.append("storyboard.target_length: the length asked for, in seconds")
         target = None
-    assumptions_raw = d.get("assumptions") or []
-    assumptions: list[str] = []
-    if not isinstance(assumptions_raw, list) or not all(isinstance(a, str) for a in assumptions_raw):
-        errs.append("storyboard.assumptions: a list of sentences")
+
+    def sentences(raw: Any, at: str) -> list[str]:
+        if not isinstance(raw, list) or not all(isinstance(a, str) for a in raw):
+            errs.append(f"{at}: a list of sentences")
+            return []
+        return [a.strip() for a in raw if a.strip()]
+
+    confirmed = sentences(d.get("confirmed") or [], "storyboard.confirmed")
+    assumptions_only: dict[str, list[str]] = {}
+    given = d.get("assumptions") or []
+    if isinstance(given, dict):  # one storyboard, two edits: some things were decided for one of them
+        _extra(given, {"both", *MODES}, "storyboard.assumptions", errs)
+        assumptions = sentences(given.get("both") or [], "storyboard.assumptions.both")
+        for m in MODES:
+            some = sentences(given.get(m) or [], f"storyboard.assumptions.{m}")
+            if some:
+                assumptions_only[m] = some
     else:
-        assumptions = [a.strip() for a in assumptions_raw if a.strip()]
+        assumptions = sentences(given, "storyboard.assumptions")
     beats_raw = d.get("beats")
     if not isinstance(beats_raw, list) or not beats_raw:
         errs.append("storyboard.beats: must be a non-empty list")
@@ -183,7 +216,11 @@ def from_dict(d: Any, proj: Project | None = None) -> Storyboard:
         if not isinstance(b, dict):
             errs.append(f"{at}: must be an object")
             continue
-        _extra(b, {"id", "for", "clips", "carrier", "without_voiceover", "note"}, at, errs)
+        _extra(b, {"id", "for", "clips", "carrier", "without_voiceover", "note", "only"}, at, errs)
+        only = b.get("only") or ""
+        if only not in ("", *MODES):
+            errs.append(f"{at}.only: the one edit this beat is in, {' or '.join(MODES)} (leave it out for both)")
+            only = ""
         bid = _text(b, "id", at, errs, required=True)
         if bid and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _-]{0,39}", bid):
             errs.append(f'{at}.id: a short plain name like "hook" or "leg-1" (it is the `section` of plan items)')
@@ -212,6 +249,7 @@ def from_dict(d: Any, proj: Project | None = None) -> Storyboard:
                 without_voiceover=without,
                 clips=_moments(b.get("clips"), f"{at}.clips", proj, errs),
                 note=_text(b, "note", at, errs),
+                only=only,
             )
         )
     moments = _moments(d.get("moments"), "moments", proj, errs)
@@ -223,23 +261,58 @@ def from_dict(d: Any, proj: Project | None = None) -> Storyboard:
         beats=beats,
         moments=moments,
         assumptions=assumptions,
+        confirmed=confirmed,
+        assumptions_only=assumptions_only,
         target=float(target) if target is not None else None,
     )
 
 
-def _footage(beat: Beat, proj: Project | None) -> float:
-    """Seconds of footage the beat names (a whole clip counts in full)."""
-    total = 0.0
+def _footage(beat: Beat, proj: Project | None) -> tuple[float, bool]:
+    """Seconds of footage the beat names, and whether that is a length (every clip has its `in`
+    and `out`) or only an upper bound (some clip is named whole, and a beat rarely uses all of it)."""
+    total, exact = 0.0, True
     for m in beat.clips:
         if m.tin is not None and m.tout is not None:
             total += m.tout - m.tin
-        elif proj is not None:
-            total += next((s.info.duration for s in proj.sources if s.id == m.clip), 0.0)
-    return total
+        else:
+            exact = False
+            if proj is not None:
+                total += next((s.info.duration for s in proj.sources if s.id == m.clip), 0.0)
+    return total, exact
+
+
+def brief(sb: Storyboard, mode: str | None = None) -> list[str]:
+    """The storyboard as you would show it to the person whose video it is: no clip ids, no times,
+    one line per beat."""
+    out = [f"Story: {sb.story}", f"The question it answers: {sb.question}"]
+    if sb.target:
+        out.append(f"Length: about {int(sb.target // 60)}:{int(sb.target % 60):02d}")
+    out.append("")
+    n = 0
+    for b in sb.beats:
+        if mode and b.carried_by(mode) == "drop":
+            continue
+        n += 1
+        carried = WHAT[b.carried_by(mode)]
+        if mode is None and b.carrier == "voiceover":
+            carried += (
+                "; left out without it"
+                if b.without_voiceover == "drop"
+                else f"; without it: {WHAT[b.without_voiceover]}"
+            )
+        if mode is None and b.only:
+            carried += f"; only in the {b.only} edit"
+        out.append(f"{n:>2}. {b.id}: {b.purpose} ({carried})")
+    notes = [m.note for m in sb.moments if m.note]
+    if notes:
+        out += ["", "Built around: " + "; ".join(notes)]
+    if sb.assumed(mode):
+        out += ["", "Decided without asking (say which to change):", *[f"  - {a}" for a in sb.assumed(mode)]]
+    return out
 
 
 def lines(sb: Storyboard, proj: Project | None = None, mode: str | None = None) -> list[str]:
-    """The storyboard as a short list a person can approve: one line per beat."""
+    """The storyboard as a short list for the editor to check: one line per beat, with its clips."""
     out = [f"story: {sb.story}", f"question: {sb.question}"]
     if sb.target:
         out.append(f"length asked for: {fmt_seconds(sb.target)}")
@@ -247,27 +320,87 @@ def lines(sb: Storyboard, proj: Project | None = None, mode: str | None = None) 
     for b in sb.beats:
         counts[b.carrier] = counts.get(b.carrier, 0) + 1
     head = f"beats: {len(sb.beats)} ({', '.join(f'{n} {WHAT[c]}' for c, n in counts.items())})"
-    dropped = [b for b in sb.beats if b.without_voiceover == "drop"]
+    dropped = [b for b in sb.beats if b.carried_by("no-voiceover") == "drop"]
     if counts.get("voiceover"):
         head += f"; without voiceover: {len(sb.beats) - len(dropped)}"
     out.append(head)
     width = max(len(b.id) for b in sb.beats)
+    ranges, open_beats = 0.0, 0
     for b in sb.beats:
-        gone = mode == "no-voiceover" and b.without_voiceover == "drop"
+        gone = bool(mode) and b.carried_by(mode) == "drop"
         carried = WHAT[b.carried_by(mode)]
+        if mode is None and b.only:
+            carried += f" (only in the {b.only} edit)"
         if mode is None and b.carrier == "voiceover":
             carried += f" (without it: {WHAT[b.without_voiceover]})"
         clips = ", ".join(m.describe() for m in b.clips[:4]) + ("…" if len(b.clips) > 4 else "")
-        secs = _footage(b, proj)
+        secs, exact = _footage(b, proj)
+        # A clip named whole is footage to choose from, not the beat's length: say which this is.
+        time = fmt_seconds(secs) if exact else f"whole clips: {fmt_seconds(secs)} to choose from"
         out.append(
             f"  {'–' if gone else b.number:>2} {b.id:<{width}}  {carried}  ·  {b.purpose}"
-            + (f"  ·  {clips} ({fmt_seconds(secs)})" if clips else "  ·  no clips named")
+            + (f"  ·  {clips} ({time})" if clips else "  ·  no clips named")
+            + (f"  ·  note: {b.note}" if b.note else "")
         )
+        if not gone:
+            ranges += secs if exact else 0.0
+            open_beats += 0 if exact or not clips else 1
+    if ranges or open_beats:
+        rest = f"; {open_beats} beat{'s' if open_beats != 1 else ''} more name whole clips" if open_beats else ""
+        out.append(f"ranges given add up to: {fmt_seconds(ranges)}{rest}")
     if sb.moments:
         out.append("best moments: " + "; ".join(f"{m.describe()}{' ' + m.note if m.note else ''}" for m in sb.moments))
-    if sb.assumptions:
-        out += ["assumptions:", *[f"  - {a}" for a in sb.assumptions]]
+    if sb.confirmed:
+        out += ["confirmed by the user:", *[f"  - {a}" for a in sb.confirmed]]
+    if sb.assumed(mode):
+        out += ["assumptions:", *[f"  - {a}" for a in sb.assumed(mode)]]
     return out
+
+
+def length_lines(tl: Any, target: float | None) -> list[str]:
+    """Where the edit's time goes, and how that compares with the length the storyboard asks for.
+    Talking builds longer than the speech footage.md counts (the pauses round it are kept), so this
+    is the first honest number: look at it before promising anyone a length."""
+    talk = voice = other = 0.0
+    sections: dict[str, float] = {}
+    for el in tl.elements:
+        secs = tl.secs(el.tl_dur)
+        sections[el.section or "(no section)"] = sections.get(el.section or "(no section)", 0.0) + secs
+        if getattr(el, "under_voice", False):
+            voice += secs
+        elif getattr(el, "is_talk", False):
+            talk += secs
+        else:
+            other += secs
+    parts = [("talking", talk), ("under the voiceover", voice), ("pictures and black", other)]
+    out = ["  " + " · ".join(f"{name} {fmt_seconds(secs)}" for name, secs in parts if secs > 0)]
+    if target:
+        diff = tl.duration - target
+        if abs(diff) > max(5.0, 0.05 * target):
+            out.append(
+                f"  ! the storyboard asks for {fmt_seconds(target)}: this is {fmt_seconds(abs(diff))} "
+                f"{'over. Cut' if diff > 0 else 'short. Put back what was cut for length'}, or offer the honest length "
+                "(target_length)."
+            )
+        else:
+            out.append(f"  ✓ the storyboard asks for {fmt_seconds(target)}")
+    if len(sections) > 1:
+        out.append("  by section: " + " · ".join(f"{name} {fmt_seconds(secs)}" for name, secs in sections.items()))
+    return out
+
+
+def cover_lines(sb: Storyboard, sections: list[str], mode: str | None) -> list[str]:
+    """One line saying the plan was held against the storyboard, so silence is never the answer."""
+    have = {s.strip().lower() for s in sections if s.strip()}
+    kept = sb.beats_in(mode)
+    covered = sum(1 for b in kept if b.id.lower() in have)
+    if not covered:
+        return []  # a plan that names no beat was not written from this storyboard
+    line = f"  storyboard: {covered} of {len(kept)} beats have items"
+    gone = [b.id + (f" ({b.note})" if b.note else "") for b in sb.beats if b not in kept]
+    if gone:
+        line += f"; not in this edit: {', '.join(gone)}"
+    return [line]
 
 
 def plan_notes(sb: Storyboard, sections: list[str], mode: str | None) -> list[str]:

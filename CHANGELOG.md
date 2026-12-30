@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.3.1 (2026-12-30)
+
+What 2.3.0 needed to read a taste the way it was meant, and footage on an external drive. Numbers are pull
+requests. After updating, run `roughcut skill install` once.
+
+- **A taste rule can be a range** (#79): `roughcut taste add "opening pace" --key pacing.opening_cuts_per_min
+  --range 25.5 30.5`. Inside the range is fine, outside is not. One number is still checked loosely, as before.
+  2.3.0 read a range as its middle.
+- **A taste rule can be for one way of editing** (#79): `--only voiceover` or `--only no-voiceover`. An edit made
+  the other way is not checked against that key at all, and `check` and report.md say so in one line.
+- **References without captions stay out of the talking target** (#79), and only out of that: read from the
+  sound, a video with music under it says 97 % talking. `style build` names the ones it left out.
+- **A measured reference does not need its video** (#79): after deleting `video.mp4`, the same `style add` only
+  fetches captions that were refused the first time, and reads the talking again from them and the kept sound.
+- **Footage on an external drive** (#80): when the drive is not connected, every command says so in one
+  sentence (`the drive “T7” is not connected: 212 of this project's 212 clips are on it … Connect it and run this
+  again`) where 2.3.0 printed a "file is missing" line per item or said the project had no b-roll. `status`
+  still counts what was analysed and says `next: connect the drive`. Nothing is copied and no path is changed.
+  The guide has a section on it.
+- report.md no longer says Resolve will pillarbox an upright clip that was given blurred sides (#80).
+
 ## 2.3.0 (2026-12-30)
 
 Two ways to edit a project, with your voiceover or without, from one first pass over the footage. Numbers are

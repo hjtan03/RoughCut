@@ -57,7 +57,8 @@ lists what it assumed at the top of `report.md` so one sentence from you can cha
 
 The storyboard is kept in `projects/tokyo/storyboard.json`: the story, the one question the video
 answers, and the beats in order, each with what carries it (talking on camera, voiceover, text or
-music). `roughcut storyboard tokyo` prints it as a short list.
+music). `roughcut storyboard tokyo` prints it as a short list, and
+`roughcut storyboard tokyo --brief` prints it the way Claude shows it to you: no clip ids, no times.
 
 A project is edited in one of two modes, with your voiceover or without, and you can change your mind:
 

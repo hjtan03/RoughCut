@@ -40,7 +40,7 @@ in Resolve and the report). Optional:
 | `punch` | `"auto"` | `"auto"`: jump cuts inside talking alternate 100% / punch scale (taste `punch.scale`, default 1.12). A number (1.0–2.0) scales the whole item. `"none"`: never. |
 | `volume_db` | unchanged | a dB change, or `"mute"` (copyrighted music in the room, wind). Clips with talking are already levelled to the dialogue target automatically; a dB change here is added on top of that. |
 | `review` | | becomes a REVIEW note in report.md, with its timecode: anything you're unsure about. |
-| `section` | | free label. `"teaser"` / `"intro"` / `"preview"` sections may repeat footage used later. |
+| `section` | | free label. `"teaser"` / `"hook"` / `"intro"` / `"preview"` sections may repeat footage used later. |
 | `allow_repeat` | false | allow reusing footage outside a teaser. |
 | `snap` | true | snap in/out to the quietest nearby frame, never inside a word. `false` = exact times. |
 | `vo` | | the voiceover line this picture plays under: a number of `script.md`, or a list (`[3, 4]`). See **voiceover** below. |

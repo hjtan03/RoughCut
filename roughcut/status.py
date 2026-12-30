@@ -188,8 +188,8 @@ def lines(proj: Project) -> list[str]:
 
 
 def _first_pass(proj: Project) -> tuple[list[str], str]:
-    """The storyboard and the mode: (lines, what to do first). Nothing for a project that has neither:
-    one edited before there were two ways to edit, or by hand."""
+    """The storyboard and the mode: (lines, what to do first). Nothing for a project that has neither
+    but already has a plan or a build: one edited before there were two ways to edit, or by hand."""
     name = proj.name
     how = mode.read(proj)
     try:
@@ -197,12 +197,15 @@ def _first_pass(proj: Project) -> tuple[list[str], str]:
     except storyboard.StoryboardError as e:
         lines = [f"storyboard.json: {len(e.errors)} problem(s)", *_some([f"  {x}" for x in e.errors])]
         return lines, f"fix storyboard.json, then: roughcut storyboard {name}"
-    if sb is None and how is None:
-        return [], ""
+    started = proj.plan_file.is_file() or _last_build(proj) is not None
+    if sb is None and how is None and started:
+        return [], ""  # edited before there were two ways to edit, or by hand: nothing to ask for
     out, todo = [], ""
     if sb is None:
         out.append("storyboard.json: none yet")
         todo = f"write storyboard.json (the story, the question, the beats), then: roughcut storyboard {name}"
+        if how is None:  # nothing at all yet: the first pass is the way in, the draft is the shortcut
+            return out, f"{todo}   (or, for a quick cut with no story: roughcut draft {name})"
     else:
         out.append(f"storyboard.json: {len(sb.beats)} beat{'s' if len(sb.beats) != 1 else ''} · {sb.question}")
     if how is None:

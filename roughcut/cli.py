@@ -337,7 +337,8 @@ def status(name: str) -> None:
 
 @main.command("storyboard")
 @click.argument("name")
-def storyboard_cmd(name: str) -> None:
+@click.option("--brief", is_flag=True, help="The list to show the user: no clip ids, no times.")
+def storyboard_cmd(name: str, brief: bool) -> None:
     """Check storyboard.json (the first pass: the story, the one question, the beats) and print it as
     a short list to approve."""
     from . import mode as mode_mod
@@ -351,8 +352,10 @@ def storyboard_cmd(name: str) -> None:
             "one question the video answers, and the beats."
         )
     mode = mode_mod.read(proj)
-    for line in sb_mod.lines(sb, proj, mode):
+    for line in sb_mod.brief(sb, mode) if brief else sb_mod.lines(sb, proj, mode):
         click.echo(line)
+    if brief:
+        return
     if mode is None:
         click.echo(f"Next: roughcut mode {proj.name} voiceover   (or: no-voiceover)")
 
@@ -416,10 +419,18 @@ def pack(name: str, every: float, no_sheets: bool) -> None:
     from .pack import pack as do_pack
 
     proj = _proj(name, need_clips=True)
+    from . import storyboard as sb_mod
+    from .scenes import scenes_for
+
     p = do_pack(proj, every=every, sheets=not no_sheets)
     n = len(list((proj.analysis_dir / "sheets").glob("*.jpg")))
-    click.echo(f"wrote {p.relative_to(proj.workspace.root)} and {n} contact sheets")
-    click.echo(f"Next: read it, then name the scenes: roughcut scenes {name}")
+    made = f"and {n} contact sheets" if not no_sheets else "(the contact sheets are left as they were)"
+    click.echo(f"wrote {p.relative_to(proj.workspace.root)} {made}")
+    unnamed = sum(1 for s in scenes_for(proj) if not s.given_name)
+    if unnamed:
+        click.echo(f"Next: read it, then name the scenes: roughcut scenes {name}")
+    elif not sb_mod.path(proj).is_file() and not proj.plan_file.is_file():
+        click.echo(f"Next: the first pass. Write storyboard.json, then: roughcut storyboard {name}")
 
 
 @main.command()
@@ -662,7 +673,7 @@ def eval_cmd(name: str, labels: Path, accept: bool) -> None:
 @click.option("--count", type=click.IntRange(1, 50), default=10, show_default=True, help="How many of each.")
 def broll(name: str, count: int) -> None:
     """Rank every b-roll candidate by picture quality and make a sheet of the best and worst picks."""
-    from .broll import picks_sheet
+    from .broll import picks_sheet, too_dark
 
     proj = _proj(name)
     path, top, bottom = picks_sheet(proj, count)
@@ -671,6 +682,12 @@ def broll(name: str, count: int) -> None:
             click.echo(f"{title}:")
         for c in rows:
             click.echo(f"  {c.clip} {c.pick.start:7.1f}–{c.pick.end:<7.1f} {c.pick.text()}")
+    dark = too_dark(proj)
+    if dark:
+        click.echo(
+            f"not ranked: {dark} stretch{'es' if dark != 1 else ''} too dark to use "
+            '(listed as "dark shots" in footage.md)'
+        )
     click.echo(f"wrote {path.relative_to(proj.workspace.root)}")
 
 

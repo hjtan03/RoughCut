@@ -127,7 +127,7 @@ def test_it_prints_as_one_line_per_beat(proj):
     assert "length asked for: 6:00" in text
     assert "beats: 4 (2 voiceover, 1 talking on camera, 1 music, no talking); without voiceover: 3" in text
     hook = next(ln for ln in out if " hook " in ln)
-    assert "voiceover (without it: text on screen)" in hook and "C001 1–4, C002 (0:23" in hook
+    assert "voiceover (without it: text on screen)" in hook and "C001 1–4, C002 (whole clips: 0:23" in hook
     assert "no clips named" in next(ln for ln in out if " night " in ln)
     assert "assumptions:" in text and "  - Target length 6 minutes: nobody said." in text
 

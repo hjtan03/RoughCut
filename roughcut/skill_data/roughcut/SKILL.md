@@ -20,10 +20,11 @@ hear (music, tone of voice, exact facial expressions between frames).
 
 All commands run inside the user's workspace (the folder with `roughcut.toml`). If there is none,
 ask where their vlogs live and run `roughcut init <folder>`. Run `roughcut doctor` once per session:
-`!!` lines must be fixed before editing; `--` lines are optional (missing label fonts mean labels are
-drawn in a fallback font: tell the user, because the look will differ). If the skill's own line says it
-is not the skill of this roughcut version, these instructions are out of date: tell the user, run
-`roughcut skill install`, and read them again.
+`!!` lines must be fixed before editing; `--` lines are optional: mention them in your next message to
+the user and do not stop for them (missing label fonts mean labels are drawn in a fallback font, so the
+look will differ). If the skill's own line says the skill in `~/.claude/skills/roughcut` is not the one
+of this roughcut version, and that folder is where you are reading this from, these instructions are
+out of date: tell the user, run `roughcut skill install`, and read them again.
 
 Coming back to a project, or unsure what is done: `roughcut status <name>` says which clips are
 analysed or skipped, which mode the project is in and what stage it has reached (first pass, waiting
@@ -46,10 +47,14 @@ anything else.
 3. **Read everything.** Read `projects/<name>/analysis/footage.md` in full: the Scenes table, the
    Separate audio table if there is one, then every clip. A big project's footage.md is long (about
    14 lines a clip): read it in pages, index table first, then scene by scene. Do not skip clips;
-   near-identical retakes are exactly what you are looking for. Open the contact sheets for every clip
-   that has little speech (b-roll is judged by eye) and skim the rest. With more than a few b-roll
-   clips, run `roughcut broll <name>` and open `analysis/broll_picks.jpg`. Name every scene you can
+   near-identical retakes are exactly what you are looking for. Then look at every clip: open each
+   `analysis/overview_NN.jpg` (three frames a clip, 20 clips a page), and a clip's own sheets in
+   `analysis/sheets/` when three frames are not enough: a long clip, or one you will cut inside. B-roll
+   is judged by eye. With more than a few b-roll clips, run `roughcut broll <name>` and open
+   `analysis/broll_picks.jpg`. Name every scene you can
    (`roughcut scenes <name> --name N "place"`), from signs and what is said, never from coordinates.
+   A scene that is a whole day with several places gets the day and its main place ("Day 2: fish
+   market"); give each place its own label in the plan.
    Do this before drafting: the draft writes the scene names into its labels. A scene you cannot name
    stays `Scene N`; that is fine as long as no label with that text ships. footage.md shows the new
    names after the next `roughcut pack <name> --no-sheets`; draft and build read them directly.
@@ -59,13 +64,19 @@ anything else.
    `projects/<name>/storyboard.json` and run `roughcut storyboard <name>`, which checks it and prints
    a short list. The file, the rules and both modes are in
    [references/two-ways-to-edit.md](references/two-ways-to-edit.md): read it before your first
-   storyboard of a session. Count what is usable first: when it is shorter than the length asked for,
-   say so and offer the honest length. Don't fill the gap with repeats or with b-roll nobody asked for.
-5. **Show it, and ask which mode.** Show the printed list (never the JSON; long prose storyboards
-   don't get read). If the user has not said, ask: with your voiceover, or without? In the same
+   storyboard of a session. Count what is usable first: the second and third lines of footage.md give
+   the speech and the b-roll there is (dark stretches are counted apart). When that is shorter than
+   the length asked for, say so and offer the honest length; when no length was asked for, the
+   speech you would keep plus a few seconds of picture per beat is the honest default. Don't fill the
+   gap with repeats or with b-roll nobody asked for. The clock orders the clips; the words order the
+   story: when they disagree, follow what is said and note it in `assumptions`.
+5. **Show it, and ask which mode.** Show what `roughcut storyboard <name> --brief` prints (the story,
+   the question, one line a beat, no clip ids; never the JSON, and long prose storyboards don't get
+   read). If the user has not said, ask: with your voiceover, or without? In the same
    message ask only what would change the storyboard and that you cannot know: the target length,
    anything to leave out (private moments, strangers' faces, copyrighted music in the room), name
-   spellings, music they own. Default anything unanswered and write each default into `assumptions`.
+   spellings, music they own. Default anything unanswered and write each default into `assumptions`;
+   move what they answer from `assumptions` to `confirmed`.
    Then `roughcut mode <name> voiceover` or `roughcut mode <name> no-voiceover`.
    - "no voiceover" picks the second mode. **"I'm feeling lazy" picks it and means no questions at
      all**: take every default, list them in `assumptions`, and run to the end.
@@ -151,7 +162,9 @@ reference, never copy one creator's graphics, wording or music.
 ## Hard rules
 
 - Only write facts the footage supports. Labels and captions come from what is said or shown; a
-  word marked `word?` in footage.md is uncertain: ask or leave it out. Never invent prices, places, names.
+  word marked `word?` in footage.md is uncertain: ask or leave it out. An unmarked word can be wrong
+  too: a foreign word, a name, or one that makes no sense where it stands is treated the same. Never
+  invent prices, places, names.
 - A voiceover script is the user speaking: never put an event, a feeling or a fact in their mouth
   that they did not give you. What you do not know is a `[BLANK: …]`. `script.md` is theirs to
   change, and their wording wins over yours.

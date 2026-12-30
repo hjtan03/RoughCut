@@ -60,7 +60,7 @@ A build runs in this order:
 | `scenes` | groups clips by time and place |
 | `words` | word times, and the plan item for a phrase |
 | **Editor's side** | |
-| `pack` | `footage.md` and contact sheets |
+| `pack` | `footage.md`, contact sheets and the overview pages |
 | `storyboard` | `storyboard.json`: the story, the question and the beats, checked and printed |
 | `mode` | with a voiceover or without: which plan is `plan.json`, and where the other one waits |
 | `recording` | the user's voiceover recordings: transcribed once, each script line found in them, the last complete take chosen, `takes.json` |

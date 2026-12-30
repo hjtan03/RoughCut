@@ -35,6 +35,7 @@ Write `projects/<name>/storyboard.json`:
   "question": "Can you eat well without booking anything?",
   "target_length": 720,
   "assumptions": ["Target length 12 minutes: nobody said."],
+  "confirmed": ["No music: you said so."],
   "moments": [{"clip": "C014", "in": 83.4, "out": 86.1, "note": "the best tofu ever"}],
   "beats": [
     {"id": "hook", "for": "why this trip, and the question",
@@ -55,14 +56,25 @@ Write `projects/<name>/storyboard.json`:
   with someone explaining it. Decide this now, while the footage is in your head: it is what lets the
   user change mode later without you reading everything again.
 - `id` is short and plain (`hook`, `leg-2`). Plan items name their beat in `section`, script headings
-  use it, and `check` says which beats have no item.
-- `clips`: a clip id, or `{"clip", "in", "out"}` in source seconds.
+  use it, and `check` says which beats have no item. An opening that flashes moments shown again later
+  is called `teaser`, `hook`, `intro` or `preview`: only those sections may repeat footage.
+- `clips`: a clip id, or `{"clip", "in", "out"}` in source seconds. A clip named whole is footage to
+  choose from, not the beat's length; the printed list says so.
 - `assumptions`: every decision you took without asking. They are printed in report.md.
+- `confirmed`: what the user answered. When they answer a question, move the line here from
+  `assumptions`; report.md prints it under "What you told me".
 - `target_length` in seconds.
 
-`roughcut storyboard <name>` checks the file and prints it as a short list. Show the user that list,
+`roughcut storyboard <name>` checks the file and prints it as a short list with its clips, for you.
+`roughcut storyboard <name> --brief` prints it for the user: no clip ids, no times. Show them that,
 not the JSON, and ask which mode if they have not said. Change the storyboard on their answer; it is
 the cheapest moment to change the story.
+
+You write the first pass before you know the mode, so mark `voiceover` on every beat a voice *could*
+carry: a stretch of pictures with nobody talking that needs explaining. `without_voiceover` already
+says what it becomes in the other mode. If the user then picks voiceover and few beats have that
+carrier, go through the storyboard once more: every stretch of pictures with nobody talking is a
+candidate. Keep on-camera talking wherever it is the moment itself; a voiceover does not replace it.
 
 ## Voiceover mode
 
@@ -72,7 +84,8 @@ break it up.
 **1. Ask first, at most 8 short questions**, in one message, numbered. Only about what the footage
 cannot show: what went wrong, what they were thinking, what things cost, what was funny, what happened
 between clips, how it ended. A question the footage answers is a wasted question. If the user is away,
-skip the questions and leave blanks.
+skip the questions and leave blanks. Ask about the scratch voice (step 3) in this same message, so
+the first build does not need a second stop.
 
 **2. Write `projects/<name>/script.md`.** One numbered line per sentence or two; a `## <beat id>`
 heading per beat; only beats whose carrier is `voiceover` get lines.

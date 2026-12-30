@@ -50,8 +50,13 @@ Lines under the header:
   slightly different speeds. Both matter only once the mic is in the timeline.
 - `sheets: …`: the contact sheets to open (`C001_01.jpg`, `_02` … for long clips). One frame every
   few seconds, each stamped with clip and source time. The grey quote under a frame is what is said
-  within about a second of it; blue `shot 12.4–30.0s` marks the first frame of a new shot.
+  within about a second of it; blue `shot 12.4–30.0s` marks the first frame shown of each shot.
+  `analysis/overview_01.jpg` … show every clip on a few pages: three frames each (start, middle,
+  end), with its length and first words, `dark` when the whole clip is too dark. Look at those first.
 - `dark shots: 12.0–15.5`: too dark to use unless the moment matters (brightness under 22 of 255).
+  `roughcut broll` leaves them out of its ranking and says how many. If you use one, `check` warns
+  and names it; if you leave out one that carries the story, name it to the user: it may be
+  recoverable in grading.
 - `b-roll 41.2–58.0: best 46.1–49.6 · sharp 71 · steady 64 · exposure 90 · smooth 80 · score 72`: a
   stretch nobody talks over, and the best-looking 1–3.5 s inside it. All scores are 0–100, higher is
   better: `sharp` in focus, `steady` no shake, `exposure` nothing blown out or crushed, `smooth` even

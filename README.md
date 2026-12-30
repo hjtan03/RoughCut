@@ -100,8 +100,8 @@ and drops: [docs/resolve-compatibility.md](docs/resolve-compatibility.md).
 | `roughcut skill install` | make the skill available to Claude Code |
 | `roughcut new <project> <folders…>` | create a project (clips ordered by capture time across cameras); run again to add footage |
 | `roughcut ingest <project>` | transcribe + analyse every clip (cached per file) |
-| `roughcut pack <project>` | `analysis/footage.md` + contact sheets |
-| `roughcut storyboard <project>` | check `storyboard.json` (the first pass: story, the one question, beats) and print it as a short list |
+| `roughcut pack <project>` | `analysis/footage.md` + contact sheets, and overview pages of every clip |
+| `roughcut storyboard <project>` | check `storyboard.json` (the first pass: story, the one question, beats) and print it as a short list (`--brief`: the list to show you, without clip ids) |
 | `roughcut mode <project> [voiceover\|no-voiceover]` | show or choose how the project is edited; each mode keeps its own plan |
 | `roughcut voiceover show\|page\|match <project>` | the lines of `script.md` with the time kept for each; write `recording-page.html` (pictures, numbered lines, target seconds, tone, and a script-only view); match the recordings in `voiceover/` to the lines (last complete take of each; lists missing, uncertain and reworded lines) |
 | `roughcut draft <project>` | heuristic plan: all talking (retakes dropped), b-roll from the best-scoring window, a section and place label per scene |

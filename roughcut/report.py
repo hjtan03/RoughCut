@@ -174,6 +174,8 @@ def first_pass_lines(project) -> list[str]:
     if how is not None:
         told = "with your voiceover" if how == "voiceover" else "without a voiceover"
         out += [f"Edited {told} (`roughcut mode {project.name}` changes that; each mode keeps its own plan).", ""]
+    if sb is not None and sb.confirmed:
+        out += ["## What you told me", ""] + [f"- {a}" for a in sb.confirmed] + [""]
     if sb is not None and sb.assumptions:
         out += ["## Assumptions", "", "Decided without asking. Say which to change.", ""]
         out += [f"- {a}" for a in sb.assumptions] + [""]

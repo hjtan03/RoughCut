@@ -142,9 +142,17 @@ def said(proj, monkeypatch) -> list[str]:
     return status.lines(proj)
 
 
-def test_status_of_a_project_with_neither_says_nothing_new(proj, monkeypatch):
+def test_status_of_a_project_edited_the_old_way_says_nothing_new(proj, monkeypatch):
+    """A plan and no storyboard: made by `draft` or by hand. It is not asked for a first pass."""
+    proj.plan_file.write_text(json.dumps(PLAIN))
     out = "\n".join(said(proj, monkeypatch))
     assert "mode" not in out and "storyboard" not in out and "stage" not in out
+
+
+def test_status_of_a_new_project_points_at_the_first_pass(proj, monkeypatch):
+    out = said(proj, monkeypatch)
+    assert "storyboard.json: none yet" in out and "stage: first pass" in out
+    assert "mode: not chosen" not in out  # one thing at a time: the storyboard comes first
 
 
 def test_status_walks_through_the_first_pass(proj, monkeypatch):

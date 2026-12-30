@@ -219,3 +219,25 @@ def test_a_small_ingest_says_nothing_and_is_never_stopped(tmp_path, monkeypatch)
 
 def test_free_space_is_read_from_the_disk_that_will_hold_the_cache(tmp_path):
     assert cacheinfo.free_bytes(tmp_path / "not" / "there" / "yet") == shutil.disk_usage(tmp_path).free
+
+
+def test_footage_that_is_away_is_not_counted_and_its_own_message_comes_first(tmp_path, monkeypatch):
+    """With the drive disconnected there is nothing to write: no estimate, no stop for disk space,
+    and the sentence about the footage is what the user reads."""
+    footage = tmp_path / "footage"
+    footage.mkdir()
+    _clip(footage / "a.mp4")
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    assert _run(ws, "init", ".").exit_code == 0
+    assert _run(ws, "new", "p", str(footage)).exit_code == 0
+    pj = ws / "projects" / "p" / "project.json"
+    data = json.loads(pj.read_text())
+    data["sources"][0]["info"]["duration"] = 9 * HOUR
+    pj.write_text(json.dumps(data))
+    footage.rename(tmp_path / "moved")
+    _free(monkeypatch, 5)
+    assert cacheinfo.ingest_size(_project(ws)).total == 0
+    res = _run(ws, "ingest", "p")
+    assert "this ingest writes" not in res.output and "kept free" not in res.output
+    assert "footage" in res.output and "is not there" in res.output

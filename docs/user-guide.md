@@ -47,6 +47,20 @@ roughcut pack tokyo
 You can stop `ingest` with Ctrl-C and start it again; finished clips are kept. At the end it lists clips
 it **skipped** and why. The usual one is a file cut off when the battery died.
 
+Before a big ingest, one that writes 1 GB or more, RoughCut says how much it is about to write and what
+that leaves free:
+
+```
+this ingest writes about 3.5 GB to the workspace's disk: 540p working copies of 240 clips (3.2 GB) and
+sound for analysis (338 MB). Free now: 31.5 GB; after: about 28.0 GB.
+```
+
+If that would leave less than 10 GB free, it stops before anything is written and says how to go on:
+free some space, add `--no-proxy` (no working copies), or add `--low-disk` (go ahead anyway). The size of
+the working copies is an estimate, because they are encoded to a quality and not to a size: on the high
+side at first, and from your own working copies once the workspace holds ten minutes of them. The 10 GB
+is `min_free_gb` in `roughcut.toml`; 0 turns the stop off.
+
 ### Footage on an external drive
 
 Leave it there. Point RoughCut at the folder on the drive, and it reads the files where they are:
@@ -230,6 +244,7 @@ next build quick. Your footage is never part of a clean-up.
 | `No roughcut.toml found` | you are outside the workspace: `cd ~/Vlogs` |
 | `skipped C007 …` | the file cannot be read. Try playing it; copy it from the card again |
 | `was replaced on disk after it was analysed` | `roughcut ingest <project>` |
+| `That would leave about … free, less than the 10 GB kept free` | free some space (`roughcut clean --cache` shows what the cache holds) and run `ingest` again; or `--no-proxy`; or `--low-disk` |
 | `the drive “T7” is not connected` | connect the drive the footage is on and run the command again. Nothing was changed |
 | *Media Offline* in Resolve | the footage was moved after the build, or its drive is not connected. Connect it, move it back, or relink by folder |
 | labels in the wrong font | `roughcut doctor` lists the missing fonts; they are free |

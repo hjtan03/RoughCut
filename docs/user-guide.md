@@ -45,12 +45,15 @@ it **skipped** and why. The usual one is a file cut off when the battery died.
 `roughcut scenes tokyo` shows how the clips were grouped by time and place. Claude names the scenes from
 signs and what people say. Tell it the ones it cannot know: *"scene 4 is teamLab"*.
 
-## 3. Answer Claude's questions
+## 3. The storyboard, and how you want it edited
 
-Before cutting, Claude asks: how long, who is in it and how their names are spelled, what the story is,
-moments that must stay, anything private that must go, captions or not, and which music you own. Short
-answers are fine. Then it shows a storyboard, one line per section. This is the cheapest moment to change
-your mind.
+Claude goes through all the footage first and shows a storyboard: the story in a sentence, the one
+question the video answers, and one line per beat. This is the cheapest moment to change your mind.
+With it come a few questions it cannot answer itself: with your voiceover or without, how long, anything
+private that must go, name spellings, which music you own. Short answers are fine.
+
+Say **"I'm feeling lazy"** and it asks nothing: it edits without a voiceover, takes every default, and
+lists what it assumed at the top of `report.md` so one sentence from you can change it.
 
 The storyboard is kept in `projects/tokyo/storyboard.json`: the story, the one question the video
 answers, and the beats in order, each with what carries it (talking on camera, voiceover, text or

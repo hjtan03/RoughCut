@@ -60,8 +60,24 @@ cd ~/Vlogs && claude
 
 > Edit my Taipei trip, the footage is in ~/Movies/Taipei 2026. About 15 minutes.
 
-Claude runs `ingest`, reads everything, asks its questions, shows a storyboard, writes the plan, builds,
-checks its own cuts on contact sheets, and tells you where the timeline is. Then:
+Claude runs `ingest`, reads everything, shows a storyboard (the story, the one question the video
+answers, the beats), asks whether you want to narrate it, writes the plan, builds, checks its own cuts on
+contact sheets, and tells you where the timeline is.
+
+There are two ways to edit, chosen per project, and you can switch later:
+
+> Edit my Tokyo trip with voiceover
+
+Claude asks a few questions about what the footage cannot show, writes a numbered script, builds a
+first pass timed to it, and gives you a page to record from. Drop your recording into
+`projects/tokyo/voiceover/` and say so: the pictures are re-timed to how you read.
+
+> Edit my Tokyo trip, no voiceover &nbsp;&nbsp;·&nbsp;&nbsp; I'm feeling lazy, just edit my Tokyo trip
+
+A different edit that tells the story with what you said on camera, short text cards, labels and
+music. "I'm feeling lazy" means no questions at all: the assumptions are listed in the report.
+
+Then, either way:
 
 > 3:12 is too long, and bring back the bit where Sam drops the boba
 

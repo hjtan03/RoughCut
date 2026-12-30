@@ -104,6 +104,18 @@ PRESETS: dict[str, dict] = {
         "case": "lower",
         "animation": "type",
     },
+    # a text card: a sentence in the middle of a black beat, as typed
+    "card": {
+        "font": "Jost",
+        "size": 0.058,
+        "color": "#FFFFFF",
+        "pos": "center",
+        "align": "center",
+        "shadow": 0.0,
+        "max_width": 0.7,
+        "animation": "fade",
+        "fade": 0.3,
+    },
     # big reaction text in the middle of the frame
     "reaction": {
         "font": "Playfair Display Italic",
@@ -137,6 +149,7 @@ DEFAULTS = {
     "fade": 0.2,
     "x": None,
     "y": None,
+    "max_width": None,
 }
 
 POSITIONS = {"center", "top", "bottom", "left", "right", "top-left", "top-right", "bottom-left", "bottom-right"}
@@ -155,6 +168,7 @@ _NUMBERS: dict[str, tuple[float, float]] = {
     "fade": (0, 5),
     "x": (-1, 2),
     "y": (-1, 2),
+    "max_width": (0.05, 1),
 }
 _WORDS: dict[str, tuple[str, ...]] = {
     "case": ("lower", "upper", "title", "none"),
@@ -162,7 +176,7 @@ _WORDS: dict[str, tuple[str, ...]] = {
     "animation": ("none", "fade", "type", "pop"),
     "pos": tuple(sorted(POSITIONS)),
 }
-_OPTIONAL = {"font", "variation", "bg", "case", "x", "y", "lines"}  # may be null
+_OPTIONAL = {"font", "variation", "bg", "case", "x", "y", "max_width", "lines"}  # may be null
 # What one line of a label may change (style key `lines`, a list: first entry for the first line…).
 _LINE_KEYS = {"scale", "font", "variation", "color", "case"}
 
@@ -292,14 +306,43 @@ def _emoji_image(seq: str, height: int) -> Image.Image | None:
     return img.resize((max(1, int(img.width * scale)), height), Image.Resampling.LANCZOS)
 
 
+def wrap(text: str, font: ImageFont.FreeTypeFont | ImageFont.ImageFont, limit: float) -> str:
+    """`text` with line breaks put in place of spaces so that no line is wider than `limit` pixels.
+    Line breaks already there are kept, and the text keeps its length: only spaces change."""
+    out = []
+    for line in text.split("\n"):
+        words, cur = line.split(" "), ""
+        rows = []
+        for w in words:
+            trial = f"{cur} {w}" if cur else w
+            if cur and font.getlength(trial) > limit:
+                rows.append(cur)
+                cur = w
+            else:
+                cur = trial
+        rows.append(cur)
+        out.append("\n".join(rows))
+    return "\n".join(out)
+
+
 def render_text(text: str, st: dict, width: int, height: int, chars: int | None = None) -> Image.Image:
     """Full-frame RGBA image with the label drawn. `chars` limits visible characters (typewriter).
 
     Each line may have its own size, font, colour and case (style `lines`). A character the line's
     font cannot write is drawn in one that can, at the same size, on the same baseline."""
-    raw_lines = text.split("\n")
-    styles = [_line_style(st, i) for i in range(len(raw_lines))]
-    cased = [_apply_case(line, ls["case"]) for line, ls in zip(raw_lines, styles)]
+    # A line too wide for `max_width` is wrapped in its own font, and its rows keep its look.
+    cased: list[str] = []
+    styles: list[dict] = []
+    for i, line in enumerate(text.split("\n")):
+        ls = _line_style(st, i)
+        line = _apply_case(line, ls["case"])
+        if st["max_width"]:
+            line = wrap(
+                line, load_font(ls["font"], max(8, int(ls["size"] * height)), ls["variation"]), st["max_width"] * width
+            )
+        for row in line.split("\n"):
+            cased.append(row)
+            styles.append(ls)
     if chars is not None:  # typed on: the first `chars` characters, counting line breaks
         left, cut = chars, []
         for line in cased:
@@ -552,7 +595,7 @@ def render_all(tl, out_dir: Path, taste_styles: dict | None = None) -> list[str]
         try:
             ov.file = render_label(ov.text, ov.style, out_dir, tl.rate, tl.width, tl.height, ov.tl_dur, taste_styles)
         except (ValueError, RuntimeError, subprocess.SubprocessError) as e:
-            errors.append(f'labels[{ov.number}] "{ov.text}": {e}')
+            errors.append(f'{ov.name} "{ov.text}": {e}')
     return errors
 
 

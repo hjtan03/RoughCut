@@ -28,6 +28,7 @@ Blackmagic's forum could not be read directly, so its threads are not used as ev
 | labels on lane 1 and up | tracks V2 and up, right frames | reliable [R1, R2, R4] | none over a clip, low over black (E5) |
 | label transparency (ProRes 4444) | on by default | official [M21 p.486], one report [R3] | low: edges (E6) |
 | music on lane -1 | its own audio track; the number may differ | reliable [R1, R8] | none |
+| voiceover on lane -2 | its own audio track, below music; written the same way as music (audio-only clip, starts at 0, no timecode) | by the same sources as music; not yet imported by us | low: which track number it gets |
 | **markers (REVIEW notes)** | **dropped** | reliable, strong | **high: no note reaches the timeline** (E9) |
 | timeline start at 0 | shown as 00:00:00:00 or 01:00:00:00; sources disagree | unknown | medium (E2) |
 | captions as a separate .srt | works, but dropping it puts the *first caption* where you drop it | official [M21 p.1271] | high if dropped at the start |

@@ -29,6 +29,7 @@ from . import shots as shots_mod
 from . import transcribe as tr
 from .config import Settings
 from .project import Project, Source
+from .runlog import FILE_ONLY
 from .shots import Shot
 
 log = logging.getLogger("roughcut")
@@ -285,7 +286,7 @@ def stage_transcript(
 def _refit(src: Source, transcript: tr.Transcript, feat: audio_mod.AudioFeatures) -> None:
     for w, start, end in tr.refit_words(transcript, feat):
         log.info(
-            '  %s: "%s" %.2f–%.2f s held %.1f s of silence; now %.2f–%.2f s',
+            '  %s: "%s" %.2f–%.2f s held %.1f s of silence; now %.2f–%.2f s',  # nothing to act on
             src.id,
             w.text,
             start,
@@ -293,6 +294,7 @@ def _refit(src: Source, transcript: tr.Transcript, feat: audio_mod.AudioFeatures
             (end - start) - (w.end - w.start),
             w.start,
             w.end,
+            extra=FILE_ONLY,  # the log file keeps them; `ingest --verbose` shows them
         )
 
 

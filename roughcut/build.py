@@ -28,9 +28,10 @@ from .analyze import HUM_WORD_OVERLAP, Analysis, analysis_error, load_analysis, 
 from .audio import AudioFeatures
 from .config import Settings
 from .media import MediaInfo, probe
-from .plan import Anchor, BlackItem, ClipItem, Plan
+from .plan import CARD_MAX_WORDS, Anchor, BlackItem, CardItem, ClipItem, Plan
 from .project import Project, Source
 from .transcribe import Word, join_words, normalize
+from .voiceover import VoiceLine, fit, spread_words
 
 log = logging.getLogger("roughcut")
 
@@ -44,6 +45,13 @@ FILLER_MIN_VOICED = 0.12
 # per letter: more sound than its letters account for.
 STRETCHED_MIN_S = 0.6
 STRETCHED_FACTOR = 2.5
+
+
+# A voiceover line shown as text sits over its pictures, where plain white text can vanish.
+VOICE_CARD = {"preset": "card", "bg": "#000000B3"}
+
+# Sections that may show footage used again later: an opening promises what is coming.
+OPENINGS = ("teaser", "hook", "cold open", "intro", "preview")
 
 
 @dataclass
@@ -63,6 +71,9 @@ class Piece:
     tl_start: int = 0  # timeline frames
     tl_dur: int = 0
     src_in_f: int = 0  # source frames from file start (not including timecode)
+    vo: tuple[int, ...] = ()  # the voiceover lines this picture plays under
+    under_voice: bool = False  # a line is spoken over it: its own sound is lowered, its words are not the talking
+    want_frames: int | None = None  # the exact length a voiceover line needs it to have
 
     @property
     def is_talk(self) -> bool:
@@ -77,6 +88,9 @@ class Black:
     section: str = ""
     tl_start: int = 0
     tl_dur: int = 0
+    card: str = ""  # the text of a text card; "" = a plain black beat
+    short_for: int = 0  # the voiceover line whose picture ran out here; 0 = a beat the plan asked for
+    want_frames: int | None = None
 
 
 Element = Piece | Black
@@ -91,6 +105,12 @@ class OverlayCue:
     tl_dur: int
     chapter: bool = False
     file: Path | None = None
+    card: int = 0  # the item number of the text card this is; 0 = a label of the plan
+
+    @property
+    def name(self) -> str:
+        """What messages call it."""
+        return f"the card of item {self.card}" if self.card else f"labels[{self.number}]"
 
 
 @dataclass
@@ -109,6 +129,42 @@ class MusicCue:
     tl_dur: int
     file_in: float
     gain_db: float
+
+
+@dataclass
+class VoiceCue:
+    """One voiceover line on the timeline."""
+
+    line: int
+    text: str
+    tl_start: int
+    tl_dur: int
+    state: str = "reserved"  # reserved (no recording yet: the time is kept free) | recorded
+    items: list[int] = field(default_factory=list)  # the plan items whose pictures are under it
+    short: int = 0  # frames of the line that have no picture under them
+    tone: str = ""
+    beat: str = ""
+    file: Path | None = None  # the user's recording; never the scratch voice
+    info: MediaInfo | None = None  # that file, as probed
+    file_in: float = 0.0
+    gain_db: float = 0.0
+    match: str = ""  # ok | changed | uncertain
+    heard: str = ""  # what the take says
+    words: list[tuple[float, float, str]] = field(default_factory=list)  # (start, end, word) from the line's start
+    scratch: Path | None = None  # a synthetic reading for the preview only
+
+
+@dataclass
+class _Block:
+    """The pictures under one or more lines, sized together."""
+
+    vo: tuple[int, ...]
+    pieces: list[Piece] = field(default_factory=list)
+    lines: list[VoiceLine] = field(default_factory=list)
+    rel: dict[int, int] = field(default_factory=dict)  # line -> its first frame, from the group's start
+    frames: dict[int, int] = field(default_factory=dict)  # line -> its length
+    offset: int = 0  # where the block starts, from the group's start
+    need: int = 0
 
 
 @dataclass
@@ -173,6 +229,10 @@ class Timeline:
     overlays: list[OverlayCue] = field(default_factory=list)
     captions: list[CaptionCue] = field(default_factory=list)
     music: list[MusicCue] = field(default_factory=list)
+    voice: list[VoiceCue] = field(default_factory=list)
+    script: dict[int, VoiceLine] = field(default_factory=dict)  # every line of script.md, by number
+    voice_notes: list[str] = field(default_factory=list)  # what the voiceover changed in the edit
+    carry_over: str = ""  # set by a rebuild: changes made in Resolve to an earlier version are not in this one
     markers: list[MarkerCue] = field(default_factory=list)
     removed: list[Removed] = field(default_factory=list)
     filler_checks: list[FillerCheck] = field(default_factory=list)
@@ -222,6 +282,12 @@ class Builder:
         self._audio: dict[str, AudioFeatures] = {}
         self.fillers = {normalize(f) for f in self.s.fillers}
         self.label_styles: dict[str, Any] = {}
+        self.voice: dict[int, VoiceLine] | None = None  # the lines of script.md, when the plan has voiceover
+        self._voice_blocks: list[_Block] = []
+        self._voice_gone: set[int] = set()  # items whose pictures went with a skipped line
+        self._voice_short: list[tuple[str, float, str]] = []  # (clip, seconds missing, what to say about it)
+        self._voice_files: dict[Path, MediaInfo] = {}
+        self._overlay_n = len(plan.labels)  # cards are numbered after the plan's labels
 
     def analysis(self, src: Source) -> Analysis:
         if src.id not in self._analysis:
@@ -246,6 +312,9 @@ class Builder:
             if isinstance(it, BlackItem):
                 tl.elements.append(Black(item=it.number, seconds=it.dur, why=it.why, section=it.section))
                 continue
+            if isinstance(it, CardItem):
+                tl.elements.append(Black(item=it.number, seconds=it.dur, why=it.why, section=it.section, card=it.text))
+                continue
             try:
                 src = self.p.source(it.clip)
             except KeyError as e:
@@ -265,10 +334,15 @@ class Builder:
             raise BuildError(tl.errors)
         if not tl.elements:
             raise BuildError(["the plan produced an empty timeline"])
+        self._voice_layout(tl)
+        if tl.errors:
+            raise BuildError(tl.errors)
         self._assign_punch(tl)
         self._quantise(tl)
         self._check_repeats(tl)
         self._check_short(tl)
+        self._check_dark(tl)
+        self._voice_cues(tl)
         self._overlays(tl)
         self._markers(tl)
         self._captions(tl)
@@ -340,8 +414,10 @@ class Builder:
 
         speech_words = [w for w in a.words_in(tin, tout) if normalize(w.text) not in self.fillers]
         tighten = it.tighten if it.tighten is not None else bool(speech_words)
+        if it.vo:  # a picture under a voiceover line: its length is the line's, not its own words'
+            tighten = False
 
-        if it.snap:
+        if it.snap and not it.vo:
             tin, tout = self._snap_edges(it, src, a, feat, tin, tout)
 
         # Never cross a camera cut; trim slivers of the neighbouring shot.
@@ -365,6 +441,7 @@ class Builder:
                         section=it.section,
                         review=it.review if (k == 0 and j == 0) else "",
                         jump=j > 0,
+                        vo=it.vo,
                     )
                 )
         if not pieces:
@@ -711,6 +788,307 @@ class Builder:
             i -= 1
         return t - max_ext
 
+    # ------------------------------------------------------------------ voiceover
+    def _voice_layout(self, tl: Timeline) -> None:
+        """Size the pictures under each voiceover line to the time the line takes.
+
+        Only items marked `vo` change: talking on camera, music sequences and everything else keep
+        the length the plan gave them. A picture grows into the footage around it (its own camera
+        shot, or the item's `room`), never into footage used elsewhere; it is trimmed from its end.
+        When the footage runs out, a gap of the missing length is left and reported."""
+        items = {it.number: it for it in self.plan.items if isinstance(it, ClipItem)}
+        tl.script = self.voice or {}
+        if not any(it.vo for it in items.values()):
+            return
+        if self.voice is None:
+            tl.errors.append(
+                'items have "vo" (pictures under voiceover lines), but there is no script.md to take the lines from'
+            )
+            return
+        s, rate = self.s, float(tl.rate)
+
+        def frames(seconds: float) -> int:
+            return max(0, timebase.seconds_to_frames(seconds, tl.rate))
+
+        # A block is a run of pictures under the same lines; a group is blocks with nothing between them.
+        groups: list[list[_Block]] = []
+        last_vo: tuple[int, ...] = ()
+        for el in tl.elements:
+            if not isinstance(el, Piece) or not el.vo:
+                last_vo = ()
+                continue
+            if not last_vo:
+                groups.append([])
+            if el.vo != last_vo:
+                groups[-1].append(_Block(vo=el.vo))
+            groups[-1][-1].pieces.append(el)
+            last_vo = el.vo
+
+        placed: dict[int, _Block] = {}
+        for g in groups:
+            for b in g:
+                for n in b.vo:
+                    if n in placed:
+                        tl.errors.append(
+                            f"voiceover line {n} has pictures in two places (items "
+                            f"{_items_of(placed[n].pieces)} and {_items_of(b.pieces)}): a line is said once. "
+                            "Put its pictures next to each other"
+                        )
+                    placed[n] = b
+        missing = sorted(n for n in placed if n not in self.voice)
+        if missing:
+            many = len(missing) != 1
+            tl.warnings.append(
+                f"voiceover line{'s' if many else ''} {_numbers(missing)} {'are' if many else 'is'} not in "
+                f"script.md: the pictures planned for {'them' if many else 'it'} are left out"
+            )
+        tl.warnings += [ln.problem for ln in self.voice.values() if ln.problem]
+        unplaced = [n for n, ln in self.voice.items() if n not in placed and ln.use != "skip"]
+        if unplaced:
+            many = len(unplaced) != 1
+            tl.warnings.append(
+                f"script line{'s' if many else ''} {_numbers(unplaced)} {'have' if many else 'has'} no pictures "
+                f"in plan.json, so {'they are' if many else 'it is'} not in the edit: give items "
+                '"vo": <line>, or delete the line'
+            )
+        if tl.errors:
+            return
+
+        gone: list[Piece] = []
+        for g in groups:
+            for b in g:
+                b.lines = [self.voice[n] for n in b.vo if n in self.voice and self.voice[n].use != "skip"]
+                if not b.lines:
+                    gone += b.pieces
+                    skipped = [n for n in b.vo if n in self.voice]
+                    if skipped:
+                        many = len(skipped) != 1
+                        unread = all(self.voice[n].unrecorded for n in skipped)
+                        tl.voice_notes.append(
+                            f"line{'s' if many else ''} {_numbers(skipped)} "
+                            + (f"{'were' if many else 'was'} not recorded" if unread else "skipped")
+                            + f": item{'' if len({p.item for p in b.pieces}) == 1 else 's'} {_items_of(b.pieces)} "
+                            "left out, the gap is closed"
+                            + (
+                                f' (to keep the point as text: {{"line": {skipped[0]}, "use": "card", "card": "…"}} '
+                                'under "voiceover")'
+                                if unread
+                                else ""
+                            )
+                        )
+            blocks = [b for b in g if b.lines]
+            if not blocks:
+                continue
+            lead, tail = frames(s.voiceover_lead), frames(s.voiceover_tail)
+            pos, pause = lead, 0
+            bounds = [0]
+            for k, b in enumerate(blocks):
+                if k:  # the picture changes a moment before the next line starts
+                    bounds.append(pos - min(lead, pause))
+                for ln in b.lines:
+                    b.rel[ln.number] = pos
+                    b.frames[ln.number] = max(1, math.ceil(ln.seconds * rate - 1e-6))
+                    pause = frames(ln.gap if ln.gap is not None else s.voiceover_gap)
+                    pos += b.frames[ln.number] + pause
+            bounds.append(pos - pause + tail)
+            for k, b in enumerate(blocks):
+                b.offset, b.need = bounds[k], bounds[k + 1] - bounds[k]
+                gone += self._fit_block(tl, b, items)
+                self._voice_blocks.append(b)
+        if gone:
+            out = {id(p) for p in gone}
+            tl.elements = [e for e in tl.elements if id(e) not in out]
+            left = {e.item for e in tl.elements}
+            self._voice_gone = {p.item for p in gone} - left
+        for clip, seconds, text in self._voice_short:
+            spare = self._spare(tl, clip, seconds)
+            tl.warnings.append(
+                text + (f"Not used yet nearby: {', '.join(spare)}" if spare else "No unused b-roll was found nearby")
+            )
+
+    def _fit_block(self, tl: Timeline, b: _Block, items: dict[int, ClipItem]) -> list[Piece]:
+        """Give the block's pictures the lengths its lines need. Returns the pictures left out."""
+        s, rate = self.s, float(tl.rate)
+        planned = [max(1, round((p.src_out - p.src_in) * rate)) for p in b.pieces]
+        least = [min(c, max(1, timebase.seconds_to_frames(s.voiceover_min_shot, tl.rate))) for c in planned]
+        back, fwd = [], []
+        for p in b.pieces:
+            lo, hi = self._room(tl, p, items[p.item])
+            back.append(max(0, math.floor((p.src_in - lo) * rate + 1e-6)))
+            fwd.append(max(0, math.floor((hi - p.src_out) * rate + 1e-6)))
+        got, short = fit(planned, least, [x + y for x, y in zip(back, fwd)], b.need)
+        names = _numbers([ln.number for ln in b.lines])
+        gone, kept = [], []
+        for p, n, c, f in zip(b.pieces, got, planned, fwd):
+            if n == 0:
+                gone.append(p)
+                continue
+            change = n - c
+            ahead = min(change, f) if change > 0 else change
+            p.src_out += ahead / rate
+            p.src_in = max(0.0, p.src_in - (change - ahead) / rate)
+            p.want_frames = n
+            kept.append(p)
+        if gone:
+            one = len(b.lines) == 1
+            tl.voice_notes.append(
+                f"line{'' if one else 's'} {names} {'is' if one else 'are'} shorter than "
+                f"{'its' if one else 'their'} pictures: item{'' if len({p.item for p in gone}) == 1 else 's'} "
+                f"{_items_of(gone)} left out"
+            )
+        if len(kept) == 1 and got[0] < least[0]:
+            tl.warnings.append(
+                f"voiceover line{'' if len(b.lines) == 1 else 's'} {names}: the picture (item {kept[0].item}) is on screen for only "
+                f"{got[0] / rate:.1f} s, the length of the line"
+            )
+        b.pieces = kept
+        if any(ln.use == "voice" for ln in b.lines):
+            for p in kept:
+                p.under_voice = True
+                asked = items[p.item].volume_db
+                if asked is None or asked > MUTE_DB:  # a mute in the plan stays a mute
+                    p.volume_db = round((p.volume_db or 0.0) + s.voiceover_duck_db, 1)
+        if short:
+            last = kept[-1]
+            line = b.lines[-1].number
+            gap = Black(
+                item=last.item,
+                seconds=short / rate,
+                why=f"no picture for voiceover line {line}",
+                section=last.section,
+                short_for=line,
+                want_frames=short,
+            )
+            tl.elements.insert(tl.elements.index(last) + 1, gap)
+            one = len(kept) == 1
+            # The advice is finished once every line is fitted: only then is it known what is unused.
+            self._voice_short.append(
+                (
+                    last.clip,
+                    short / rate,
+                    f"voiceover line{'' if len(b.lines) == 1 else 's'} {names} "
+                    f"need{'s' if len(b.lines) == 1 else ''} {b.need / rate:.1f} s of picture and "
+                    f"item{'' if one else 's'} {_items_of(kept)} can give {sum(got) / rate:.1f} s (the footage "
+                    f"around {'it' if one else 'them'} is used up or ends): {short / rate:.1f} s is left as a gap. "
+                    f'Add an item with "vo": {line}, widen "room", or shorten the line. ',
+                )
+            )
+        return gone
+
+    def _spare(self, tl: Timeline, clip: str, need: float, count: int = 3) -> list[str]:
+        """Wordless footage the edit does not use, from the clips shot closest to `clip`: what could
+        fill a gap under a voiceover line."""
+        from .broll import free_spans
+
+        sources = self.p.sources
+        here = next((k for k, s in enumerate(sources) if s.id == clip), 0)
+        used: dict[str, list[tuple[float, float]]] = defaultdict(list)
+        for p in tl.pieces:
+            used[p.clip].append((p.src_in, p.src_out))
+        found: list[tuple[int, float, str]] = []
+        for k, src in sorted(enumerate(sources), key=lambda ks: abs(ks[0] - here)):
+            if abs(k - here) > 6 or len(found) >= 4 * count:
+                break
+            try:
+                a = self.analysis(src)
+            except (BuildError, OSError, ValueError, KeyError):
+                continue
+            for shot in a.shots:
+                for lo, hi in free_spans(shot.start, shot.end, a.words_in(shot.start, shot.end)):
+                    for u0, u1 in sorted(used[src.id]):  # what is left after the parts already in the edit
+                        if u0 < hi and lo < u1:
+                            if u0 - lo >= self.s.broll_min:
+                                found.append((abs(k - here), -(u0 - lo), f"{src.id} {lo:.1f}–{u0:.1f}"))
+                            lo = max(lo, u1)
+                    if hi - lo >= self.s.broll_min:
+                        found.append((abs(k - here), -(hi - lo), f"{src.id} {lo:.1f}–{hi:.1f}"))
+        # Nearest clip first; among those, a stretch long enough on its own before a longer search.
+        found.sort(key=lambda f: (f[0], -f[1] < need, f[1]))
+        return [text for _, _, text in found[:count]]
+
+    def _room(self, tl: Timeline, p: Piece, it: ClipItem) -> tuple[float, float]:
+        """The stretch of its clip a picture under a line may grow into: the item's `room`, or its
+        camera shot; never footage that another part of the edit shows."""
+        a = self.analysis(p.src)
+        if it.room is not None:
+            lo, hi = it.room
+        else:
+            shot = a.shot_at(p.src_in + 1e-3)
+            lo, hi = (shot.start, shot.end) if shot else (0.0, p.src.info.duration)
+        lo, hi = max(0.0, lo), min(p.src.info.duration, hi)
+        items = {x.number: x for x in self.plan.items if isinstance(x, ClipItem)}
+        for q in tl.pieces:
+            if q is p or q.clip != p.clip:
+                continue
+            other = items[q.item]
+            if other.allow_repeat or other.section.lower() in OPENINGS:
+                continue  # a teaser may show what comes later
+            if q.src_out <= p.src_in + 1e-3:
+                lo = max(lo, q.src_out)
+            elif q.src_in >= p.src_out - 1e-3:
+                hi = min(hi, q.src_in)
+        return min(lo, p.src_in), max(hi, p.src_out)
+
+    def _voice_info(self, file: Path) -> MediaInfo:
+        if file not in self._voice_files:
+            self._voice_files[file] = probe(file)
+        return self._voice_files[file]
+
+    def _voice_cues(self, tl: Timeline) -> None:
+        """Where each line sits on the finished timeline, and whether there is picture under all of it."""
+        for b in self._voice_blocks:
+            start = b.pieces[0].tl_start
+            covered = start + sum(p.tl_dur for p in b.pieces)
+            for ln in b.lines:
+                at = start + b.rel[ln.number] - b.offset
+                n = b.frames[ln.number]
+                if ln.use == "card":
+                    self._overlay_n += 1
+                    tl.overlays.append(
+                        OverlayCue(
+                            number=self._overlay_n,
+                            text=ln.card,
+                            style=dict(VOICE_CARD),  # over a picture, not on black: it needs a backing
+                            tl_start=at,
+                            tl_dur=n,
+                            card=b.pieces[0].item,
+                        )
+                    )
+                    continue
+                cue = VoiceCue(
+                    line=ln.number,
+                    text=ln.text,
+                    tl_start=at,
+                    tl_dur=n,
+                    state=ln.state,
+                    items=sorted({p.item for p in b.pieces}),
+                    short=max(0, at + n - max(at, covered)),
+                    tone=ln.tone,
+                    beat=ln.beat,
+                    file=ln.file,
+                    info=self._voice_info(ln.file) if ln.file else None,
+                    file_in=ln.file_in,
+                    gain_db=ln.gain_db,
+                    words=ln.words,
+                    match=ln.match,
+                    heard=ln.heard,
+                )
+                tl.voice.append(cue)
+                if ln.match == "uncertain":
+                    tl.markers.append(
+                        MarkerCue(at, f"VOICEOVER: is this line {ln.number}? Heard: “{ln.heard[:120]}”", "review")
+                    )
+                if cue.short:
+                    tl.markers.append(
+                        MarkerCue(
+                            max(at, covered),
+                            f"VOICEOVER: line {ln.number} has no picture for {tl.secs(cue.short):.1f} s",
+                            "warning",
+                        )
+                    )
+                if ln.blanks:
+                    tl.warnings.append(f"script line {ln.number} still has a blank to fill in: {', '.join(ln.blanks)}")
+
     # ------------------------------------------------------------------
     def _assign_punch(self, tl: Timeline) -> None:
         """Alternate 100% / punch-in across jump cuts in talking, so the jump reads as a camera change."""
@@ -766,25 +1144,52 @@ class Builder:
                 src_out_f = max(el.src_in_f + 1, src_out_f)
                 ideal = (src_out_f - el.src_in_f) / r * tl.rate
                 room = (last - el.src_in_f) / r * tl.rate  # what the file has left from the in point
-                el.tl_dur = max(1, min(round(ideal), int(room + 1e-9)))
+                want = round(ideal) if el.want_frames is None else el.want_frames
+                el.tl_dur = max(1, min(want, int(room + 1e-9)))
                 el.src_in = float(timebase.frames_to_seconds(el.src_in_f, r))
                 el.src_out = el.src_in + el.tl_dur / float(tl.rate)
+            elif el.want_frames is not None:
+                el.tl_dur = max(1, el.want_frames)
             else:
                 el.tl_dur = max(1, timebase.seconds_to_frames(el.seconds, tl.rate))
             pos += el.tl_dur
+
+    def _check_dark(self, tl: Timeline) -> None:
+        """Say which items show a shot too dark to read: sometimes the moment is worth it, and then
+        the person grading has to know."""
+        limit = self.p.workspace.settings.dark_luma
+        dark: dict[int, str] = {}
+        for pc in tl.pieces:
+            if pc.item in dark or pc.src.missing:
+                continue
+            try:
+                shots = self.analysis(pc.src).shots
+            except FileNotFoundError:
+                continue
+            for sh in shots:
+                inside = min(pc.src_out, sh.end) - max(pc.src_in, sh.start)
+                if sh.luma < limit and inside > 0.5 * (pc.src_out - pc.src_in):
+                    dark[pc.item] = f"item {pc.item} ({pc.clip} {sh.start:.1f}–{sh.end:.1f}, brightness {sh.luma:.0f})"
+                    break
+        if dark:
+            tl.warnings.append(
+                f"very dark picture (under {limit:g} of 255): {'; '.join(dark.values())}. Keep it only if the "
+                "moment needs it, and tell the user it will need lifting in Resolve."
+            )
 
     def _check_repeats(self, tl: Timeline) -> None:
         items = {it.number: it for it in self.plan.items if isinstance(it, ClipItem)}
         used: dict[str, list[Piece]] = {}
         for pc in tl.pieces:
             it = items[pc.item]
-            repeat_ok = it.allow_repeat or it.section.lower() in ("teaser", "cold open", "intro", "preview")
+            repeat_ok = it.allow_repeat or it.section.lower() in OPENINGS
             for other in used.get(pc.clip, []):
                 overlap = min(pc.src_out, other.src_out) - max(pc.src_in, other.src_in)
                 if overlap > 0.25 and not repeat_ok:
                     tl.warnings.append(
                         f"item {pc.item}: {pc.clip} {pc.src_in:.2f}–{pc.src_out:.2f}s plays footage already used in "
-                        f'item {other.item} ({overlap:.1f}s overlap). Set "allow_repeat": true if intended.'
+                        f'item {other.item} ({overlap:.1f}s overlap). Set "allow_repeat": true if intended; an opening that '
+                        f"shows what comes later is a section named {', '.join(OPENINGS[:2])}, intro or preview."
                     )
                     tl.markers.append(MarkerCue(pc.tl_start, f"REPEAT: same footage as item {other.item}", "warning"))
                     break
@@ -828,6 +1233,8 @@ class Builder:
                 if later:
                     hit = min(later, key=lambda p: p.src_in)
                     t = hit.src_in
+                elif at.item in self._voice_gone:
+                    return self._after_gone(tl, at.item)
                 else:
                     used = ", ".join(f"{p.src_in:.1f}–{p.src_out:.1f}" for p in cands[:8]) or "none"
                     tl.errors.append(f"{what}: {at.describe()} is not in the edit (kept ranges of {at.clip}: {used})")
@@ -840,10 +1247,18 @@ class Builder:
                 + timebase.seconds_to_frames(at.offset, tl.rate)
             )
         first = next((e for e in tl.elements if e.item == at.item), None)
+        if first is None and at.item in self._voice_gone:
+            return self._after_gone(tl, at.item)
         if first is None:
             tl.errors.append(f"{what}: item {at.item} does not exist or was removed entirely")
             return None
         return first.tl_start + timebase.seconds_to_frames(at.offset, tl.rate)
+
+    @staticmethod
+    def _after_gone(tl: Timeline, item: int | None) -> int:
+        """Where an item's pictures would have been, had they not gone with a skipped voiceover line."""
+        following = next((e for e in tl.elements if item is not None and e.item > item), None)
+        return following.tl_start if following is not None else tl.total_frames
 
     def _overlays(self, tl: Timeline) -> None:
         from .overlays import resolve_style
@@ -853,6 +1268,12 @@ class Builder:
                 resolve_style(lb.style, self.label_styles)
             except ValueError as e:
                 tl.errors.append(f"labels[{lb.number}]: {e}")
+                continue
+            if lb.at.item in self._voice_gone:
+                tl.warnings.append(
+                    f"labels[{lb.number}] “{lb.text}”: item {lb.at.item} was left out with its voiceover line, "
+                    "so the label is left out too"
+                )
                 continue
             f = self.resolve(tl, lb.at, f"labels[{lb.number}]")
             if f is None:
@@ -866,7 +1287,46 @@ class Builder:
             tl.overlays.append(
                 OverlayCue(number=lb.number, text=lb.text, style=lb.style, tl_start=f, tl_dur=dur, chapter=lb.chapter)
             )
+        self._cards(tl)
         self._check_label_overlap(tl)
+
+    def _cards(self, tl: Timeline) -> None:
+        """A text card is a black beat with its text over all of it."""
+        from .overlays import resolve_style
+
+        cards = {it.number: it for it in self.plan.items if isinstance(it, CardItem)}
+        for el in tl.elements:
+            if not isinstance(el, Black) or not el.card:
+                continue
+            it = cards[el.item]
+            try:
+                resolve_style(it.style, self.label_styles)
+            except ValueError as e:
+                tl.errors.append(f"items[{it.number}].style: {e}")
+                continue
+            self._overlay_n += 1
+            tl.overlays.append(
+                OverlayCue(
+                    number=self._overlay_n,
+                    text=it.text,
+                    style=it.style,
+                    tl_start=el.tl_start,
+                    tl_dur=el.tl_dur,
+                    card=it.number,
+                )
+            )
+            words = len(it.text.split())
+            if words > CARD_MAX_WORDS:
+                tl.warnings.append(
+                    f"item {it.number}: the card has {words} words. A card is read in passing: keep it to "
+                    f"{CARD_MAX_WORDS} or fewer, or make it two"
+                )
+        minutes = tl.duration / 60
+        if len(cards) > max(2.0, minutes * 1.5):
+            tl.warnings.append(
+                f"{len(cards)} text cards in {tl.duration:.0f} s: more than about one a minute reads as slides. "
+                "Keep the ones the story needs"
+            )
 
     def _check_label_overlap(self, tl: Timeline) -> None:
         from .overlays import resolve_style
@@ -882,7 +1342,7 @@ class Builder:
                 pa, pb = pos(a), pos(b)
                 if pa and pa == pb:
                     tl.warnings.append(
-                        f"labels {a.number} and {b.number} are on screen together in the same "
+                        f"{a.name} and {b.name} are on screen together in the same "
                         f"position ({pa}); move one or change its timing"
                     )
 
@@ -919,18 +1379,27 @@ class Builder:
         if self.plan.captions != "spoken":
             return
         rate = float(tl.rate)
-        words: list[tuple[float, float, str]] = []
-        items: list[int] = []  # the plan item each word belongs to
+        said: list[tuple[tuple[float, float, str], int]] = []  # each word, and what it belongs to
         for pc in tl.pieces:
+            if pc.under_voice:
+                continue  # the voiceover is what is heard there, not the lowered camera sound
             base = pc.tl_start / rate
             for w in pc.words:
                 if self._is_filler(w, self.audio(pc.src)):
                     continue
                 s = base + (w.start - pc.src_in)
                 e = base + (min(w.end, pc.src_out) - pc.src_in)
-                words.append((max(base, s), max(s + 0.05, e), w.text))
-                items.append(pc.item)
-        tl.captions = chunk_captions(words, self.s.captions_max_words, self.s.captions_max_seconds, items)
+                said.append(((max(base, s), max(s + 0.05, e), w.text), pc.item))
+        for cue in tl.voice:
+            base, length = cue.tl_start / rate, cue.tl_dur / rate
+            for ws, we, text in cue.words or spread_words(cue.text, length):
+                if normalize(text) not in self.fillers:
+                    # A line is its own run of captions: numbered apart from every plan item.
+                    said.append(((base + ws, base + max(ws + 0.05, min(we, length)), text), -cue.line))
+        said.sort(key=lambda x: x[0][0])
+        tl.captions = chunk_captions(
+            [w for w, _ in said], self.s.captions_max_words, self.s.captions_max_seconds, [i for _, i in said]
+        )
 
     def _music(self, tl: Timeline) -> None:
         for mu in self.plan.music:
@@ -962,7 +1431,20 @@ class Builder:
                     f"music[{mu.number}]: {path.name} is shorter than its span; it stops "
                     f"{tl.secs(f1 - f0 - avail):.1f}s early"
                 )
-            tl.music.append(MusicCue(mu.number, path, info, f0, dur, mu.file_in, mu.gain_db))
+            gain = mu.gain_db
+            if not mu.gain_set and any(v.tl_start < f0 + dur and f0 < v.tl_start + v.tl_dur for v in tl.voice):
+                gain = self.s.voiceover_music_db  # under a voice: a bed, not a song
+            tl.music.append(MusicCue(mu.number, path, info, f0, dur, mu.file_in, gain))
+
+
+def _numbers(ns: list[int]) -> str:
+    """ "3", "3 and 4", "3, 4 and 7"."""
+    parts = [str(n) for n in ns]
+    return parts[0] if len(parts) == 1 else f"{', '.join(parts[:-1])} and {parts[-1]}"
+
+
+def _items_of(pieces: list[Piece]) -> str:
+    return _numbers(sorted({p.item for p in pieces}))
 
 
 def chunk_captions(

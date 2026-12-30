@@ -272,21 +272,38 @@ def _composite(tl: Timeline, base: Path, out: Path, width: int, height: int, enc
             run(cmd)
             current = nxt
         cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(current)]
-        if tl.music:
+        # Music and voiceover: (file, where in it, how long, level, where in the edit).
+        extra = [(mu.file, mu.file_in, mu.tl_dur / rate, mu.gain_db, mu.tl_start / rate) for mu in tl.music]
+        extra += preview_voice(tl)
+        if extra:
             filters = []
             inputs = ["[0:a]"]
-            for j, mu in enumerate(tl.music, start=1):
-                cmd += ["-ss", f"{mu.file_in:.3f}", "-i", str(mu.file)]
-                t0, d = mu.tl_start / rate, mu.tl_dur / rate
+            for j, (file, file_in, d, gain, t0) in enumerate(extra, start=1):
+                cmd += ["-ss", f"{file_in:.3f}", "-i", str(file)]
                 filters.append(
-                    f"[{j}:a]atrim=0:{d:.3f},volume={mu.gain_db}dB,aresample=48000,"
-                    f"adelay={int(round(t0 * 1000))}:all=1[m{j}]"
+                    f"[{j}:a]atrim=0:{d:.3f},volume={gain}dB,aresample=48000,"
+                    f"aformat=channel_layouts=stereo,adelay={int(round(t0 * 1000))}:all=1[m{j}]"
                 )
                 inputs.append(f"[m{j}]")
             filters.append("".join(inputs) + f"amix=inputs={len(inputs)}:duration=first:normalize=0[aout]")
             cmd += ["-filter_complex", ";".join(filters), "-map", "0:v", "-map", "[aout]"]
         cmd += ["-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(out)]
         run(cmd)
+
+
+def preview_voice(tl: Timeline) -> list[tuple[Path, float, float, float, float]]:
+    """What is heard of the voiceover in the preview: the recording of each line that has one, and
+    the scratch reading of each line that was given one. (The Resolve timeline never gets the
+    scratch reading: fcpxml.py goes by `VoiceCue.file` alone.)"""
+    rate = float(tl.rate)
+    out = []
+    for cue in tl.voice:
+        slot = cue.tl_dur / rate
+        if cue.file is not None:
+            out.append((cue.file, cue.file_in, slot, cue.gain_db, cue.tl_start / rate))
+        elif cue.scratch is not None:
+            out.append((cue.scratch, 0.0, slot, 0.0, cue.tl_start / rate))
+    return out
 
 
 # ---------------------------------------------------------------- cut reel

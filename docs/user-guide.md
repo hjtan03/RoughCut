@@ -45,12 +45,76 @@ it **skipped** and why. The usual one is a file cut off when the battery died.
 `roughcut scenes tokyo` shows how the clips were grouped by time and place. Claude names the scenes from
 signs and what people say. Tell it the ones it cannot know: *"scene 4 is teamLab"*.
 
-## 3. Answer Claude's questions
+## 3. The storyboard, and how you want it edited
 
-Before cutting, Claude asks: how long, who is in it and how their names are spelled, what the story is,
-moments that must stay, anything private that must go, captions or not, and which music you own. Short
-answers are fine. Then it shows a storyboard, one line per section. This is the cheapest moment to change
-your mind.
+Claude goes through all the footage first and shows a storyboard: the story in a sentence, the one
+question the video answers, and one line per beat. This is the cheapest moment to change your mind.
+With it come a few questions it cannot answer itself: with your voiceover or without, how long, anything
+private that must go, name spellings, which music you own. Short answers are fine.
+
+Say **"I'm feeling lazy"** and it asks nothing: it edits without a voiceover, takes every default, and
+lists what it assumed at the top of `report.md` so one sentence from you can change it.
+
+The storyboard is kept in `projects/tokyo/storyboard.json`: the story, the one question the video
+answers, and the beats in order, each with what carries it (talking on camera, voiceover, text or
+music). `roughcut storyboard tokyo` prints it as a short list, and
+`roughcut storyboard tokyo --brief` prints it the way Claude shows it to you: no clip ids, no times.
+
+A project is edited in one of two modes, with your voiceover or without, and you can change your mind:
+
+```
+roughcut mode tokyo                 # which mode, and which plans exist
+roughcut mode tokyo no-voiceover    # switch; the voiceover plan is kept in plans/
+```
+
+Each mode has its own plan, so switching back brings the earlier edit back as it was, and that edit's
+own last build is the current one again: nothing is rebuilt unless the plan changes. Your script and
+recordings stay where they are. The storyboard is shared: Claude does not go through the footage again.
+`roughcut status tokyo` says which edit the last build belongs to (`last build: v5 (no-voiceover)`).
+
+`roughcut check tokyo` prints, under its `OK` line, where the time goes (talking, under the voiceover,
+pictures, and each section) and how the length compares with the one the storyboard asks for.
+
+### With your voiceover
+
+Claude asks a few short questions about what the footage cannot show, then writes the script as numbered
+lines in `projects/tokyo/script.md`. That file is yours: change any wording there and the next build
+uses your words. `[BLANK: ...]` marks a fact only you know.
+
+```
+roughcut voiceover show tokyo       # every line, the seconds kept for it, blanks still open
+roughcut build tokyo --scratch-voice
+```
+
+The first build keeps time for each line at 145 words a minute and sizes the pictures to it.
+`--scratch-voice` has a computer voice read the lines in the preview so you can judge the timing; it is
+never in the Resolve timeline. The build also writes `projects/tokyo/recording-page.html`: for each beat
+the pictures, the numbered line, its target seconds and a note on tone, and a **script only** view to
+read from while recording. It is one file, works offline and prints. After changing `script.md`, refresh
+it with `roughcut voiceover page tokyo`.
+
+Record however you like: one long take or many files, in any order. If a line goes wrong, say the whole
+line again. Put the audio in `projects/tokyo/voiceover/` (RoughCut only reads that folder), then:
+
+```
+roughcut voiceover match tokyo      # finds each line; uses the last complete take
+roughcut build tokyo                # a new version, re-timed to your reading
+```
+
+`match` lists what needs a look: lines that are **missing**, **uncertain** (used, but check them) or
+**worded differently** (used as you said them, with the words you added, left out or swapped), ad-libs
+kept with their line, and anything said that was not used: a whole sentence of your own is listed for
+you to decide on. Numbers match however they are written ("three thousand", "3,000"). The last line
+says how fast you really read; if that is far from 145 words a minute, set `voiceover_wpm` in
+`roughcut.toml` so the next first pass keeps the right time. It writes `projects/tokyo/takes.json`. The build then re-times the pictures around your voice;
+your voice is never stretched. Talking on camera and music sequences keep their length. The voice gets
+its own audio track in Resolve, levelled like your dialogue, with camera sound and music lowered under
+it. If the recording's peaks leave no room to bring it up to that level, `check` and the report say by
+how much it falls short and what to do (a limiter in Resolve, or a little more distance from the mic). A line you never recorded is left out and the gap closes; Claude can turn it into a short text card
+if the story needs it.
+
+Every re-edit is a new version (`out/v2`, `v3`, …). **Changes you made in Resolve to an earlier version
+are not in the new one.** Finish the voiceover before you polish in Resolve.
 
 ## 4. The build
 

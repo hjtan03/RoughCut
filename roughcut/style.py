@@ -164,35 +164,68 @@ def _ytdlp_info(url: str) -> dict:
     return json.loads(proc.stdout)
 
 
+_VIDEO_TYPES = (".mp4", ".mkv", ".webm", ".mov")
+
+
 def _ytdlp_download(url: str, d: Path) -> Path:
-    existing = sorted(d.glob("video.*"))
-    vids = [p for p in existing if p.suffix in (".mp4", ".mkv", ".webm", ".mov")]
-    if vids:
-        return vids[0]
-    media.run(
-        [
-            *_ytdlp(),
-            "--no-playlist",
-            "-f",
-            "bv*[height<=720]+ba/b[height<=720]/b",
-            "--merge-output-format",
-            "mp4",
-            "--write-auto-subs",
-            "--write-subs",
-            "--sub-langs",
-            "en.*,en",
-            "--sub-format",
-            "vtt",
-            "-o",
-            "video.%(ext)s",  # relative: yt-dlp would also expand a %(...)s in the folder part
-            url,
-        ],
-        cwd=d,
-    )
-    vids = [p for p in sorted(d.glob("video.*")) if p.suffix in (".mp4", ".mkv", ".webm", ".mov")]
+    vids = [p for p in sorted(d.glob("video.*")) if p.suffix in _VIDEO_TYPES]
     if not vids:
-        raise RuntimeError("yt-dlp finished but no video file was written")
+        media.run(
+            [
+                *_ytdlp(),
+                "--no-playlist",
+                "-f",
+                "bv*[height<=720]+ba/b[height<=720]/b",
+                "--merge-output-format",
+                "mp4",
+                "-o",
+                "video.%(ext)s",  # relative: yt-dlp would also expand a %(...)s in the folder part
+                url,
+            ],
+            cwd=d,
+        )
+        vids = [p for p in sorted(d.glob("video.*")) if p.suffix in _VIDEO_TYPES]
+        if not vids:
+            raise RuntimeError("yt-dlp finished but no video file was written")
+    _ytdlp_captions(url, d)
     return vids[0]
+
+
+def _ytdlp_captions(url: str, d: Path) -> None:
+    """The video's English captions, if it has any. They are asked for after the video and on their
+    own: YouTube often refuses caption requests ("429 Too Many Requests") while serving the video,
+    and a reference without captions can still be measured, from its sound."""
+    if any(d.glob("*.vtt")):
+        return
+    try:
+        media.run(
+            [
+                *_ytdlp(),
+                "--no-playlist",
+                "--skip-download",
+                "--write-subs",
+                "--write-auto-subs",
+                # Named one by one: a pattern like "en.*" also asks for every machine translation
+                # into English, dozens of requests for files nobody reads.
+                "--sub-langs",
+                "en,en-orig,en-US,en-GB",
+                "--sub-format",
+                "vtt",
+                "--sleep-subtitles",
+                "1",
+                "-o",
+                "video.%(ext)s",
+                url,
+            ],
+            cwd=d,
+        )
+    except RuntimeError as e:
+        reason = (str(e).strip().splitlines() or ["no reason given"])[-1][:200]
+        log.warning(
+            "could not fetch the captions (%s). Talking is measured from the sound instead, which also "
+            "counts singing and loud music; run the same `roughcut style add` again later to fetch them.",
+            reason,
+        )
 
 
 # ------------------------------------------------------------------ analysis
@@ -226,24 +259,11 @@ def analyze_reference(d: Path) -> dict:
         m["punch.scale"] = round(statistics.median(max(p, 1 / p) for p, _ in punches), 3)
 
     # Audio: loudness, speech share, music bed.
-    wav = d / "audio16k.wav"
     if info.has_audio:
-        if not wav.is_file():
-            media.extract_audio(video, wav)
-        feat = audio_mod.analyze_wav(wav)
         m["audio.integrated_lufs"] = _lufs(video)  # None when ffmpeg gives no reading
-        speech_mask = feat.vad.copy()
-        subs = _subtitle_spans(d)
-        if subs:
-            speech_mask = np.zeros_like(feat.vad)
-            for s, e in subs:
-                speech_mask[feat.idx(s) : feat.idx(e) + 1] = True
-        m["speech.share"] = round(100 * float(speech_mask.mean()), 1) if len(speech_mask) else 0.0
-        quiet = ~speech_mask
-        if quiet.any():
-            level = feat.speech_level() - 20
-            m["audio.music_bed"] = round(100 * float((feat.total_db[quiet] > level).mean()), 1)
+        m.update(_speech_metrics(d, video))
     result = {
+        "speech_version": SPEECH_VERSION,
         "metrics": m,
         "shots": [s.to_list() for s in shot_list],
         "punch_ins": [[round(t, 2), round(sc, 3)] for sc, t in punches],
@@ -324,19 +344,103 @@ def _lufs(video: Path) -> float | None:
     return float(m[-1]) if m else None
 
 
+# How the talking share is measured. Raised when the method changes, so that references measured
+# before are read again from the files already in their folder (no download, no video decoding).
+SPEECH_VERSION = 2
+
+
+def _speech_metrics(d: Path, video: Path | None = None) -> dict[str, float]:
+    """How much of a reference has someone talking, and how much of the rest has sound or music."""
+    wav = d / "audio16k.wav"
+    if not wav.is_file():
+        if video is None:
+            return {}
+        media.extract_audio(video, wav)
+    feat = audio_mod.analyze_wav(wav)
+    speech_mask = feat.vad.copy()
+    subs = _subtitle_spans(d)
+    if subs:
+        speech_mask = np.zeros_like(feat.vad)
+        for s, e in subs:
+            speech_mask[feat.idx(s) : feat.idx(e) + 1] = True
+    out = {"speech.share": round(100 * float(speech_mask.mean()), 1) if len(speech_mask) else 0.0}
+    quiet = ~speech_mask
+    if quiet.any():
+        level = feat.speech_level() - 20
+        out["audio.music_bed"] = round(100 * float((feat.total_db[quiet] > level).mean()), 1)
+    return out
+
+
+def refresh_speech(d: Path) -> bool:
+    """Measure a reference's talking again if it was measured by an older method. True if it changed."""
+    f = d / "metrics.json"
+    data = cachefile.read_json(f)
+    if not isinstance(data, dict) or data.get("speech_version") == SPEECH_VERSION:
+        return False
+    if not isinstance(data.get("metrics"), dict) or not (d / "audio16k.wav").is_file():
+        return False
+    log.info("  measuring the talking in %s again", d.name)
+    data["metrics"].update(_speech_metrics(d))
+    data["speech_version"] = SPEECH_VERSION
+    f.write_text(json.dumps(data, indent=1))
+    return True
+
+
 def _subtitle_spans(d: Path) -> list[tuple[float, float]]:
     vtts = sorted(d.glob("*.vtt"))
-    if not vtts:
-        return []
-    spans = []
-    for line in vtts[0].read_text(errors="replace").splitlines():
-        m = re.match(r"(\d+:)?(\d+):(\d+\.\d+)\s+-->\s+(\d+:)?(\d+):(\d+\.\d+)", line.strip())
+    return subtitle_spans(vtts[0].read_text(errors="replace")) if vtts else []
+
+
+_CUE = re.compile(r"(?:(\d+):)?(\d+):(\d+\.\d+)\s+-->\s+(?:(\d+):)?(\d+):(\d+\.\d+)")
+_WORD_TIME = re.compile(r"<(?:(\d+):)?(\d+):(\d+\.\d+)>")
+_TAG = re.compile(r"<[^>]*>")
+# "[Music]", "(laughs)", "♪ la la ♪", ">>": what a caption file writes where nobody is talking.
+_NOT_WORDS = re.compile(r"\[[^\]]*\]|\([^)]*\)|♪[^♪]*♪|[♪>]")
+
+
+def _secs(h: str | None, m: str, s: str) -> float:
+    return (int(h) if h else 0) * 3600 + int(m) * 60 + float(s)
+
+
+def subtitle_spans(text: str) -> list[tuple[float, float]]:
+    """Where someone is talking, according to a caption file (WebVTT).
+
+    Captions somebody wrote: each cue is on screen for the line it holds. YouTube's automatic
+    captions are different: a line stays up until the next one replaces it, through any silence, so
+    the cue times say "always talking". Those files carry a time for every word instead, and the
+    talking is read from the words. Sound notes ("[Music]") are not talking in either kind."""
+    cues: list[tuple[float, float, list[str]]] = []
+    open_cue = False  # a cue's text runs from its time line to the next empty line
+    for line in text.splitlines():
+        m = _CUE.match(line.strip())
         if m:
-
-            def secs(h, mm, ss):
-                return (int(h[:-1]) if h else 0) * 3600 + int(mm) * 60 + float(ss)
-
-            spans.append((secs(m[1], m[2], m[3]), secs(m[4], m[5], m[6])))
+            cues.append((_secs(m[1], m[2], m[3]), _secs(m[4], m[5], m[6]), []))
+            open_cue = True
+        elif not line:
+            open_cue = False
+        elif open_cue:
+            cues[-1][2].append(line)  # a line holding one space is part of the text: see below
+    spans: list[tuple[float, float]] = []
+    if any(_WORD_TIME.search(x) for _s, _e, lines in cues for x in lines):
+        # Two lines to a cue: the line before (or a space), then the words being said now. Between
+        # them sits a cue a hundredth of a second long that only holds the finished line.
+        words: list[tuple[float, str]] = []
+        for start, end, lines in cues:
+            if end - start < 0.05 or not lines:
+                continue
+            new, t, pos = lines[-1], start, 0
+            for m in _WORD_TIME.finditer(new):
+                words.append((t, new[pos : m.start()]))
+                t, pos = _secs(m[1], m[2], m[3]), m.end()
+            words.append((t, new[pos:]))
+        said = [(t, _NOT_WORDS.sub("", _TAG.sub("", w)).strip()) for t, w in sorted(words)]
+        for (t, w), nxt in zip(said, [*said[1:], (float("inf"), "")]):
+            if w:  # a word lasts until the next one starts, and never longer than a slow word does
+                spans.append((t, min(nxt[0], t + 0.25 + 0.06 * len(w))))
+    else:
+        for start, end, lines in cues:
+            if end > start and _NOT_WORDS.sub("", _TAG.sub("", " ".join(lines))).strip():
+                spans.append((start, end))
     merged: list[tuple[float, float]] = []
     for s, e in sorted(spans):
         if merged and s <= merged[-1][1] + 0.3:
@@ -389,6 +493,7 @@ def list_refs(ws: Workspace) -> list[dict]:
     for d in sorted(refs_dir(ws).iterdir()):
         if not (d / "meta.json").is_file():
             continue
+        refresh_speech(d)
         meta = json.loads((d / "meta.json").read_text())
         metrics = json.loads((d / "metrics.json").read_text())["metrics"] if (d / "metrics.json").is_file() else {}
         notes = (d / "notes.md").read_text() if (d / "notes.md").is_file() else ""

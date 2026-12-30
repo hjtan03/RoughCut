@@ -8,7 +8,7 @@ line is:
 - **official**: Blackmagic or Apple documentation
 - **reliable**: several independent people or vendors saw the same
 - **one report**: a single test
-- **unknown**: nothing found; the experiment that would settle it is given (E1 to E11, at the end)
+- **unknown**: nothing found; the experiment that would settle it is given (E1 to E12, at the end)
 
 Blackmagic's forum could not be read directly, so its threads are not used as evidence on their own.
 
@@ -23,6 +23,9 @@ Blackmagic's forum could not be read directly, so its threads are not used as ev
 | cuts, **29.97-type clips on a 30-type timeline** | in points may be counted at the wrong rate | one report [R14], plus Apple's rate table | **high if it happens** (E1) |
 | variable-frame-rate phone clips | unknown | unknown | medium (E3) |
 | punch-in as `adjust-transform scale` | Zoom, same value | official [M21 p.482], one report [R3] | none |
+| small picture on black (`frame: inset`) as `adjust-transform scale` below 1 | Zoom, same value, black around it | official for scale [M21 p.482]; not seen below 1 | low (E12) |
+| widescreen bars, and the line around an inset, as transparent clips on lane 1 | a clip on V2, like a label | reliable [R1, R2, R4] | none |
+| blurred sides for upright clips (`frame: blur`) | **not written as an effect**: rendered to a new clip | see "Frame treatments" | none for the picture; the clip is no longer the camera file |
 | gain and mute as `adjust-volume` | kept | reliable [R1, R5, R11] | none |
 | black as `gap` | black, right place | reliable [R1, R10, R11] | none |
 | labels on lane 1 and up | tracks V2 and up, right frames | reliable [R1, R2, R4] | none over a clip, low over black (E5) |
@@ -66,6 +69,21 @@ timeline, probably cannot be fed from Resolve (E11). Resolve's own way out is *T
   positions [R3, R10]. A solid-colour generator turned black in one test [R10]. This is why RoughCut renders labels to
   video and uses gaps for black.
 - Compound, multicam and synchronized clips arrive as compound clips (official [M21 p.485]). Not written.
+
+## Frame treatments
+
+- **Small on black.** Scale is one of the things FCPXML brings along (official [M21 p.482-484]), and it is the
+  value a punch-in already uses. Below 1 nobody we read has reported, so E12 checks it. Nothing is under the clip,
+  so what shows around it is the timeline's black.
+- **Widescreen bars** and the **line around an inset** are transparent ProRes 4444 clips on V2, the same kind of
+  file and the same place as labels. In Resolve you could use *Timeline → Output Blanking* instead: delete the bars
+  clip and set it there.
+- **Blurred sides.** FCPXML describes an effect by naming a Final Cut effect, and nothing we found says Resolve
+  rebuilds any of them; the manual's list of what comes along has transforms, not effects [M21 p.482]. So RoughCut
+  renders the picture: ProRes 422 LT at the timeline's size and rate, the clip's own sound, about a second of spare
+  footage at each end where the camera file has it. The clip sits in `projects/<name>/frames/` and has no timecode.
+  **What you give up:** it is a finished picture. You can trim it, and extend it by that second; for another part
+  of the camera file, or a different look, change the plan and build again. Colour work on it grades the blur too.
 
 ## Frame rates
 
@@ -126,6 +144,7 @@ About two minutes each, in a new empty project.
 | E9 | import the selftest, open the Markers index | empty is what we expect |
 | E10 | the .srt, "Using Timecode", with the timeline at 0 h and at 1 h | captions on time |
 | E11 | add a marker, export FCPXML, search the file for `<marker` | none is what we expect |
+| E12 | a plan with one `"frame": "inset"` item | Zoom 0.80 on the clip in the Inspector, black around the picture |
 
 ## Sources
 

@@ -12,7 +12,9 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
+from typing import Any
 
+from . import frames
 from .analyze import SourceCache
 from .build import Black, Piece, Timeline
 from .media import concat_line, h264_args, run
@@ -186,8 +188,14 @@ def render_preview(project, tl: Timeline, out: Path, height: int = 540, encoder:
         pc: Piece = el
         cache = SourceCache(project, pc.src)
         src = cache.proxy or Path(pc.src.path)
+        seek = pc.src_in
+        blur = pc.frame is not None and pc.frame.kind == "blur"
+        if blur and pc.rendered is not None:  # the clip the timeline uses: show exactly that
+            src, seek, blur = pc.rendered, pc.rendered_in / float(tl.rate), False
+        # Old keys stay as they were (the cache of every earlier build still fits); only the new look adds to them.
+        look = ["blurred sides"] if blur else []
         key = _segment_key(
-            "piece", _media_stamp(src), pc.src_in, el.tl_dur, pc.scale, pc.volume_db, rate, width, height, SEG_VERSION
+            "piece", _media_stamp(src), seek, el.tl_dur, pc.scale, pc.volume_db, rate, width, height, SEG_VERSION, *look
         )
         f = seg_dir / f"{key}.mov"
         if not f.is_file():
@@ -198,14 +206,19 @@ def render_preview(project, tl: Timeline, out: Path, height: int = 540, encoder:
             if pc.scale > 1.0001:
                 sw, sh = int(width * pc.scale) // 2 * 2, int(height * pc.scale) // 2 * 2
                 vf += f",scale={sw}:{sh},crop={width}:{height}"
+            elif pc.scale < 0.9999:  # small on black
+                sw, sh = max(2, int(width * pc.scale) // 2 * 2), max(2, int(height * pc.scale) // 2 * 2)
+                vf += f",scale={sw}:{sh},pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black"
             vf += f",fps={rate},setpts=PTS-STARTPTS,trim=end_frame={el.tl_dur}"
+            if blur:  # blurred sides, when the clip itself has not been rendered (a preview on its own)
+                vf = frames.blur_filter(width, height, tl.rate, el.tl_dur).removeprefix("[0:v]").removesuffix("[v]")
             vol = "" if pc.volume_db is None else f"volume={pc.volume_db}dB,"
             # Audio exactly as long as the video (apad + atrim), with 20 ms fades so cuts don't click.
             af = (
                 f"asetpts=PTS-STARTPTS,{vol}aresample=48000,afade=t=in:st=0:d={fade},"
                 f"afade=t=out:st={max(0.0, secs - fade):.4f}:d={fade},apad,atrim=0:{secs:.6f}"
             )
-            cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{pc.src_in:.4f}", "-i", str(src)]
+            cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{seek:.4f}", "-i", str(src)]
             if pc.src.info.has_audio:
                 cmd += ["-map", "0:v:0", "-map", "0:a:0", "-af", af]
             else:
@@ -240,7 +253,9 @@ def _composite(tl: Timeline, base: Path, out: Path, width: int, height: int, enc
     """Burn labels (their real animated ProRes clips) and music into the preview.
     Each label input is time-shifted to its slot (-itsoffset) so it is only decoded while on screen;
     labels go in batches so a long vlog doesn't build one enormous filter graph."""
-    overlays = [ov for ov in tl.overlays if ov.file is not None]
+    # Bars and outlines first: a label over them is drawn on top, as in Resolve.
+    on_top: list[Any] = [*tl.frames, *tl.overlays]
+    overlays = [ov for ov in on_top if ov.file is not None]
     rate = float(tl.rate)
     batch = 24
     with tempfile.TemporaryDirectory(prefix="roughcut_comp_") as tmp:

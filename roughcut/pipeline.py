@@ -12,7 +12,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from . import cachefile, deliver, fcpxml, media, overlays, report, resolve, taste
+from . import cachefile, deliver, fcpxml, frames, media, overlays, report, resolve, taste
 from .analyze import timed
 from .build import Builder, BuildError, Timeline
 from .config import Workspace
@@ -270,6 +270,11 @@ def build(
         errors = overlays.render_all(tl, proj.root / "labels", styles)
     if errors:
         raise BuildError(errors)
+    # Bars, outlines and blurred-sides clips, kept the same way and for the same reason.
+    with timed("frame treatments"):
+        errors = frames.render_all(tl, proj.root / frames.FOLDER)
+    if errors:
+        raise BuildError(errors)
     slug = _slug(tl.title)
     outputs: dict[str, Path | None] = {}
     outputs["fcpxml"] = fcpxml.write(tl, out / f"{slug}.fcpxml")
@@ -360,6 +365,10 @@ def _el_dict(tl: Timeline, e) -> dict:
             scale=e.scale,
             words=join_words(w.text for w in e.words),
         )
+        if e.frame is not None:
+            d["frame"] = e.frame.as_plan()
+        if e.rendered is not None:
+            d["rendered"] = e.rendered.name
     return d
 
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from fractions import Fraction
 from pathlib import Path
@@ -62,7 +63,8 @@ def built(footage, tmp_path_factory):
     )
     out = {"new": rc("new", "trip", str(footage))}
     rc("ingest", "trip")
-    rc("pack", "trip")
+    out["pack"] = rc("pack", "trip")
+    out["pack_again"] = rc("pack", "trip", "--no-sheets")
     rc("draft", "trip")
     out["check_draft"] = rc("check", "trip")
     plan = {
@@ -99,6 +101,20 @@ def test_clips_ordered_by_capture_time(built):
     _, out = built
     lines = [ln for ln in out["new"].splitlines() if ln.strip().startswith("C0")]
     assert "C_portrait" in lines[0] and "A_talk" in lines[1] and "B_broll" in lines[2]
+
+
+def test_pack_says_what_it_wrote_and_what_comes_next(built):
+    ws, out = built
+    analysis = ws / "projects" / "trip" / "analysis"
+    sheets = len(list((analysis / "sheets").glob("*.jpg")))
+    assert f"wrote projects/trip/analysis/footage.md and {sheets} contact sheets" in out["pack"]
+    assert "Next: read it, then name the scenes: roughcut scenes trip" in out["pack"]
+    # The second run made no sheets, and said it had written them all.
+    assert "footage.md (the contact sheets are left as they were)" in out["pack_again"]
+    assert (analysis / "overview_01.jpg").is_file() and not (analysis / "overview_02.jpg").exists()
+    md = (analysis / "footage.md").read_text()
+    assert "`overview_01.jpg` … in this folder show every clip at a glance" in md
+    assert re.search(r"^b-roll: \d+:\d\d\.\d in \d+ stretch(es)? nobody talks over", md, re.M)
 
 
 def test_footage_md(built):

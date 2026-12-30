@@ -60,7 +60,11 @@ A build runs in this order:
 | `scenes` | groups clips by time and place |
 | `words` | word times, and the plan item for a phrase |
 | **Editor's side** | |
-| `pack` | `footage.md` and contact sheets |
+| `pack` | `footage.md`, contact sheets and the overview pages |
+| `storyboard` | `storyboard.json`: the story, the question and the beats, checked and printed |
+| `mode` | with a voiceover or without: which plan is `plan.json`, and where the other one waits |
+| `recording` | the user's voiceover recordings: transcribed once, each script line found in them, the last complete take chosen, `takes.json` |
+| `voiceover` | `script.md` (the numbered lines), the time kept for each line, the arithmetic that sizes pictures to a line, the scratch voice for the preview, the recording page |
 | `draft` | the first plan, without any AI |
 | `style`, `metrics`, `taste` | what reference vlogs measure, how an edit compares, your rules |
 | **Output** | |
@@ -161,6 +165,10 @@ decides what gets cut must read settings through that function.
 | `loudness_max_gain` | 12 dB | build | largest change up or down | build |
 | `loudness_peak_ceiling` | -1 dBTP | build | a boost never takes the peak above this | build |
 | `punch_scale` | 1.12 | build | zoom that hides jump cuts | build |
+| `voiceover_wpm` | 145 | build, voiceover | reading speed that reserves time for a line not recorded yet | build |
+| `voiceover_lead`, `voiceover_gap`, `voiceover_tail` | 0.30, 0.35, 0.40 s | build | picture before a line, pause between two lines, picture after the last | build |
+| `voiceover_min_shot` | 1.2 s | build | a picture under a line is not trimmed shorter than this | build |
+| `voiceover_duck_db`, `voiceover_music_db` | -15, -24 dB | build | camera sound under a line; music under a line when the plan gives it no `gain_db` | build |
 | `retake_similarity`, `retake_window_s`, `retake_lookahead` | 0.82, 90 s, 6 | draft | when two lines count as takes of one | draft |
 | `scene_gap_minutes`, `scene_distance_m` | 20, 400 | scenes | camera off this long, or moved this far, starts a new scene | pack, draft |
 | `broll_min`, `broll_max` | 0.9, 3.5 s | broll, draft | length of a b-roll pick | draft, broll |

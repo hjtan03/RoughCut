@@ -158,6 +158,139 @@ def _style_name(style: str | dict[str, Any]) -> str:
     )
 
 
+def first_pass_lines(project) -> list[str]:
+    """The question the edit answers, how it is told, and what the editor assumed without asking."""
+    from . import mode, storyboard
+
+    try:
+        sb = storyboard.load(project)
+    except storyboard.StoryboardError:
+        sb = None
+    how = mode.read(project)
+    if sb is None and how is None:
+        return []
+    out = []
+    if sb is not None:
+        out += [f"**The question:** {sb.question}", ""]
+    if how is not None:
+        told = "with your voiceover" if how == "voiceover" else "without a voiceover"
+        out += [f"Edited {told} (`roughcut mode {project.name}` changes that; each mode keeps its own plan).", ""]
+    if sb is not None and sb.confirmed:
+        out += ["## What you told me", ""] + [f"- {a}" for a in sb.confirmed] + [""]
+    if sb is not None and sb.assumed(how):
+        out += ["## Assumptions", "", "Decided without asking. Say which to change.", ""]
+        out += [f"- {a}" for a in sb.assumed(how)] + [""]
+    return out
+
+
+def voiceover_lines(project, tl: Timeline) -> list[str]:
+    """Where the voiceover stands in this version, and what it changed in the edit."""
+    if not tl.voice and not tl.voice_notes:
+        return []
+    rate = float(tl.rate)
+    said = sum(v.tl_dur for v in tl.voice) / rate
+    recorded = [v for v in tl.voice if v.state == "recorded"]
+    waiting = len(tl.voice) - len(recorded)
+    wpm = project.workspace.settings.voiceover_wpm
+    L = ["## Voiceover", ""]
+    if tl.carry_over:
+        L += [f"**{tl.carry_over}**", ""]
+    head = f"{len(tl.voice)} line{'s' if len(tl.voice) != 1 else ''}, {fmt_seconds(said)} of voice. "
+    if not recorded:
+        head += (
+            f"None recorded yet: each line has the time it takes to read at {wpm:g} words a minute, and the "
+            "pictures under it are sized to that. The Resolve timeline has those pictures and no voice yet."
+        )
+    elif waiting:
+        head += f"{len(recorded)} recorded; {waiting} still at the reading speed of {wpm:g} words a minute."
+    else:
+        unread = [str(ln.number) for ln in tl.script.values() if ln.unrecorded]
+        head += (
+            f"Line {', '.join(unread)} not recorded, and left out; the rest is recorded: "
+            if unread
+            else "All recorded: "
+        ) + "the pictures are timed to your reading, and your voice is not stretched or squeezed."
+    if recorded:
+        quiet = max((ln.quiet_by for ln in tl.script.values() if ln.file is not None), default=0.0)
+        level = (
+            f"about {quiet:g} dB under the dialogue target, because its loudest moments leave no room to turn it up "
+            '(see "Check these")'
+            if quiet > 0
+            else "levelled to the dialogue target"
+        )
+        head += (
+            f" The voice is on its own audio track in the Resolve timeline, {level}; camera sound and music are "
+            "lowered under it."
+        )
+    L += [head, ""]
+    if any(v.scratch for v in tl.voice):
+        L += [
+            "The voice in the preview is a computer reading, there to judge the timing. It is in the preview only: "
+            "the Resolve timeline does not contain it.",
+            "",
+        ]
+    L += ["| line | at | time | items under it | |", "|---|---|---|---|---|"]
+    for v in tl.voice:
+        state = "to record"
+        if v.state == "recorded":
+            state = {
+                "changed": f"recorded, worded differently: “{_cell(v.heard)}”",
+                "uncertain": f"**uncertain, check it**: “{_cell(v.heard)}”",
+            }.get(v.match, "recorded")
+        if v.short:
+            state += f" · **no picture for {v.short / rate:.1f} s**"
+        items = ", ".join(str(i) for i in v.items)
+        L.append(f"| {v.line} | {_tc(tl, v.tl_start)} | {v.tl_dur / rate:.1f} s | {items} | {state} |")
+    voiced = {v.line for v in tl.voice}
+    for ln in tl.script.values():  # every line of the script has a row: none goes missing without a word
+        if ln.number in voiced:
+            continue
+        fate = (
+            f"shown as text: “{_cell(ln.card)}”"
+            if ln.use == "card"
+            else "**not recorded: left out**"
+            if ln.unrecorded
+            else "left out (the plan skips it)"
+            if ln.use == "skip"
+            else "no pictures in the plan"
+        )
+        L.append(f"| {ln.number} | | | | {fate} |")
+    L.append("")
+    if tl.voice_notes:
+        L += ["Changed to fit the voice:", ""] + [f"- {n}" for n in tl.voice_notes] + [""]
+    L += _unused_speech(project)
+    if waiting:
+        L += [
+            f"To record: open `projects/{project.name}/recording-page.html`, read the lines, and put the recording "
+            f"in `projects/{project.name}/voiceover/` (one long take or many files, in any order, retakes welcome).",
+            "",
+        ]
+    return L
+
+
+def _unused_speech(project) -> list[str]:
+    """What was said in the recordings and is in no take that is used (retakes and false starts aside)."""
+    from . import recording
+
+    takes = recording.load(project)
+    rest = [
+        u
+        for u in (takes or {}).get("unused", [])
+        if isinstance(u, dict) and not str(u.get("why", "")).startswith(("an earlier take", "a false start"))
+    ]
+    if not rest:
+        return []
+    return [
+        "Said in the recording but not used:",
+        "",
+        *[
+            f"- `{u.get('file')}` at {fmt_seconds(float(u.get('in', 0)))}: “{_cell(str(u.get('heard', '')))}” ({u.get('why')})"
+            for u in rest
+        ],
+        "",
+    ]
+
+
 def write_report(
     project,
     tl: Timeline,
@@ -177,8 +310,11 @@ def write_report(
         "",
     ]
 
+    L += first_pass_lines(project)
+    L += voiceover_lines(project, tl)
     L += ["## Files", ""]
     names = {
+        "page": "the recording page, in the project folder: every line with its pictures, and a script-only view",
         "fcpxml": "Resolve timeline",
         "srt": "captions (subtitle track)",
         "chapters": "YouTube chapters",
@@ -264,7 +400,8 @@ def write_report(
         same_item, above = el.item == above, el.item
         ln = f"{el.tl_dur / float(tl.rate):.1f}s"
         if isinstance(el, Black):
-            L.append(f"| {el.item} | {at} | {ln} | — | black | {_cell(el.why)} | |")
+            what = f"card: “{_cell(el.card)}”" if el.card else "**no picture**" if el.short_for else "black"
+            L.append(f"| {el.item} | {at} | {ln} | — | {what} | {_cell(el.why)} | |")
             continue
         flags = []
         if el.scale > 1.001:
@@ -289,7 +426,8 @@ def write_report(
         L += (
             ["## Labels", ""]
             + [
-                f"- {_tc(tl, ov.tl_start)} ({ov.tl_dur / float(tl.rate):.1f}s) “{ov.text}” · {_style_name(ov.style)}"
+                f"- {_tc(tl, ov.tl_start)} ({ov.tl_dur / float(tl.rate):.1f}s) “{' / '.join(ov.text.split(chr(10)))}” · "
+                f"{'text card, ' if ov.card else ''}{_style_name(ov.style)}"
                 for ov in tl.overlays
             ]
             + [""]
@@ -318,7 +456,12 @@ def write_report(
         L += [
             f"## Not used ({fmt_seconds(total)})",
             "",
-            "Everything here is in the left-out reel. Ask for any of it back by clip + time.",
+            (
+                "Everything here is in the left-out reel. Ask for any of it back by clip + time."
+                if outputs.get("reel")
+                else "No left-out reel was made for this build (`roughcut build "
+                f"{project.name} --reel` makes one). Ask for any of this back by clip + time."
+            ),
             "",
         ]
         for src, a, b in unused[:80]:

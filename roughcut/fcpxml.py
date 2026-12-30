@@ -241,6 +241,10 @@ def write(tl: Timeline, path: Path, event_name: str = "RoughCut") -> Path:
             connected.setdefault(host_index(ov.tl_start), []).append(("overlay", ov))
     for mu in tl.music:
         connected.setdefault(host_index(mu.tl_start), []).append(("music", mu))
+    for vc in tl.voice:
+        # Only a recording of the user's is ever written: `file` is never the preview's scratch voice.
+        if vc.file is not None and vc.info is not None:
+            connected.setdefault(host_index(vc.tl_start), []).append(("voice", vc))
     markers: dict[int, list[MarkerCue]] = {}
     for mk in tl.markers:
         markers.setdefault(host_index(mk.tl_frame), []).append(mk)
@@ -297,7 +301,7 @@ def write(tl: Timeline, path: Path, event_name: str = "RoughCut") -> Path:
                 spine,
                 "gap",
                 {
-                    "name": f"black · {el.why}" if el.why else "black",
+                    "name": f"card · {el.card[:60]}" if el.card else (f"black · {el.why}" if el.why else "black"),
                     "offset": fcp_time(offset),
                     "start": "0s",
                     "duration": fcp_time(duration),
@@ -323,6 +327,24 @@ def write(tl: Timeline, path: Path, event_name: str = "RoughCut") -> Path:
                         "format": seq_fmt,
                     },
                 )
+            elif kind == "voice":
+                vid = res.audio_asset(cue.file, cue.info)
+                file_in = Fraction(round(cue.file_in * float(rate)), 1) * fd
+                vnode = ET.SubElement(
+                    node,
+                    "asset-clip",
+                    {
+                        "ref": vid,
+                        "lane": "-2",
+                        "offset": fcp_time(local),
+                        "name": f"voiceover · line {cue.line}",
+                        "start": fcp_time(file_in),
+                        "duration": fcp_time(cue.tl_dur * fd),
+                        "audioRole": "dialogue",
+                    },
+                )
+                if abs(cue.gain_db) > 0.05:
+                    ET.SubElement(vnode, "adjust-volume", {"amount": f"{cue.gain_db:.1f}dB"})
             else:
                 mid = res.audio_asset(cue.file, cue.info)
                 file_in = Fraction(round(cue.file_in * float(rate)), 1) * fd

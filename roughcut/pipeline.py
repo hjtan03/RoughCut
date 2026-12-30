@@ -12,7 +12,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from . import cachefile, deliver, fcpxml, frames, media, overlays, report, resolve, taste
+from . import cachefile, deliver, fcpxml, frames, media, overlays, recording, report, resolve, taste, voiceover
 from .analyze import timed
 from .build import Builder, BuildError, Timeline
 from .config import Workspace
@@ -227,6 +227,10 @@ def check(proj: Project, plan_path: Path | None = None) -> tuple[Timeline, dict,
     plan = Plan.load(plan_path or proj.plan_file)
     b = Builder(proj, plan, settings=taste.settings_for(proj))
     b.label_styles = taste.load(ws).get("label_styles", {})
+    try:
+        b.voice = voiceover.lines_for(proj, plan, b.s)
+    except voiceover.ScriptError as e:
+        raise BuildError([f"script.md: {x}" for x in e.errors]) from e
     tl = b.build()
     old = stale_probes(proj)
     if old:
@@ -236,8 +240,61 @@ def check(proj: Project, plan_path: Path | None = None) -> tuple[Timeline, dict,
             "frame rate are read again"
         )
     tl.warnings += resolve.warnings(tl)
+    tl.warnings += _storyboard_notes(proj, plan)
+    tl.warnings += _recording_notes(proj, tl, {n for it in plan.items for n in getattr(it, "vo", ())})
     eff = taste.effective(ws)
     return tl, timeline_metrics(tl), eff
+
+
+def _recording_notes(proj: Project, tl: Timeline, placed: set[int]) -> list[str]:
+    """Recordings that the edit does not know about yet, and what the recordings it knows mean for
+    the edit. `placed`: the lines the plan gives pictures to."""
+    if not tl.script:
+        return []
+    found = recording.files(proj)
+    takes = recording.load(proj)
+    match = f"`roughcut voiceover match {proj.name}`"
+    if found and takes is None:
+        n = len(found)
+        return [
+            f"{n} recording{'s' if n != 1 else ''} in voiceover/ {'are' if n != 1 else 'is'} not matched to the script yet: {match}"
+        ]
+    if takes is not None and not recording.is_current(proj, takes):
+        return [f"the recordings in voiceover/ have changed since they were matched: {match}"]
+    out = []
+    for ln in tl.script.values():
+        if ln.unrecorded and ln.number in placed:
+            out.append(
+                f"voiceover line {ln.number} was not recorded: it is left out with its pictures and the gap closes. "
+                f'If the story needs the point, show it as text: {{"line": {ln.number}, "use": "card", "card": "…"}} '
+                'under "voiceover"'
+            )
+    quiet: dict[str, float] = {}
+    for ln in tl.script.values():
+        if ln.file is not None and ln.quiet_by > 0:
+            quiet[ln.file.name] = ln.quiet_by
+    if quiet:
+        which = ", ".join(f"{name} by {by:g} dB" for name, by in sorted(quiet.items()))
+        out.append(
+            f"your voice stays under the talking on camera ({which}): its loudest moments are already at full "
+            "level, so it cannot be turned up further without distorting. Put a limiter on the voice track in "
+            "Resolve, or record a little further from the microphone"
+        )
+    return out
+
+
+def _storyboard_notes(proj: Project, plan: Plan) -> list[str]:
+    """Where the plan has drifted from the storyboard it was written from."""
+    from . import mode, storyboard
+
+    try:
+        sb = storyboard.load(proj)
+    except storyboard.StoryboardError as e:
+        n = len(e.errors)
+        return [f"storyboard.json has {n} problem{'s' if n != 1 else ''}: `roughcut storyboard {proj.name}` lists them"]
+    if sb is None:
+        return []
+    return storyboard.plan_notes(sb, [it.section for it in plan.items], mode.read(proj))
 
 
 def build(
@@ -246,6 +303,7 @@ def build(
     preview: bool | None = None,
     reel: bool | None = None,
     version: str | None = None,
+    scratch_voice: bool = False,
 ) -> dict[str, Path | None]:
     ws = proj.workspace
     add_font_dirs(ws.settings.font_dirs)
@@ -254,6 +312,18 @@ def build(
         raise FileNotFoundError(f"No plan at {plan_path}. Write one, or run `roughcut draft {proj.name}`.")
     with timed("timeline"):
         tl, metrics, eff = check(proj, plan_path)
+    want_preview = preview if preview is not None else ws.settings.preview
+    if scratch_voice:
+        if not tl.voice:
+            raise ValueError("--scratch-voice reads voiceover lines aloud, and this plan has none")
+        if not want_preview:
+            raise ValueError("--scratch-voice is heard in the preview only: leave out --no-preview")
+        if voiceover.speaker() is None:
+            raise ValueError("the scratch voice needs macOS `say` (or espeak-ng), and neither is installed")
+    try:
+        earlier: Path | None = latest_out(proj)
+    except (OSError, ValueError):
+        earlier = None
     out = proj.out_dir / plain_name(version or _next_version(proj), "version")
     if (out / "timeline.json").exists():  # the last file a build writes: a build that failed can be retried
         raise ValueError(
@@ -261,6 +331,19 @@ def build(
         )
     own_folder(out)
     shutil.copy2(plan_path, out / "plan.json")
+    if (proj.root / "storyboard.json").is_file():
+        shutil.copy2(proj.root / "storyboard.json", out / "storyboard.json")
+    if tl.voice or tl.voice_notes:  # the words this version was timed to, and the takes it used
+        shutil.copy2(voiceover.script_path(proj), out / voiceover.SCRIPT_NAME)
+        if recording.takes_path(proj).is_file():
+            shutil.copy2(recording.takes_path(proj), out / recording.TAKES_NAME)
+        if earlier is not None and earlier != out and (earlier / "timeline.json").is_file():
+            # Said where it cannot be missed: in the terminal now, and at the top of report.md.
+            tl.carry_over = (
+                f"{out.name} is a new timeline. Anything you changed in Resolve on {earlier.name} or an earlier "
+                f"version is not in it: make those changes again on {out.name}, or keep working in the old one."
+            )
+            log.warning("%s", tl.carry_over)
     tdata = taste.load(ws)
     styles = tdata.get("label_styles", {})
 
@@ -291,7 +374,16 @@ def build(
             with timed("left-out reel"):
                 parts = deliver.reel_segments(proj, tl, encoder=s.video_encoder)
             joining = beside.submit(deliver.join_reel, parts, reel_file) if parts else None
-        if preview if preview is not None else s.preview:
+        if want_preview:
+            if scratch_voice:
+                with timed("scratch voice"):
+                    voiceover.scratch_voice(proj, tl, s.voiceover_wpm)
+                gaps = [str(c.line) for c in tl.voice if c.file is None and voiceover.BLANK.search(c.text)]
+                if gaps:
+                    log.info(
+                        "scratch voice: line %s has a blank; it reads the rest and stays silent for the blank",
+                        ", ".join(gaps),
+                    )
             log.info("rendering preview (%s)…", fmt_seconds(tl.duration))
             with timed("preview"):
                 outputs["preview"] = deliver.render_preview(
@@ -303,7 +395,10 @@ def build(
     unused = deliver.unused_ranges(proj, tl)
     for src, why in deliver.unusable_sources(proj):
         log.warning("%s (%s) is in neither the edit nor the left-out reel: %s", src.id, src.name, why)
+    from . import mode as mode_mod
+
     stats = {
+        "mode": mode_mod.read(proj),  # which of the two edits this version is; None before there were two
         "duration": round(tl.duration, 3),
         "fps": str(tl.rate),
         "metrics": metrics,
@@ -313,6 +408,7 @@ def build(
         "labels": [
             {
                 "n": o.number,
+                **({"card": o.card} if o.card else {}),
                 "text": o.text,
                 "at": round(o.tl_start / float(tl.rate), 3),
                 "dur": round(o.tl_dur / float(tl.rate), 3),
@@ -320,6 +416,21 @@ def build(
             for o in tl.overlays
         ],
         "captions": [[round(c.start, 3), round(c.end, 3), c.text] for c in tl.captions],
+        "voiceover": [
+            {
+                "line": v.line,
+                "at": round(v.tl_start / float(tl.rate), 3),
+                "dur": round(v.tl_dur / float(tl.rate), 3),
+                "state": v.state,
+                "items": v.items,
+                **({"no_picture": round(v.short / float(tl.rate), 3)} if v.short else {}),
+                **({"file": v.file.name, "file_in": round(v.file_in, 3), "gain_db": v.gain_db} if v.file else {}),
+                **({"match": v.match} if v.match else {}),
+                "text": v.text,
+            }
+            for v in tl.voice
+        ],
+        "voiceover_notes": tl.voice_notes,
         "gains": {
             g.clip: {
                 "speech_lufs": g.lufs,
@@ -344,6 +455,12 @@ def build(
         unused,
         overlays.missing_fonts(tl, styles),
     )
+    if tl.voice:
+        with timed("recording page"):
+            page = voiceover.write_page(proj, tl, tl.script, s.voiceover_wpm)
+            # Once every line is read there is nothing to record: the page is kept up to date, not pointed at.
+            waiting = any(ln.use == "voice" and ln.state != "recorded" for ln in tl.script.values())
+            outputs["page"] = page if waiting else None
     _latest(proj, out)
     log.debug("built %s: %.3f s, %d shots", out, tl.duration, len(tl.pieces))
     for w in tl.warnings:
@@ -357,6 +474,10 @@ def _el_dict(tl: Timeline, e) -> dict:
     d = {"item": e.item, "at": round(e.tl_start / float(tl.rate), 3), "dur": round(e.tl_dur / float(tl.rate), 3)}
     if isinstance(e, Black):
         d["black"] = True
+        if e.card:
+            d["card"] = e.card
+        if e.short_for:
+            d["no_picture_for_line"] = e.short_for
     else:
         d.update(
             clip=e.clip,
@@ -417,7 +538,8 @@ def where(proj: Project, when: str, version: str | None = None) -> str:
         f0 = round(e["at"] * float(rate))
         if f0 <= frame < f0 + round(e["dur"] * float(rate)):
             if e.get("black"):
-                return f"{when}{note} → item {e['item']} (black beat)"
+                what = f"text card: “{e['card']}”" if e.get("card") else "black beat"
+                return f"{when}{note} → item {e['item']} ({what})"
             src_t = e["src_in"] + (t - e["at"])
             line = f"{when}{note} → item {e['item']}: {e['clip']} at {src_t:.2f}s (piece {e['src_in']:.2f}–{e['src_out']:.2f}s"
             if e.get("scale", 1) > 1.001:
@@ -499,10 +621,14 @@ def cut_frames(
     else:
         for prev, cur in zip(data["elements"], data["elements"][1:]):
             c = cur["at"]
-            pairs += [(f"#{prev['item']} end", max(0.0, c - 2 * fd)), (f"#{cur['item']} start", c + fd)]
+            if prev["item"] == cur["item"]:  # a cut inside one item: a pause or a filler taken out
+                names = (f"#{prev['item']} before cut", f"#{cur['item']} after cut")
+            else:
+                names = (f"#{prev['item']} end", f"#{cur['item']} start")
+            pairs += [(names[0], max(0.0, c - 2 * fd)), (names[1], c + fd)]
     frames = media.grab_frames(video, [t for _, t in pairs], width)
     font = load_font(None, 14)
-    cols = 6
+    cols = 6 if width <= 480 else 2  # big frames: two across, to read what is small
     sheets = []
     qa = out / "qa"
     own_folder(qa)

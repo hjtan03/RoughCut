@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import shlex
 from dataclasses import fields
@@ -97,3 +98,51 @@ def test_every_module_is_in_the_architecture_table():
     table = _section((ROOT / "docs" / "architecture.md").read_text(), "Modules")
     for f in (ROOT / "roughcut").glob("[a-z]*.py"):
         assert f"`{f.stem}`" in table, f"{f.name} is missing from docs/architecture.md > Modules"
+
+
+# ---------------------------------------------------------------- the skill's examples really work
+
+SKILL_DIR = ROOT / "roughcut" / "skill_data" / "roughcut"
+
+
+def _blocks(text: str, kind: str) -> list[str]:
+    return re.findall(rf"```{kind}\n(.*?)```", text, flags=re.DOTALL)
+
+
+def test_the_storyboard_the_skill_shows_is_one_roughcut_accepts():
+    from roughcut import storyboard
+
+    text = (SKILL_DIR / "references" / "two-ways-to-edit.md").read_text()
+    sb = storyboard.from_dict(json.loads(_blocks(text, "json")[0]))
+    assert [b.id for b in sb.beats] == ["hook", "arrival", "history", "night"]
+    assert [b.id for b in sb.beats_in("no-voiceover")] == ["hook", "arrival", "night"]  # "history" is dropped
+
+
+def test_the_script_the_skill_shows_is_one_roughcut_reads():
+    from roughcut.voiceover import parse_script
+
+    text = (SKILL_DIR / "references" / "two-ways-to-edit.md").read_text()
+    lines = parse_script(_blocks(text, "markdown")[0])
+    assert [(ln.number, ln.beat) for ln in lines] == [(1, "hook"), (2, "hook"), (3, "history")]
+    assert lines[2].blanks == ["[BLANK: when did it open?]"]
+
+
+def test_the_voiceover_keys_the_plan_reference_shows_are_ones_the_plan_accepts():
+    from roughcut.plan import Plan
+
+    text = (SKILL_DIR / "references" / "plan-schema.md").read_text()
+    section = text.split("## voiceover")[1].split("\n## ")[0]
+    items, options = _blocks(section, "json")
+    plan = Plan.from_dict(json.loads("{" + f'"items": [{items}], {options}' + "}"))
+    assert [it.vo for it in plan.items] == [(3,), (3,), (4, 5)]
+    assert {n: o.use for n, o in plan.voiceover.items()} == {3: "voice", 7: "card", 9: "skip", 12: "voice"}
+
+
+def test_the_skill_starts_the_workflow_and_knows_both_modes():
+    skill = (SKILL_DIR / "SKILL.md").read_text()
+    head = skill.split("---")[1]
+    for phrase in ("edit my Tokyo trip", "no voiceover", "I'm feeling lazy"):
+        assert phrase in head, f"the skill's description does not mention “{phrase}”"
+    assert "at most 8 short questions" in skill and "[BLANK:" in skill
+    two = (SKILL_DIR / "references" / "two-ways-to-edit.md").read_text()
+    assert "ask nothing at all" in two and "changes they made in Resolve to an earlier version are not in it" in two

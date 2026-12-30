@@ -46,9 +46,36 @@ class Take:
 def _takes(a: Analysis, fillers: set[str]) -> list[Take]:
     out = []
     for utt in utterances(a.words, a.transcript.segments):
-        norm = [n for n in (normalize(w.text) for w in utt) if n and n not in fillers]
-        if norm:
-            out.append(Take(utt, norm))
+        for part in _restarts(utt, fillers):
+            norm = [n for n in (normalize(w.text) for w in part) if n and n not in fillers]
+            if norm:
+                out.append(Take(part, norm))
+    return out
+
+
+RESTART_HEAD = 2  # words a sentence shares with the one before it to be looked at as a second try
+
+
+def _restarts(utt: list[Word], fillers: set[str]) -> list[list[Word]]:
+    """`utt` cut where the speaker starts the sentence again without a pause ("So the first thing
+    we are going to. So the first thing I learned is…"): each try becomes a take of its own, so the
+    abandoned one can be told from the real line. Anything else stays one take."""
+    sentences: list[list[Word]] = [[]]
+    for w in utt:
+        sentences[-1].append(w)
+        if w.text.rstrip().endswith((".", "?", "!", "…")):
+            sentences.append([])
+    sentences = [s for s in sentences if s]
+
+    def head(s: list[Word]) -> list[str]:
+        return [n for n in (normalize(w.text) for w in s) if n and n not in fillers][:RESTART_HEAD]
+
+    out: list[list[Word]] = [sentences[0]]
+    for prev, s in zip(sentences, sentences[1:]):
+        if len(head(s)) == RESTART_HEAD and head(prev) == head(s):
+            out.append(list(s))
+        else:
+            out[-1] = out[-1] + s
     return out
 
 
@@ -94,6 +121,24 @@ def _lcs_ends_matched(a: list[str], b: list[str]) -> tuple[int, bool]:
     return dp[0][0], last_matched
 
 
+# Words a finished sentence does not end on: after one of these the speaker broke off.
+OPEN_ENDS = frozenset(
+    "a an the to of in on at for with from into and but or so because if when "
+    "is are was were am be been i we they he she my our your their very really".split()
+)
+RESTART_SHARED = 3  # words two tries share at the start before the first one counts as broken off
+
+
+def _broke_off(early: list[str], late: list[str]) -> bool:
+    """`early` starts like `late`, goes another way and stops mid-thought: "so the first thing we are
+    going to" before "so the first thing I learned is…". Two finished sentences with the same opening
+    ("we went to the beach", "we went to the museum") are not this."""
+    shared = 0
+    while shared < min(len(early), len(late)) and early[shared] == late[shared]:
+        shared += 1
+    return RESTART_SHARED <= shared < len(early) and early[-1] in OPEN_ENDS
+
+
 def retake_score(early: list[str], late: list[str]) -> float:
     """How likely `early` is an abandoned or earlier attempt at the line `late` (0..1)."""
     early, late = _expand(early), _expand(late)
@@ -110,6 +155,8 @@ def retake_score(early: list[str], late: list[str]) -> float:
             return 1.0
     if n < 3:
         return 0.0
+    if _broke_off(early, late):
+        return 1.0
     # The same line again with small changes: (almost) every word of the early take, including its
     # final content word, appears in order in the later take.
     common, last_ok = _lcs_ends_matched(early, late)

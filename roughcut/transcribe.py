@@ -451,3 +451,49 @@ def join_words(texts) -> str:
 
 def normalize(text: str) -> str:
     return " ".join(_PUNCT.sub(" ", text).lower().split())
+
+
+_ONES = (
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+    "sixteen seventeen eighteen nineteen"
+).split()
+_TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
+_MONEY = {"$": "dollars", "¥": "yen", "€": "euros", "£": "pounds"}
+_NUMBER = re.compile(r"([$¥€£]?)(\d[\d,]*)(?:\.(\d+))?(%?)")
+
+
+def number_words(n: int) -> list[str]:
+    """`n` as it is said: 3000 -> three thousand, 450 -> four hundred fifty (no "and")."""
+    if n < 20:
+        return [_ONES[n]]
+    if n < 100:
+        return [_TENS[n // 10 - 2]] + ([_ONES[n % 10]] if n % 10 else [])
+    if n < 1000:
+        return [_ONES[n // 100], "hundred"] + (number_words(n % 100) if n % 100 else [])
+    for size, name in ((10**9, "billion"), (10**6, "million"), (1000, "thousand")):
+        if n >= size:
+            return number_words(n // size) + [name] + (number_words(n % size) if n % size else [])
+    return []
+
+
+def spoken_tokens(text: str) -> list[str]:
+    """The words of `text` as they are said aloud, for comparing what was written with what a
+    recogniser heard: it writes "3,000", "9%" and "$20" where the script says "three thousand",
+    "nine percent" and "twenty dollars". Numbers become words on both sides, and the "and" inside a
+    number ("four hundred and fifty") is dropped."""
+
+    def said(m: re.Match[str]) -> str:
+        money, whole, decimals, percent = m.groups()
+        words = number_words(int(whole.replace(",", "")))
+        if decimals:
+            words += ["point"] + [_ONES[int(d)] for d in decimals]
+        return " " + " ".join(words + ([_MONEY[money]] if money else []) + (["percent"] if percent else [])) + " "
+
+    tokens = normalize(_NUMBER.sub(said, text)).split()
+    sizes = {"hundred", "thousand", "million", "billion"}
+    counting = set(_ONES) | set(_TENS)
+    return [
+        t
+        for i, t in enumerate(tokens)
+        if not (t == "and" and 0 < i < len(tokens) - 1 and tokens[i - 1] in sizes and tokens[i + 1] in counting)
+    ]

@@ -80,6 +80,16 @@ def test_find_ignores_capitals_punctuation_and_fillers(talk):
     assert wm.find(words, "?!", {"um"}) == []
 
 
+def test_find_reads_a_number_however_the_recogniser_split_it():
+    """footage.md printed "1,130 yen"; the words were `1` and `,130`, and the phrase was "not said"."""
+    split = words_from([(0.0, 0.3, "total."), (0.4, 0.5, "1"), (0.5, 0.9, ",130"), (1.0, 1.3, "yen.")])
+    whole = words_from([(0.0, 0.3, "total."), (0.4, 0.9, "1,130"), (1.0, 1.3, "yen.")])
+    assert wm.find(split, "1,130 yen", set()) == [(1, 3)]
+    assert wm.find(split, "Total. 1,130", set()) == [(0, 2)]
+    assert wm.find(whole, "1,130 yen", set()) == [(1, 2)]
+    assert wm.find(whole, "130 yen", set()) == []  # never from the middle of a word
+
+
 def test_a_found_phrase_is_a_plan_item_that_builds_to_those_words(talk):
     out = wm.find_lines(talk.project, talk.project.sources, "best tofu")
     items = [json.loads(ln) for ln in out if ln.lstrip().startswith("{")]

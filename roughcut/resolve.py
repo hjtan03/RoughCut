@@ -39,12 +39,21 @@ def _start_in_wav(path: Path) -> float:
         return 0.0
 
 
+STANDING = "Resolve does not show markers from an FCPXML"
+
+
+def is_standing(warning: str) -> bool:
+    """A note that is true of every plan with a marker in it: nothing in the plan can clear it, so it
+    is not counted with the warnings that can."""
+    return warning.startswith(STANDING)
+
+
 def warnings(tl: Timeline) -> list[str]:
     out: list[str] = []
     if tl.markers:
         n = len(tl.markers)
         out.append(
-            f"Resolve does not show markers from an FCPXML: {'this note' if n == 1 else f'these {n} notes'} will not be "
+            f"{STANDING}: {'this note' if n == 1 else f'these {n} notes'} will not be "
             'on the timeline. Go through "Markers" in report.md instead, by timecode'
         )
     out += _rates(tl)

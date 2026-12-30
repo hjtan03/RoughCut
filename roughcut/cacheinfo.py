@@ -1,12 +1,14 @@
-"""What the workspace cache holds and how big it is (`roughcut clean --cache`)."""
+"""What the workspace cache holds and how big it is (`roughcut clean --cache`), and how much an
+ingest is about to add to it."""
 
 from __future__ import annotations
 
 import os
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import micsync
+from . import cachefile, media, micsync
 from .config import Workspace
 from .project import Project
 
@@ -131,3 +133,127 @@ def lines(rep: CacheReport) -> list[str]:
             f"file{'s' if rep.unused[1] != 1 else ''} no project uses."
         )
     return out
+
+
+# --- what an ingest is about to write ---------------------------------------------------------
+
+BIG = 1_000_000_000  # an ingest that writes this much or more says so first and is checked against the free space
+SOUND_RATE = 32_000  # bytes a second of audio16k.wav: 16 kHz, one channel, 16 bits
+# Bytes a second of a 540p proxy, for a workspace with none to go by. A handheld 4K 59.94 fps clip
+# came to 190 000; a busier picture takes more, and for a warning about a full disk a figure that is
+# too high costs less than one that is too low.
+PROXY_RATE_540 = 300_000
+LEARN_FROM = 600.0  # seconds of footage with a proxy in the cache before the workspace's own figure is used
+
+
+@dataclass
+class IngestSize:
+    clips: int = 0  # proxies to make
+    proxies: int = 0  # bytes they will add
+    sound: int = 0  # bytes of analysis sound to add
+    measured: bool = False  # the proxy figure comes from this workspace's own proxies
+
+    @property
+    def total(self) -> int:
+        return self.proxies + self.sound
+
+
+def proxy_rate(ws: Workspace, height: int) -> tuple[float, bool]:
+    """(bytes a second of footage for a proxy of this height, was that measured here?). The proxies
+    are encoded to a quality, not to a size, so the footage decides: what this workspace's own
+    proxies came to is the best guide, once there is enough of them."""
+    from .analyze import proxy_height_at
+
+    size_sum, seconds = 0, 0.0
+    for d in ws.cache_dir.iterdir() if ws.cache_dir.is_dir() else []:
+        proxy = d / media.PROXY
+        if not proxy.is_file() or proxy_height_at(d) != height:
+            continue
+        facts = cachefile.read_json(d / "analysis.json")
+        dur = facts.get("duration") if isinstance(facts, dict) else None
+        if isinstance(dur, (int, float)) and dur > 0:
+            size_sum += proxy.stat().st_size
+            seconds += float(dur)
+    if seconds >= LEARN_FROM:
+        return size_sum / seconds, True
+    return PROXY_RATE_540 * (height / 540) ** 2, False
+
+
+def _size_of(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
+def ingest_size(proj: Project, force: bool = False, proxy: bool = True) -> IngestSize:
+    """How much `roughcut ingest` will add to the cache for this project. Reads only: no folder is
+    made. A file that is made again replaces the old one, so only the difference counts."""
+    from .analyze import proxy_wanted
+
+    ws = proj.workspace
+    height = int(ws.settings.proxy_height)
+    rate, measured = proxy_rate(ws, height)
+    out = IngestSize(measured=measured)
+    for src in proj.sources:
+        if src.missing or src.changed:
+            continue
+        d = ws.cache_dir / src.key
+        dur = max(0.0, float(src.info.duration))
+        if proxy and src.info.has_video and proxy_wanted(d, height, force):
+            out.clips += 1
+            out.proxies += max(0, round(rate * dur) - _size_of(d / media.PROXY))
+        if src.info.has_audio and (force or not (d / "audio16k.wav").is_file()):
+            out.sound += max(0, round(SOUND_RATE * dur) - _size_of(d / "audio16k.wav"))
+    return out
+
+
+def free_bytes(path: Path) -> int:
+    """Free space on the disk that holds `path` (which need not exist yet)."""
+    p = path.resolve()
+    while not p.exists() and p != p.parent:
+        p = p.parent
+    return shutil.disk_usage(p).free
+
+
+def ingest_notice(est: IngestSize, free: int, height: int) -> str:
+    """One line before a big ingest: what it writes and what that leaves."""
+    parts = []
+    if est.proxies:
+        parts.append(
+            f"{height}p working copies of {est.clips} clip{'s' if est.clips != 1 else ''} ({size(est.proxies)})"
+        )
+    if est.sound:
+        parts.append(f"sound for analysis ({size(est.sound)})")
+    basis = ""
+    if est.proxies:
+        basis = (
+            " The figure for the working copies comes from the ones already in this workspace."
+            if est.measured
+            else " The figure for the working copies is a first guess, on the high side: this workspace has too few to go by."
+        )
+    return (
+        f"this ingest writes about {size(est.total)} to the workspace's disk: {' and '.join(parts)}. "
+        f"Free now: {size(free)}; after: about {size(max(0, free - est.total))}.{basis}"
+    )
+
+
+def ingest_stop(est: IngestSize, free: int, floor_gb: float, proxy: bool) -> str | None:
+    """Why this ingest should not start as it is, with what to do, or None if there is room."""
+    after = free - est.total
+    if after >= floor_gb * 1e9:
+        return None
+    why = (
+        f"There is not room for it: about {size(est.total)} to write, {size(free)} free."
+        if after < 0
+        else f"That would leave about {size(after)} free, less than the {floor_gb:g} GB kept free "
+        "(`min_free_gb` in roughcut.toml)."
+    )
+    ways = ["free some space (`roughcut clean --cache` shows what the cache holds) and run this again"]
+    if proxy and est.proxies:
+        ways.append(
+            f"add --no-proxy to make no working copies ({size(est.proxies)} less; contact sheets and previews are slower)"
+        )
+    if after >= 0:
+        ways.append("add --low-disk to go ahead anyway")
+    return f"{why} Nothing was started. To go on: " + "; or ".join(ways) + "."

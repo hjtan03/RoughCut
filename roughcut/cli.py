@@ -286,8 +286,12 @@ def new(name: str, footage: tuple[Path, ...], order: str) -> None:
 @click.option("--force", is_flag=True, help="Redo analysis even if cached.")
 @click.option("--no-transcribe", is_flag=True, help="Skip speech-to-text (b-roll only).")
 @click.option("--no-proxy", is_flag=True, help="Don't make low-res proxies (slower sheets/previews).")
-def ingest(name: str, force: bool, no_transcribe: bool, no_proxy: bool) -> None:
-    """Transcribe and analyse every clip (cached per file; re-runs are instant)."""
+@click.option("--low-disk", is_flag=True, help="Go ahead even if this leaves less free space than min_free_gb.")
+def ingest(name: str, force: bool, no_transcribe: bool, no_proxy: bool, low_disk: bool) -> None:
+    """Transcribe and analyse every clip (cached per file; re-runs are instant).
+
+    An ingest that writes 1 GB or more says how much first, and stops before it starts if that would
+    leave less than min_free_gb (10) GB free."""
     from .pipeline import add_sources
     from .pipeline import ingest as do_ingest
 
@@ -299,9 +303,19 @@ def ingest(name: str, force: bool, no_transcribe: bool, no_proxy: bool) -> None:
         raise click.ClickException(_no_clips(proj))
     import time
 
-    from . import analyze
+    from . import analyze, cacheinfo
     from .timebase import fmt_seconds
 
+    settings = proj.workspace.settings
+    est = cacheinfo.ingest_size(proj, force=force, proxy=not no_proxy)
+    if est.total >= cacheinfo.BIG:
+        free = cacheinfo.free_bytes(proj.workspace.cache_dir)
+        click.echo(cacheinfo.ingest_notice(est, free, int(settings.proxy_height)))
+        stop = cacheinfo.ingest_stop(est, free, float(settings.min_free_gb), proxy=not no_proxy)
+        if stop and not (low_disk and free >= est.total):
+            raise click.ClickException(stop)
+        if stop:
+            click.echo(f"going ahead with less than {float(settings.min_free_gb):g} GB left free (--low-disk)")
     t0 = time.perf_counter()
     stats: dict = {}
     failed = do_ingest(proj, force=force, transcribe=not no_transcribe, proxy=not no_proxy, stats=stats)

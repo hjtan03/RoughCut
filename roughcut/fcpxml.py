@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from .build import Black, MarkerCue, Piece, Timeline
-from .media import MediaInfo
+from .media import MediaInfo, probe
 from .timebase import fcp_time, frames_to_seconds
 
 STANDARD_FORMAT_NAMES = {
@@ -131,6 +131,30 @@ class _Resources:
         self.assets[key] = aid
         return aid
 
+    def rendered_asset(self, path: Path, rate: Fraction, w: int, h: int, has_audio: bool) -> str:
+        """A clip RoughCut rendered (a frame treatment): the timeline's size and rate, no timecode."""
+        key = str(path)
+        if key in self.assets:
+            return self.assets[key]
+        fmt = self.format(w, h, rate)
+        aid = self._id()
+        info = probe(path)
+        attrs = {
+            "id": aid,
+            "name": path.name,
+            "start": "0s",
+            "duration": fcp_time(frames_to_seconds(int(round(info.duration * float(rate))), rate)),
+            "hasVideo": "1",
+            "format": fmt,
+            "videoSources": "1",
+        }
+        if has_audio:
+            attrs.update(hasAudio="1", audioSources="1", audioChannels="2", audioRate="48000")
+        asset = ET.SubElement(self.el, "asset", attrs)
+        ET.SubElement(asset, "media-rep", {"kind": "original-media", "src": path.resolve().as_uri()})
+        self.assets[key] = aid
+        return aid
+
     def audio_asset(self, path: Path, info: MediaInfo) -> str:
         key = str(path)
         if key in self.assets:
@@ -194,9 +218,11 @@ def write(tl: Timeline, path: Path, event_name: str = "RoughCut") -> Path:
         return len(tl.elements) - 1
 
     # Give overlapping labels separate lanes so nothing lands on top of another clip.
+    # Bars and outlines go first, so they take the lowest lane and a label is drawn over them.
     lanes: dict[int, int] = {}
     lane_end: list[int] = []
-    for ov in sorted(tl.overlays, key=lambda o: o.tl_start):
+    on_top: list[Any] = [*sorted(tl.frames, key=lambda o: o.tl_start), *sorted(tl.overlays, key=lambda o: o.tl_start)]
+    for ov in on_top:
         for li, end in enumerate(lane_end):
             if end <= ov.tl_start:
                 lane_end[li] = ov.tl_start + ov.tl_dur
@@ -207,11 +233,18 @@ def write(tl: Timeline, path: Path, event_name: str = "RoughCut") -> Path:
             lanes[id(ov)] = len(lane_end)
 
     connected: dict[int, list[tuple[str, Any]]] = {}
+    for fc in tl.frames:
+        if fc.file is not None:
+            connected.setdefault(host_index(fc.tl_start), []).append(("frame", fc))
     for ov in tl.overlays:
         if ov.file is not None:
             connected.setdefault(host_index(ov.tl_start), []).append(("overlay", ov))
     for mu in tl.music:
         connected.setdefault(host_index(mu.tl_start), []).append(("music", mu))
+    for vc in tl.voice:
+        # Only a recording of the user's is ever written: `file` is never the preview's scratch voice.
+        if vc.file is not None and vc.info is not None:
+            connected.setdefault(host_index(vc.tl_start), []).append(("voice", vc))
     markers: dict[int, list[MarkerCue]] = {}
     for mk in tl.markers:
         markers.setdefault(host_index(mk.tl_frame), []).append(mk)
@@ -219,7 +252,28 @@ def write(tl: Timeline, path: Path, event_name: str = "RoughCut") -> Path:
     for k, el in enumerate(tl.elements):
         offset = el.tl_start * fd
         duration = el.tl_dur * fd
-        if isinstance(el, Piece):
+        if isinstance(el, Piece) and el.rendered is not None:
+            # A rendered frame treatment stands in for the camera file: the timeline's own size and
+            # rate, and no timecode, so its times are counted from its first frame.
+            info = el.src.info
+            aid = res.rendered_asset(el.rendered, rate, tl.width, tl.height, info.has_audio)
+            local0 = el.rendered_in * fd
+            node = ET.SubElement(
+                spine,
+                "asset-clip",
+                {
+                    "ref": aid,
+                    "offset": fcp_time(offset),
+                    "name": f"{_clip_name(el)} (blurred sides)",
+                    "start": fcp_time(local0),
+                    "duration": fcp_time(duration),
+                    "format": seq_fmt,
+                    "tcFormat": "NDF",
+                },
+            )
+            if el.volume_db is not None and info.has_audio:
+                ET.SubElement(node, "adjust-volume", {"amount": f"{max(-96.0, el.volume_db):.1f}dB"})
+        elif isinstance(el, Piece):
             info = el.src.info
             aid = res.video_asset(el.src.path, el.src.filename, info)
             local0 = info.tc_seconds + frames_to_seconds(el.src_in_f, info.fps)
@@ -247,7 +301,7 @@ def write(tl: Timeline, path: Path, event_name: str = "RoughCut") -> Path:
                 spine,
                 "gap",
                 {
-                    "name": f"black · {el.why}" if el.why else "black",
+                    "name": f"card · {el.card[:60]}" if el.card else (f"black · {el.why}" if el.why else "black"),
                     "offset": fcp_time(offset),
                     "start": "0s",
                     "duration": fcp_time(duration),
@@ -257,8 +311,9 @@ def write(tl: Timeline, path: Path, event_name: str = "RoughCut") -> Path:
         # Connected clips first (DTD order: anchor items before markers).
         for kind, cue in connected.get(k, []):
             local = local0 + (cue.tl_start - el.tl_start) * fd
-            if kind == "overlay":
+            if kind in ("overlay", "frame"):
                 oid = res.overlay_asset(cue.file, rate, tl.width, tl.height, cue.tl_dur)
+                shown = " / ".join(cue.text.split("\n"))[:40]
                 ET.SubElement(
                     node,
                     "asset-clip",
@@ -266,12 +321,30 @@ def write(tl: Timeline, path: Path, event_name: str = "RoughCut") -> Path:
                         "ref": oid,
                         "lane": str(lanes.get(id(cue), 1)),
                         "offset": fcp_time(local),
-                        "name": f"label · {cue.text[:40]}",
+                        "name": f"{kind if kind == 'frame' else 'label'} · {shown}",
                         "start": "0s",
                         "duration": fcp_time(cue.tl_dur * fd),
                         "format": seq_fmt,
                     },
                 )
+            elif kind == "voice":
+                vid = res.audio_asset(cue.file, cue.info)
+                file_in = Fraction(round(cue.file_in * float(rate)), 1) * fd
+                vnode = ET.SubElement(
+                    node,
+                    "asset-clip",
+                    {
+                        "ref": vid,
+                        "lane": "-2",
+                        "offset": fcp_time(local),
+                        "name": f"voiceover · line {cue.line}",
+                        "start": fcp_time(file_in),
+                        "duration": fcp_time(cue.tl_dur * fd),
+                        "audioRole": "dialogue",
+                    },
+                )
+                if abs(cue.gain_db) > 0.05:
+                    ET.SubElement(vnode, "adjust-volume", {"amount": f"{cue.gain_db:.1f}dB"})
             else:
                 mid = res.audio_asset(cue.file, cue.info)
                 file_in = Fraction(round(cue.file_in * float(rate)), 1) * fd

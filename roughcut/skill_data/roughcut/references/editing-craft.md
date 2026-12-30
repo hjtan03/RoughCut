@@ -32,7 +32,7 @@ notes) always wins over this file.
 
 - Talking: tightened automatically (pauses ≥ 0.45 s, um/uh, and `~ filler?` stretches the transcript
   has no word for). Break holds over ~6–8 s with a cut to
-  b-roll, a punch-in, or a label. Jump cuts in one shot get alternating punch-ins automatically.
+  b-roll, a punch-in, or a label. Jump cuts in one shot get alternating punch-ins automatically; on footage with writing at the edge (a screen recording, a burnt-in date) set `"punch": "none"`, because a punch-in crops it.
 - B-roll: 1–3 s per shot in montages, 3–5 s for establishing/scenic shots. Match the taste's
   `pacing.median_shot`.
 - Change rhythm: fast montage → slow scenic → talking. Don't run the whole vlog at one speed.

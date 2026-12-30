@@ -90,6 +90,18 @@ def all_candidates(project: Project) -> list[Candidate]:
     return out
 
 
+def usable(project: Project) -> tuple[list[Candidate], list[Candidate]]:
+    """Every stretch nobody talks over, split into (bright enough to use, too dark)."""
+    limit = project.workspace.settings.dark_luma
+    every = all_candidates(project)
+    return [c for c in every if c.shot.luma >= limit], [c for c in every if c.shot.luma < limit]
+
+
+def too_dark(project: Project) -> int:
+    """How many b-roll stretches are left out of the ranking for being too dark."""
+    return len(usable(project)[1])
+
+
 def picks_sheet(project: Project, count: int = 10) -> tuple[Path, list[Candidate], list[Candidate]]:
     """A sheet of the best and the worst `count` picks (three frames each: start, middle, end of the
     chosen window), for judging the scoring by eye."""

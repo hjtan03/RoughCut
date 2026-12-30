@@ -14,6 +14,7 @@ from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from PIL import Image, ImageDraw
 
@@ -54,6 +55,8 @@ def pack(project: Project, every: float = 4.0, sheets: bool = True) -> Path:
         "`b-roll a–b: best c–d` = a stretch nobody talks over and the best-looking 1–3.5 s inside it, scored "
         "0–100 (higher is better): sharp = in focus, steady = no shake, exposure = no blown or crushed areas, "
         "smooth = even camera movement. Compare scores within a clip; across clips sharpness depends on the subject.",
+        "Pictures: `overview_01.jpg` … in this folder show every clip at a glance (three frames each, 20 clips a "
+        "page); `sheets/` has each clip's own sheets for a closer look.",
         "",
     ]
     total = 0.0
@@ -64,6 +67,8 @@ def pack(project: Project, every: float = 4.0, sheets: bool = True) -> Path:
     body: list[str] = []
     unrecorded: list[str] = []
     said: list[tuple[str, float, str]] = []
+    glance: dict[str, list[Any]] = {}
+    glance_notes: dict[str, str] = {}
     for src in project.sources:
         if src.missing:
             body += [f"## {src.id} — {src.name} (MISSING: file moved or deleted)", ""]
@@ -77,7 +82,7 @@ def pack(project: Project, every: float = 4.0, sheets: bool = True) -> Path:
         a = load_analysis(project, src)
         total += a.duration
         talk += a.speech_ratio * a.duration
-        sheet_paths = make_sheets(project, src, a, every) if sheets else []
+        sheet_paths = make_sheets(project, src, a, every, glance) if sheets else []
         if a.transcript.dropped is None and a.transcript.backend not in ("none", "sidecar"):
             unrecorded.append(src.id)
         body += clip_section(
@@ -93,12 +98,19 @@ def pack(project: Project, every: float = 4.0, sheets: bool = True) -> Path:
             (src.id, u[0].start, join_words(w.text for w in u)) for u in utterances(a.words, a.transcript.segments)
         ]
         first = join_words(w.text for w in a.words[:9])
+        dark = a.shots and all(sh.luma < project.workspace.settings.dark_luma for sh in a.shots)
+        glance_notes[src.id] = (
+            f"{fmt_seconds(a.duration)} · "
+            + (f"“{first[:40]}{'…' if len(first) > 40 else ''}”" if first else "no speech")
+            + (" · dark" if dark else "")
+        )
         index.append(
             f"| {src.id} | {src.name} | {fmt_seconds(a.duration)} | {a.speech_ratio:.0%} | {len(a.shots)} | "
             f"{('“' + first + '…”') if first else '(no speech)'} |"
         )
     lines += [
         f"{len(project.sources)} clips · {fmt_seconds(total)} total · {fmt_seconds(talk)} of speech",
+        *_broll_line(project),
         "",
         *index,
         "",
@@ -116,6 +128,8 @@ def pack(project: Project, every: float = 4.0, sheets: bool = True) -> Path:
         *repeats_section(said),
         *body,
     ]
+    if sheets:
+        make_overview(project, glance, glance_notes)
     path = out / "footage.md"
     cachefile.write_text(path, "\n".join(lines))
     return path
@@ -214,6 +228,20 @@ def scene_section(project: Project, all_scenes: list) -> list[str]:
         *scene_lines(all_scenes),
         "",
     ]
+
+
+def _broll_line(project: Project) -> list[str]:
+    """What there is to cut to when nobody talks: the number an honest target length starts from."""
+    from .broll import usable
+
+    bright, dark = usable(project)
+    if not bright and not dark:
+        return []
+    secs = sum(c.end - c.start for c in bright)
+    line = f"b-roll: {fmt_seconds(secs)} in {len(bright)} stretch{'es' if len(bright) != 1 else ''} nobody talks over"
+    if dark:
+        line += f", and {len(dark)} more too dark to use"
+    return [line]
 
 
 def clip_section(
@@ -338,7 +366,66 @@ def sample_times(a: Analysis, every: float) -> list[float]:
     return [round(min(t, a.duration - 0.05), 2) for t in times]
 
 
-def make_sheets(project: Project, src: Source, a: Analysis, every: float) -> list[Path]:
+def shot_marks(a: Analysis, times: list[float]) -> set[int]:
+    """Which of the sampled frames (by position in `times`) is the first one shown of its shot."""
+    seen: set[float] = set()
+    out: set[int] = set()
+    for i, t in enumerate(times):
+        shot = a.shot_at(t)
+        if shot is not None and shot.start not in seen:
+            seen.add(shot.start)
+            out.add(i)
+    return out
+
+
+OVERVIEW_ROWS = 10  # clips down a page, two across: 20 clips an image
+
+
+def make_overview(project: Project, glance: dict[str, list[Any]], notes: dict[str, str]) -> list[Path]:
+    """Every clip at a glance: three frames each, 20 clips a page, in footage order. For a project
+    of a hundred clips this is what gets looked at first; a clip's own sheets are the closer look."""
+    folder = project.analysis_dir
+    for old in folder.glob("overview_*.jpg"):
+        old.unlink()
+    ids = [src.id for src in project.sources if src.id in glance]
+    if len(ids) < 2:
+        return []  # one clip: its own sheet is the overview
+    tw = max(32, project.workspace.settings.sheet_thumb_width * 2 // 3)
+    th = tw * 9 // 16
+    gap, head = 4, 20
+    block_w, block_h = 3 * (tw + gap) + 10, th + head + 8
+    font, small = load_font(None, 14), load_font(None, 12)
+    per_page = 2 * OVERVIEW_ROWS
+    paths = []
+    for k in range(0, len(ids), per_page):
+        page = ids[k : k + per_page]
+        rows = (len(page) + 1) // 2
+        sheet = Image.new("RGB", (2 * block_w + 6, rows * block_h + 6), (18, 18, 18))
+        draw = ImageDraw.Draw(sheet)
+        for j, cid in enumerate(page):
+            x0 = 6 + (j % 2) * block_w
+            y0 = 6 + (j // 2) * block_h
+            draw.text((x0 + 2, y0 + 2), cid, fill=(255, 220, 0), font=font)
+            draw.text((x0 + 50, y0 + 3), notes.get(cid, ""), fill=(210, 210, 210), font=small)
+            for n, (t, img) in enumerate(glance[cid]):
+                small_img = img.copy()
+                small_img.thumbnail((tw, th))
+                x = x0 + n * (tw + gap)
+                sheet.paste(small_img, (x + (tw - small_img.width) // 2, y0 + head + (th - small_img.height) // 2))
+                stamp = f"{t:.1f}s"
+                draw.rectangle([x, y0 + head, x + 6 + 7 * len(stamp), y0 + head + 15], fill=(0, 0, 0))
+                draw.text((x + 3, y0 + head + 1), stamp, fill=(255, 220, 0), font=small)
+        path = folder / f"overview_{k // per_page + 1:02d}.jpg"
+        sheet.save(own_file(path), quality=82)
+        paths.append(path)
+    return paths
+
+
+def make_sheets(
+    project: Project, src: Source, a: Analysis, every: float, glance: dict[str, list[Any]] | None = None
+) -> list[Path]:
+    """The clip's contact sheets. `glance` is given three of its frames (start, middle, end), each
+    `(seconds, image)`, for the overview pages."""
     s = project.workspace.settings
     cache = SourceCache(project, src)
     video = cache.proxy or Path(src.path)
@@ -356,6 +443,10 @@ def make_sheets(project: Project, src: Source, a: Analysis, every: float) -> lis
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         thumbs = list(pool.map(thumb, times))
+    if glance is not None and times:
+        picks = sorted({0, len(times) // 2, len(times) - 1})
+        glance[src.id] = [(times[i], thumbs[i]) for i in picks]
+    marks = shot_marks(a, times)  # the first frame shown of every shot, however short
     font = load_font(None, 15)
     small = load_font(None, 13)
     paths = []
@@ -363,7 +454,7 @@ def make_sheets(project: Project, src: Source, a: Analysis, every: float) -> lis
         chunk = list(zip(times[k : k + per_sheet], thumbs[k : k + per_sheet]))
         th = max(img.height for _, img in chunk)
         cell_h = th + 40
-        cols = s.sheet_columns
+        cols = min(s.sheet_columns, len(chunk))  # a short clip's sheet is as wide as its frames
         rows = (len(chunk) + cols - 1) // cols
         sheet = Image.new("RGB", (cols * (tw + 6) + 6, rows * (cell_h + 6) + 6), (18, 18, 18))
         draw = ImageDraw.Draw(sheet)
@@ -379,7 +470,7 @@ def make_sheets(project: Project, src: Source, a: Analysis, every: float) -> lis
                 said = said if len(said) <= 44 else said[:43] + "…"
                 draw.text((x + 2, y + th + 4), f"“{said}”", fill=(210, 210, 210), font=small)
             shot = a.shot_at(t)
-            if shot and abs(shot.start - t) < shot.duration / 2 and t - shot.start < every:
+            if shot and k + j in marks:
                 draw.text(
                     (x + 2, y + th + 21), f"shot {shot.start:.1f}–{shot.end:.1f}s", fill=(120, 170, 255), font=small
                 )

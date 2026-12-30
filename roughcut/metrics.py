@@ -100,14 +100,19 @@ def timeline_metrics(tl) -> dict[str, float]:
     for el in tl.elements:
         secs = el.tl_dur / rate
         if isinstance(el, Black):
-            blacks += 1
+            blacks += 0 if el.card else 1  # a text card is something to read, not a pause
             continue
         durations.append(secs)
         starts.append(el.tl_start / rate)
         if el.scale > 1.001:
             punches.append(el.scale)
+        if el.under_voice:
+            continue  # what is heard there is the voiceover; the camera's own words are lowered under it
         for w in el.words:
             talk += max(0.0, min(w.end, el.src_out) - max(w.start, el.src_in))
+    for cue in tl.voice:
+        length = cue.tl_dur / rate
+        talk += sum(min(e, length) - s for s, e, _ in cue.words if s < length) if cue.words else length
     m = shot_metrics(ShotList(durations, starts, punches, blacks, tl.duration))
     if tl.duration > 0:
         m["speech.share"] = round(100 * talk / tl.duration, 1)

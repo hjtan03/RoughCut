@@ -20,7 +20,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-from .fonts import emoji_font_path, find_font, load_font, split_emoji
+from .fonts import emoji_font_path, find_font, load_font, split_by_font, split_emoji
 from .media import concat_line, run
 
 log = logging.getLogger("roughcut")
@@ -79,6 +79,20 @@ PRESETS: dict[str, dict] = {
         "case": "lower",
         "animation": "fade",
     },
+    # a dish: its local name, what it is in plain English, and the price, one under the other
+    "dish": {
+        "font": "Jost",
+        "variation": "Medium",
+        "size": 0.05,
+        "color": "#FFFFFF",
+        "pos": "bottom-left",
+        "margin": 0.06,
+        "shadow": 0.7,
+        "case": "none",
+        "line_spacing": 1.18,
+        "animation": "fade",
+        "lines": [{}, {"scale": 0.62, "color": "#FFFFFFD9"}, {"scale": 0.62, "color": "#FFD84D"}],
+    },
     # clock / time stamp
     "time": {
         "font": "DIN Condensed",
@@ -89,6 +103,18 @@ PRESETS: dict[str, dict] = {
         "shadow": 0.5,
         "case": "lower",
         "animation": "type",
+    },
+    # a text card: a sentence in the middle of a black beat, as typed
+    "card": {
+        "font": "Jost",
+        "size": 0.058,
+        "color": "#FFFFFF",
+        "pos": "center",
+        "align": "center",
+        "shadow": 0.0,
+        "max_width": 0.7,
+        "animation": "fade",
+        "fade": 0.3,
     },
     # big reaction text in the middle of the frame
     "reaction": {
@@ -118,10 +144,12 @@ DEFAULTS = {
     "case": None,
     "align": "left",
     "line_spacing": 1.15,
+    "lines": None,
     "animation": "fade",
     "fade": 0.2,
     "x": None,
     "y": None,
+    "max_width": None,
 }
 
 POSITIONS = {"center", "top", "bottom", "left", "right", "top-left", "top-right", "bottom-left", "bottom-right"}
@@ -140,6 +168,7 @@ _NUMBERS: dict[str, tuple[float, float]] = {
     "fade": (0, 5),
     "x": (-1, 2),
     "y": (-1, 2),
+    "max_width": (0.05, 1),
 }
 _WORDS: dict[str, tuple[str, ...]] = {
     "case": ("lower", "upper", "title", "none"),
@@ -147,14 +176,18 @@ _WORDS: dict[str, tuple[str, ...]] = {
     "animation": ("none", "fade", "type", "pop"),
     "pos": tuple(sorted(POSITIONS)),
 }
-_OPTIONAL = {"font", "variation", "bg", "case", "x", "y"}  # may be null
+_OPTIONAL = {"font", "variation", "bg", "case", "x", "y", "max_width", "lines"}  # may be null
+# What one line of a label may change (style key `lines`, a list: first entry for the first line…).
+_LINE_KEYS = {"scale", "font", "variation", "color", "case"}
 
 
 def _check_style(st: dict) -> None:
     for key, v in st.items():
         if v is None and key in _OPTIONAL:
             continue
-        if key in _NUMBERS:
+        if key == "lines":
+            _check_lines(v)
+        elif key in _NUMBERS:
             lo, hi = _NUMBERS[key]
             if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
                 raise ValueError(f"style {key} must be a number from {lo:g} to {hi:g}, got {v!r}")
@@ -165,6 +198,35 @@ def _check_style(st: dict) -> None:
             raise ValueError(f"style {key} must be text, got {v!r}")
         elif key in ("color", "stroke_color", "bg"):
             _rgba(v)
+
+
+def _check_lines(v: object) -> None:
+    if not isinstance(v, list) or not all(isinstance(x, dict) for x in v):
+        raise ValueError('style lines must be a list with one object per line, like [{}, {"scale": 0.6}]')
+    for n, line in enumerate(v, start=1):
+        unknown = set(line) - _LINE_KEYS
+        if unknown:
+            raise ValueError(
+                f"style lines[{n}]: unknown key(s) {', '.join(sorted(map(str, unknown)))} "
+                f"(allowed: {', '.join(sorted(_LINE_KEYS))})"
+            )
+        scale = line.get("scale", 1.0)
+        if isinstance(scale, bool) or not isinstance(scale, (int, float)) or not 0.1 <= scale <= 5:
+            raise ValueError(f"style lines[{n}].scale must be a number from 0.1 to 5, got {scale!r}")
+        _check_style({k: x for k, x in line.items() if k != "scale"})
+
+
+def _line_style(st: dict, index: int) -> dict:
+    """The style of one line of a label: the label's, with what `lines` changes for that line."""
+    over = (st["lines"] or [])[index] if index < len(st["lines"] or []) else {}
+    out = {**st, **{k: v for k, v in over.items() if k != "scale"}}
+    out["size"] = st["size"] * over.get("scale", 1.0)
+    return out
+
+
+def _fonts_of(st: dict) -> list[str | None]:
+    """The fonts a label asks for: its own, then any that one of its lines names."""
+    return [st["font"], *[line["font"] for line in st["lines"] or [] if line.get("font")]]
 
 
 def resolve_style(style: str | dict, taste_styles: dict[str, dict] | None = None) -> dict:
@@ -244,40 +306,86 @@ def _emoji_image(seq: str, height: int) -> Image.Image | None:
     return img.resize((max(1, int(img.width * scale)), height), Image.Resampling.LANCZOS)
 
 
-def render_text(text: str, st: dict, width: int, height: int, chars: int | None = None) -> Image.Image:
-    """Full-frame RGBA image with the label drawn. `chars` limits visible characters (typewriter)."""
-    text = _apply_case(text, st["case"])
-    if chars is not None:
-        text = text[:chars]
-    size = max(8, int(st["size"] * height))
-    font = load_font(st["font"], size, st["variation"])
-    color = _rgba(st["color"])
-    stroke = int(st["stroke"] * size)
-    stroke_color = _rgba(st["stroke_color"])
-    ascent, descent = font.getmetrics()
-    line_h = int((ascent + descent) * st["line_spacing"])
+def wrap(text: str, font: ImageFont.FreeTypeFont | ImageFont.ImageFont, limit: float) -> str:
+    """`text` with line breaks put in place of spaces so that no line is wider than `limit` pixels.
+    Line breaks already there are kept, and the text keeps its length: only spaces change."""
+    out = []
+    for line in text.split("\n"):
+        words, cur = line.split(" "), ""
+        rows = []
+        for w in words:
+            trial = f"{cur} {w}" if cur else w
+            if cur and font.getlength(trial) > limit:
+                rows.append(cur)
+                cur = w
+            else:
+                cur = trial
+        rows.append(cur)
+        out.append("\n".join(rows))
+    return "\n".join(out)
 
-    # Lay out runs line by line.
-    lines = text.split("\n")
-    laid: list[list[tuple[str | Image.Image, int]]] = []
+
+def render_text(text: str, st: dict, width: int, height: int, chars: int | None = None) -> Image.Image:
+    """Full-frame RGBA image with the label drawn. `chars` limits visible characters (typewriter).
+
+    Each line may have its own size, font, colour and case (style `lines`). A character the line's
+    font cannot write is drawn in one that can, at the same size, on the same baseline."""
+    # A line too wide for `max_width` is wrapped in its own font, and its rows keep its look.
+    cased: list[str] = []
+    styles: list[dict] = []
+    for i, line in enumerate(text.split("\n")):
+        ls = _line_style(st, i)
+        line = _apply_case(line, ls["case"])
+        if st["max_width"]:
+            line = wrap(
+                line, load_font(ls["font"], max(8, int(ls["size"] * height)), ls["variation"]), st["max_width"] * width
+            )
+        for row in line.split("\n"):
+            cased.append(row)
+            styles.append(ls)
+    if chars is not None:  # typed on: the first `chars` characters, counting line breaks
+        left, cut = chars, []
+        for line in cased:
+            if left < 0:
+                break
+            cut.append(line[:left])
+            left -= len(line) + 1
+        cased = cut
+    size = max(8, int(st["size"] * height))  # the label's own size: margins, padding and shadow follow it
+
+    # Lay out runs line by line. A run is (what to draw, x offset, its font).
+    laid: list[list[tuple[str | Image.Image, int, ImageFont.FreeTypeFont | None]]] = []
     widths: list[int] = []
-    for line in lines:
-        runs: list[tuple[str | Image.Image, int]] = []
+    tops: list[int] = []
+    metrics: list[tuple[int, int, tuple[int, int, int, int] | None, int]] = []  # ascent, px, colour, stroke
+    y = 0
+    for line, ls in zip(cased, styles):
+        px = max(8, int(ls["size"] * height))
+        font = load_font(ls["font"], px, ls["variation"])
+        font_file = find_font(ls["font"]) or find_font(None)
+        ascent, descent = font.getmetrics()
+        runs: list[tuple[str | Image.Image, int, ImageFont.FreeTypeFont | None]] = []
         w = 0
         for run_text, is_emoji in split_emoji(line):
             if is_emoji:
-                img = _emoji_image(run_text, int(size * 0.92))
+                img = _emoji_image(run_text, int(px * 0.92))
                 if img is None:
                     continue
-                runs.append((img, w))
-                w += img.width + int(size * 0.08)
-            else:
-                runs.append((run_text, w))
-                w += int(font.getlength(run_text))
+                runs.append((img, w, None))
+                w += img.width + int(px * 0.08)
+                continue
+            for part, other in split_by_font(run_text, font_file):
+                use = font if other is None else _fallback_font(other, px)
+                runs.append((part, w, use))
+                w += int(use.getlength(part))
         laid.append(runs)
         widths.append(w)
+        tops.append(y)
+        metrics.append((ascent, px, _rgba(ls["color"]), int(st["stroke"] * px)))
+        y += int((ascent + descent) * st["line_spacing"])
     block_w = max(widths) if widths else 0
-    block_h = line_h * len(lines)
+    block_h = y
+    stroke_color = _rgba(st["stroke_color"])
 
     margin = int(st["margin"] * height)
     pos = st["pos"]
@@ -311,17 +419,27 @@ def render_text(text: str, st: dict, width: int, height: int, chars: int | None 
     text_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(text_layer)
     for li, runs in enumerate(laid):
+        ascent, px, color, stroke = metrics[li]
         lx = x0
         if st["align"] == "center" or pos in ("center", "top", "bottom"):
             lx = x0 + (block_w - widths[li]) // 2
         elif st["align"] == "right":
             lx = x0 + block_w - widths[li]
-        ly = y0 + li * line_h
-        for payload, off in runs:
+        ly = y0 + tops[li]
+        for payload, off, font_used in runs:
             if isinstance(payload, str):
-                draw.text((lx + off, ly), payload, font=font, fill=color, stroke_width=stroke, stroke_fill=stroke_color)
+                # On the baseline ("ls"), so a run in a fallback font sits level with the rest.
+                draw.text(
+                    (lx + off, ly + ascent),
+                    payload,
+                    font=font_used,
+                    fill=color,
+                    stroke_width=stroke,
+                    stroke_fill=stroke_color,
+                    anchor="ls",
+                )
             else:
-                down = max(0, (ascent - payload.height) // 2 + int(size * 0.08))
+                down = max(0, (ascent - payload.height) // 2 + int(px * 0.08))
                 text_layer.alpha_composite(payload, (lx + off, ly + down))
 
     if st["shadow"]:
@@ -332,6 +450,11 @@ def render_text(text: str, st: dict, width: int, height: int, chars: int | None 
         canvas.alpha_composite(shadow, (0, max(1, size // 25)))
     canvas.alpha_composite(text_layer)
     return canvas
+
+
+@lru_cache(maxsize=32)
+def _fallback_font(path: str, px: int) -> ImageFont.FreeTypeFont:
+    return ImageFont.truetype(path, px)
 
 
 def _frames(text: str, st: dict, width: int, height: int, n_frames: int, rate: Fraction):
@@ -398,14 +521,22 @@ def render_label(
     height: int,
     n_frames: int,
     taste_styles: dict | None = None,
+    clear: float = 0.0,
 ) -> Path:
-    """Render one label to `out_dir/label_<hash>.mov` (ProRes 4444 + alpha). Cached by content."""
+    """Render one label to `out_dir/label_<hash>.mov` (ProRes 4444 + alpha). Cached by content.
+    `clear`: a share of the frame height at the top and bottom that the label must stay out of
+    (widescreen bars): a label placed at the top or bottom moves that far inwards."""
     st = resolve_style(style, taste_styles)
+    shift = 0
+    if clear and st["y"] is None and st["pos"].startswith(("top", "bottom")):
+        shift = round(clear * height) * (1 if st["pos"].startswith("top") else -1)
     # The font file that will really be drawn is part of the key: a label made with a fallback
     # because the font was missing must be made again once the font is installed.
-    font_file = Path(find_font(st["font"]) or find_font(None) or "builtin").name
+    font_file = " ".join(Path(find_font(name) or find_font(None) or "builtin").name for name in _fonts_of(st))
     key = hashlib.sha1(
-        json.dumps([text, st, str(rate), width, height, n_frames, font_file], sort_keys=True).encode()
+        json.dumps(
+            [text, st, str(rate), width, height, n_frames, font_file, *([shift] if shift else [])], sort_keys=True
+        ).encode()
     ).hexdigest()[:12]
     out_dir.mkdir(parents=True, exist_ok=True)
     slug = "".join(ch for ch in text.lower() if ch.isalnum() or ch == " ").strip().replace(" ", "-")[:28] or "label"
@@ -417,7 +548,7 @@ def render_label(
         tmpd = Path(tmp)
         lines = []
         fd = 1.0 / float(rate)
-        frames = list(_frames(text, st, width, height, n_frames, rate))
+        frames = [(_moved(img, shift), hold) for img, hold in _frames(text, st, width, height, n_frames, rate)]
         for i, (img, hold) in enumerate(frames):
             f = tmpd / f"f{i:04d}.png"
             img.save(f, compress_level=1)
@@ -466,13 +597,24 @@ def render_label(
     return mov
 
 
+def _moved(img: Image.Image, dy: int) -> Image.Image:
+    """The picture moved down by `dy` pixels (up when negative)."""
+    if not dy:
+        return img
+    out = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    out.paste(img, (0, dy))
+    return out
+
+
 def render_all(tl, out_dir: Path, taste_styles: dict | None = None) -> list[str]:
     errors = []
     for ov in tl.overlays:
         try:
-            ov.file = render_label(ov.text, ov.style, out_dir, tl.rate, tl.width, tl.height, ov.tl_dur, taste_styles)
+            ov.file = render_label(
+                ov.text, ov.style, out_dir, tl.rate, tl.width, tl.height, ov.tl_dur, taste_styles, clear=ov.clear
+            )
         except (ValueError, RuntimeError, subprocess.SubprocessError) as e:
-            errors.append(f'labels[{ov.number}] "{ov.text}": {e}')
+            errors.append(f'{ov.name} "{ov.text}": {e}')
     return errors
 
 
@@ -483,6 +625,5 @@ def missing_fonts(tl, taste_styles: dict | None = None) -> list[str]:
             st = resolve_style(ov.style, taste_styles)
         except ValueError:
             continue
-        if st["font"] and not find_font(st["font"]):
-            out.append(st["font"])
+        out += [name for name in _fonts_of(st) if name and not find_font(name)]
     return out

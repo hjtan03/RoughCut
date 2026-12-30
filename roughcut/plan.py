@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import Any, TypeGuard, overload
 
 from .config import MAX_SIZE, MIN_SIZE
+from .frames import Frame
+from .frames import parse as parse_frame
 
 SCHEMA = "roughcut.plan/1"
 
@@ -61,6 +63,9 @@ class ClipItem:
     allow_repeat: bool = False
     section: str = ""
     snap: bool = True
+    vo: tuple[int, ...] = ()  # the voiceover lines this picture plays under; the build sizes it to them
+    room: tuple[float, float] | None = None  # source seconds it may grow into; None = its camera shot
+    frame: Frame | None = None  # shown small on black, behind bars, or with blurred sides
 
 
 @dataclass
@@ -69,6 +74,26 @@ class BlackItem:
     dur: float
     why: str = ""
     section: str = ""
+
+
+@dataclass
+class CardItem:
+    """A short text card on black: a sentence the edit needs and nobody says."""
+
+    number: int
+    text: str
+    dur: float
+    why: str = ""
+    section: str = ""
+    style: str | dict[str, Any] = "card"
+
+
+CARD_MAX_WORDS = 12  # more than this is not read in passing
+
+
+def card_seconds(text: str) -> float:
+    """How long a card stays up when the plan does not say: time to read it once, unhurried."""
+    return round(min(6.0, max(1.8, 1.0 + 0.3 * len(text.split()))), 2)
 
 
 @dataclass
@@ -96,11 +121,26 @@ class Music:
     end: Anchor | None = None
     gain_db: float = -18.0
     file_in: float = 0.0
+    gain_set: bool = True  # False = the plan gave no gain_db, so the build picks the level
+
+
+VOICE_USES = ("voice", "card", "skip")
+
+
+@dataclass
+class LineOptions:
+    """What the plan says about one line of script.md beyond its words."""
+
+    line: int
+    tone: str = ""  # how to read it; shown on the recording page
+    use: str = "voice"  # voice | card (shown as text instead) | skip (left out, the gap closes)
+    card: str = ""  # the short text for use = "card"
+    gap: float | None = None  # pause after the line; None = the workspace setting
 
 
 @dataclass
 class Plan:
-    items: list[ClipItem | BlackItem]
+    items: list[ClipItem | BlackItem | CardItem]
     title: str = "RoughCut"
     fps: str | None = None
     width: int | None = None
@@ -110,8 +150,18 @@ class Plan:
     music: list[Music] = field(default_factory=list)
     captions: str = "none"  # "spoken" | "none"
     caption_lines: list[tuple[Anchor, str, float]] = field(default_factory=list)
+    voiceover: dict[int, LineOptions] = field(default_factory=dict)
     notes: str = ""
     raw: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def voice_lines(self) -> list[int]:
+        """Every voiceover line some item puts a picture under, in the order of the edit."""
+        out: list[int] = []
+        for it in self.items:
+            if isinstance(it, ClipItem):
+                out += [n for n in it.vo if n not in out]
+        return out
 
     @classmethod
     def load(cls, path: Path) -> Plan:
@@ -142,6 +192,7 @@ class Plan:
             "rejected",
             "storyboard",
             "style",
+            "voiceover",
         }
         for k in sorted(set(d) - known):
             errs.append(f"unknown top-level key {k!r} (allowed: {', '.join(sorted(known))})")
@@ -151,7 +202,7 @@ class Plan:
         if not isinstance(items_raw, list) or not items_raw:
             errs.append("items: must be a non-empty list")
             items_raw = []
-        items: list[ClipItem | BlackItem] = []
+        items: list[ClipItem | BlackItem | CardItem] = []
         for n, it in enumerate(items_raw, start=1):
             where = f"items[{n}]"
             if not isinstance(it, dict):
@@ -171,6 +222,31 @@ class Plan:
                     )
                 )
                 continue
+            if "card" in it:
+                _extra(it, {"card", "dur", "why", "section", "style"}, where, errs)
+                text = _text(it, "card", where, errs)
+                if not text.strip():
+                    errs.append(f"{where}.card: the text of the card")
+                dur = _opt_num(it, "dur", card_seconds(text), where, errs)
+                if not 0 < dur <= 30:
+                    errs.append(f"{where}.dur: must be between 0 and 30 s")
+                style = it.get("style")
+                if style is None:
+                    style = "card"
+                elif not isinstance(style, (str, dict)):
+                    errs.append(f"{where}.style: a preset name or an object")
+                    style = "card"
+                items.append(
+                    CardItem(
+                        number=n,
+                        text=text,
+                        dur=dur,
+                        why=_text(it, "why", where, errs),
+                        section=_text(it, "section", where, errs),
+                        style=style,
+                    )
+                )
+                continue
             _extra(
                 it,
                 {
@@ -185,10 +261,16 @@ class Plan:
                     "allow_repeat",
                     "section",
                     "snap",
+                    "vo",
+                    "room",
+                    "frame",
                 },
                 where,
                 errs,
             )
+            frame = parse_frame(it.get("frame"), f"{where}.frame", errs)
+            if frame and frame.kind != "bars" and _is_number(it.get("punch")):
+                errs.append(f"{where}: punch and frame {frame.kind} both set the picture's size. Leave one out")
             clip = it.get("clip")
             if not isinstance(clip, str) or not clip:
                 errs.append(f'{where}.clip: required (a clip id like "C003")')
@@ -225,6 +307,9 @@ class Plan:
                     allow_repeat=_flag(it, "allow_repeat", False, where, errs),
                     section=_text(it, "section", where, errs),
                     snap=_flag(it, "snap", True, where, errs),
+                    vo=_line_numbers(it.get("vo"), f"{where}.vo", errs),
+                    room=_room(it.get("room"), tin, tout, where, errs),
+                    frame=frame,
                 )
             )
 
@@ -235,6 +320,12 @@ class Plan:
                 errs.append(f"{where}: must be an object")
                 continue
             _extra(lb, {"text", "at", "dur", "style", "chapter"}, where, errs)
+            if isinstance(lb.get("text"), list):  # one entry per line: ["豚骨ラーメン", "Tonkotsu ramen", "¥980"]
+                if all(isinstance(x, str) for x in lb["text"]):
+                    lb = {**lb, "text": "\n".join(x.strip() for x in lb["text"] if x.strip())}
+                else:
+                    errs.append(f"{where}.text: a list of lines must hold only text")
+                    lb = {**lb, "text": ""}
             text = _text(lb, "text", where, errs)
             if not text.strip():
                 errs.append(f"{where}.text: required")
@@ -281,7 +372,51 @@ class Plan:
             if file_in < 0:
                 errs.append(f"{where}.file_in: seconds >= 0")
             if start:
-                music.append(Music(number=n, file=file, start=start, end=end, gain_db=gain, file_in=file_in))
+                music.append(
+                    Music(
+                        number=n,
+                        file=file,
+                        start=start,
+                        end=end,
+                        gain_db=gain,
+                        file_in=file_in,
+                        gain_set=mu.get("gain_db") is not None,
+                    )
+                )
+
+        voiceover: dict[int, LineOptions] = {}
+        for n, vo in enumerate(_list(d, "voiceover", errs), start=1):
+            where = f"voiceover[{n}]"
+            if not isinstance(vo, dict):
+                errs.append(f"{where}: must be an object")
+                continue
+            _extra(vo, {"line", "tone", "use", "card", "gap"}, where, errs)
+            line = vo.get("line")
+            if not (_is_number(line) and line == int(line) and line >= 1):
+                errs.append(f"{where}.line: the number of a line in script.md")
+                continue
+            if int(line) in voiceover:
+                errs.append(f"{where}.line: line {int(line)} is listed twice")
+            use = vo.get("use")
+            if use is None:
+                use = "voice"
+            elif use not in VOICE_USES:
+                errs.append(f"{where}.use: one of {', '.join(VOICE_USES)}")
+                use = "voice"
+            card = _text(vo, "card", where, errs)
+            if use == "card" and not card.strip():
+                errs.append(f'{where}.card: the short text to show in place of the line (with "use": "card")')
+            gap = vo.get("gap")
+            if gap is not None and not (_is_number(gap) and 0 <= gap <= 30):
+                errs.append(f"{where}.gap: seconds of pause after the line, 0 to 30")
+                gap = None
+            voiceover[int(line)] = LineOptions(
+                line=int(line),
+                tone=_text(vo, "tone", where, errs),
+                use=use,
+                card=card,
+                gap=float(gap) if gap is not None else None,
+            )
 
         captions = d.get("captions")
         if captions is None:
@@ -338,6 +473,7 @@ class Plan:
             music=music,
             captions=captions,
             caption_lines=lines,
+            voiceover=voiceover,
             notes=notes,
             raw=d,
         )
@@ -410,6 +546,34 @@ def _list(d: dict[str, Any], key: str, errs: list[str]) -> list[Any]:
 def _extra(obj: dict[str, Any], allowed: set[str], where: str, errs: list[str]) -> None:
     for k in sorted(set(obj) - allowed, key=str):
         errs.append(f"{where}: unknown key {k!r} (allowed: {', '.join(sorted(allowed))})")
+
+
+def _line_numbers(v: Any, where: str, errs: list[str]) -> tuple[int, ...]:
+    """`"vo": 3` or `"vo": [3, 4]`: script line numbers, each once."""
+    if v is None:
+        return ()
+    numbers = v if isinstance(v, list) else [v]
+    if not numbers or not all(_is_number(n) and n == int(n) and n >= 1 for n in numbers):
+        errs.append(f"{where}: a line number of script.md, or a list of them like [3, 4]")
+        return ()
+    out = tuple(int(n) for n in numbers)
+    if len(set(out)) != len(out):
+        errs.append(f"{where}: a line is listed twice")
+        return ()
+    return out
+
+
+def _room(v: Any, tin: float | None, tout: float | None, where: str, errs: list[str]) -> tuple[float, float] | None:
+    """`"room": [from, to]`: the stretch of the clip a picture under a voiceover line may grow into."""
+    if v is None:
+        return None
+    if not (isinstance(v, list) and len(v) == 2 and all(_is_number(x) for x in v) and 0 <= v[0] < v[1]):
+        errs.append(f"{where}.room: [from, to] in source seconds, from before to")
+        return None
+    if tin is not None and tout is not None and not (v[0] <= tin and tout <= v[1]):
+        errs.append(f"{where}.room: [{v[0]:g}, {v[1]:g}] must contain the item's own in and out")
+        return None
+    return (float(v[0]), float(v[1]))
 
 
 def _anchor(v: Any, where: str, errs: list[str]) -> Anchor | None:

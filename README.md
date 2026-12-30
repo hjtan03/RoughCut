@@ -60,8 +60,24 @@ cd ~/Vlogs && claude
 
 > Edit my Taipei trip, the footage is in ~/Movies/Taipei 2026. About 15 minutes.
 
-Claude runs `ingest`, reads everything, asks its questions, shows a storyboard, writes the plan, builds,
-checks its own cuts on contact sheets, and tells you where the timeline is. Then:
+Claude runs `ingest`, reads everything, shows a storyboard (the story, the one question the video
+answers, the beats), asks whether you want to narrate it, writes the plan, builds, checks its own cuts on
+contact sheets, and tells you where the timeline is.
+
+There are two ways to edit, chosen per project, and you can switch later:
+
+> Edit my Tokyo trip with voiceover
+
+Claude asks a few questions about what the footage cannot show, writes a numbered script, builds a
+first pass timed to it, and gives you a page to record from. Drop your recording into
+`projects/tokyo/voiceover/` and say so: the pictures are re-timed to how you read.
+
+> Edit my Tokyo trip, no voiceover &nbsp;&nbsp;·&nbsp;&nbsp; I'm feeling lazy, just edit my Tokyo trip
+
+A different edit that tells the story with what you said on camera, short text cards, labels and
+music. "I'm feeling lazy" means no questions at all: the assumptions are listed in the report.
+
+Then, either way:
 
 > 3:12 is too long, and bring back the bit where Sam drops the boba
 
@@ -84,14 +100,17 @@ and drops: [docs/resolve-compatibility.md](docs/resolve-compatibility.md).
 | `roughcut skill install` | make the skill available to Claude Code |
 | `roughcut new <project> <folders…>` | create a project (clips ordered by capture time across cameras); run again to add footage |
 | `roughcut ingest <project>` | transcribe + analyse every clip (cached per file) |
-| `roughcut pack <project>` | `analysis/footage.md` + contact sheets |
+| `roughcut pack <project>` | `analysis/footage.md` + contact sheets, and overview pages of every clip |
+| `roughcut storyboard <project>` | check `storyboard.json` (the first pass: story, the one question, beats) and print it as a short list (`--brief`: the list to show you, without clip ids) |
+| `roughcut mode <project> [voiceover\|no-voiceover]` | show or choose how the project is edited; each mode keeps its own plan |
+| `roughcut voiceover show\|page\|match <project>` | the lines of `script.md` with the time kept for each; write `recording-page.html` (pictures, numbered lines, target seconds, tone, and a script-only view); match the recordings in `voiceover/` to the lines (last complete take of each; lists missing, uncertain and reworded lines) |
 | `roughcut draft <project>` | heuristic plan: all talking (retakes dropped), b-roll from the best-scoring window, a section and place label per scene |
 | `roughcut check <project>` | validate the plan, warnings, style check; writes nothing |
-| `roughcut build <project>` | FCPXML, captions, labels, chapters, preview, left-out reel, report → `out/vN/` |
+| `roughcut build <project>` | FCPXML, captions, labels, chapters, preview, left-out reel, report → `out/vN/`. `--scratch-voice` reads unrecorded voiceover lines with a computer voice, in the preview only |
 | `roughcut status <project>` | where a project stands: clips analysed or skipped, last build, what to review, the log file if the last run went wrong, what to run next |
 | `roughcut words <project> [clip] [from-to] [--find "text"]` | the time of every word, or the plan item for a phrase, for cuts inside a sentence |
 | `roughcut where <project> <time>` | which plan item / source clip / words are at a time in the edit |
-| `roughcut frames <project>` | contact sheets of every cut, for checking by eye |
+| `roughcut frames <project>` | contact sheets of every cut, for checking by eye (`--labels`, `--at`, and `--big` to read small text) |
 | `roughcut broll <project> [--count 10]` | rank every b-roll candidate by picture quality; sheet of the best and worst picks |
 | `roughcut eval <project> <labels.fcpxml> [--accept]` | score tightening against markers you placed by ear; fails if worse than the stored baseline |
 | `roughcut style add <link\|file>` / `style build` / `style list` / `style weight` / `style rm` | learn taste from references |
@@ -192,6 +211,9 @@ Resolve timeline with the camera muted is not built.
   anything that happens between sampled frames; the preview is for you to watch.
 - Labels are rendered as ProRes 4444 clips (3–5 MB per second at 1080p) into `projects/<name>/labels/`,
   shared by every build of that project. Style changes need a rebuild, or restyle them in Resolve.
+- Blurred sides for an upright clip (`"frame": "blur"`) are rendered into `projects/<name>/frames/` as a
+  ProRes clip (about 10 MB per second at 1080p), because Resolve cannot rebuild a blur from the timeline
+  file. Widescreen bars and small-on-black stay editable in Resolve.
 - Audio crossfades, the final mix and colour happen in Resolve. Music is placed at a fixed gain; duck it
   under talking in Fairlight.
 - FCPXML import is tested against the spec and the DTD, not against every Resolve version: import

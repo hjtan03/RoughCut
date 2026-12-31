@@ -136,13 +136,45 @@ def loudness_lines(tl: Timeline) -> list[str]:
     limits = {"gain": "⚑ gain limit", "peak": "⚑ true-peak ceiling"}
     for g in sorted(tl.gains.values(), key=lambda g: g.clip):
         peak = "" if g.peak is None else f"{g.peak:.1f} dBTP"
+        clip = f"{g.clip} (mic)" if g.mic else g.clip
         if g.lufs is None:
-            L.append(f"| {g.clip} | no speech | {peak} | unchanged | | |")
+            L.append(f"| {clip} | no speech | {peak} | unchanged | | |")
         else:
             L.append(
-                f"| {g.clip} | {g.lufs:.1f} LUFS | {peak} | {g.gain_db:+.1f} dB | "
+                f"| {clip} | {g.lufs:.1f} LUFS | {peak} | {g.gain_db:+.1f} dB | "
                 f"{g.lufs + g.gain_db:.1f} LUFS | {limits.get(g.limit, '')} |"
             )
+    if any(g.mic for g in tl.gains.values()):
+        L += ["", "(mic): measured on the separate mic's recording, and applied to its clip in Resolve."]
+    L.append("")
+    return L
+
+
+def mic_lines(tl: Timeline) -> list[str]:
+    """The "Separate mic" section: which clips play a mic's recording in the timeline, which keep
+    the camera's sound and why, and how to go back."""
+    if not tl.mics:
+        return []
+    playing = {p.clip for p in tl.pieces if p.mic is not None}
+    L = ["## Separate mic", "", "| clip | audio file | the timeline plays | |", "|---|---|---|---|"]
+    for clip, (name, why) in sorted(tl.mics.items()):
+        if clip in playing:
+            L.append(f"| {clip} | {name} | **the mic** | the camera clip is still there, muted |")
+        else:
+            L.append(f"| {clip} | {name} | the camera | {why or 'none of its pieces in this edit is heard'} |")
+    if playing:
+        L += [
+            "",
+            "Where the timeline plays the mic, its recording is a clip of its own under the picture, on its own "
+            "audio track (`mic · …`), at the level the table above gives, and the camera clip's volume is at "
+            "-96 dB. To go back to the camera's sound for one clip in Resolve: delete the mic clip and set the "
+            "camera clip's volume to 0. For the whole edit: `mic_in_timeline = false` in roughcut.toml, and build "
+            "again. The preview plays what the timeline plays.",
+            "",
+            "**Not seen in Resolve yet.** The mic is lined up to within half a frame, and in Resolve 21 a clip "
+            "written this way (the voiceover) played in the right place. Lip sync on a mic clip is the one thing "
+            "nobody has looked at: play the first one and watch the mouth. If it is off, say by how much.",
+        ]
     L.append("")
     return L
 
@@ -436,6 +468,7 @@ def write_report(
     L.append("")
 
     L += loudness_lines(tl)
+    L += mic_lines(tl)
 
     framed = frames.notes(tl)
     if framed:

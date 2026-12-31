@@ -9,7 +9,7 @@ gone through cut by cut ("What we imported", below). How sure each line is:
 - **official**: Blackmagic or Apple documentation
 - **reliable**: several independent people or vendors saw the same
 - **one report**: a single test
-- **unknown**: nothing found; the experiment that would settle it is given (E1 to E12, at the end)
+- **unknown**: nothing found; the experiment that would settle it is given (E1 to E14, at the end)
 
 Blackmagic's forum could not be read directly, so its threads are not used as evidence on their own.
 
@@ -34,6 +34,7 @@ Blackmagic's forum could not be read directly, so its threads are not used as ev
 | label transparency (ProRes 4444) | on by default | **seen** over a picture; official [M21 p.486], one report [R3] | low: edges were not looked at (E6) |
 | music on lane -1 | its own audio track; the number may differ | reliable [R1, R8]; not in our import | none |
 | voiceover on lane -2 | plays under the right clip, with the camera's sound lowered under it; written the same way as music (audio-only clip, starts at 0, no timecode) | **seen**; which track it got was not noted | low: the track number |
+| a separate mic's recording on lane -3, the camera clip at -96 dB | written the same way as the voiceover, except that it starts partway into the audio file | the voiceover's way of writing is **seen**; a clip that starts partway in is not, and lip sync has not been watched | low: watch the lips on the first one. Held back for audio files with a recorder's start time, see "Timecode" |
 | **markers (REVIEW notes)** | **dropped**: the Markers index was empty | **seen**; reliable, strong | low: they are written as a marker EDL too, see "Markers" |
 | timeline start at 0 | shown as 00:00:00:00 | **seen**; older reports of 01:00:00:00 | none in Resolve 21 |
 | captions as a separate .srt | works, but dropping it puts the *first caption* where you drop it | official [M21 p.1271]; not in our import | high if dropped at the start |
@@ -143,8 +144,14 @@ camera. Apple's rules also speed 23.976 and 24 fps up by 4 % on a 25 fps timelin
 - Drop-frame only changes the label. What matters is turning the label into a frame count, which RoughCut does. A
   drop-frame clip on a drop-frame timeline is exact [R1, R3, R11]. Our timelines are non-drop, so on a 29.97 timeline the
   display runs 3.6 s an hour behind the clock.
+- One rule decides whether a clip's timecode is drop-frame, for the frame count and for what the file calls the clip
+  (`tcFormat`): `;`, `,` or `.` before the frames, on a 29.97 or 59.94 clip. The two used to be decided separately, so a
+  clip written `01:00:00,00` was counted drop-frame and called non-drop, and a `;` on a whole-rate clip the other way
+  round. The `;` case on 59.94 is the one **seen** (the DJI clip); the others follow the same rule and have not been imported.
 - Field recorders write a start time into WAV files that ffprobe does not show as timecode. Resolve uses it, and a
-  file declared as starting at 0 came in offline [R15]. RoughCut declares music as starting at 0.
+  file declared as starting at 0 came in offline [R15]. RoughCut declares music as starting at 0, and warns about music
+  that has such a time. A separate mic's file with one is kept out of the timeline (the camera's sound plays, and the report
+  says why): to write it we need the Start TC Resolve shows for such a file, which nobody has read off yet.
 - Sony XAVC files flagged as non-drop linked only when read as drop-frame [R15].
 - 50 and 60 fps cameras count timecode at 25 or 30. Old ffmpeg versions halved it (fixed in 2021 [F1]). **Seen** on a
   59.94 fps DJI clip: Resolve's Start TC had the frame digits ffprobe gives (`19:06:06;16`), and the first cut was on
@@ -184,6 +191,8 @@ About two minutes each, in a new empty project. Five are settled by our import; 
 | E10 | the .srt, "Using Timecode", with the timeline at 0 h and at 1 h | captions on time | open |
 | E11 | add a marker, export FCPXML, search the file for `<marker` | none is what we expect | open |
 | E12 | a plan with one `"frame": "inset"` item | the scale as Zoom on the clip in the Inspector, black around the picture | **Zoom 0.600 for 0.6, black around** |
+| E13 | a build with a separate mic: play the first `mic · …` clip | the lips and the voice together; the camera clip under it at -96 dB | open |
+| E14 | drop a field recorder's WAV (one with a start time) into the Media Pool | its Start TC, against the time of day it was recorded | open. Until then such a mic stays out of the timeline |
 
 ## Sources
 

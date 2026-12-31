@@ -78,6 +78,7 @@ class Piece:
     frame: Frame | None = None  # a frame treatment (see frames.py)
     rendered: Path | None = None  # the clip made for it, when the treatment has to be rendered
     rendered_in: int = 0  # timeline frames into that clip where this piece starts
+    mic: Any = None  # a micsync.MicUse: the piece's sound is the mic's recording, and the camera clip is muted
 
     @property
     def is_talk(self) -> bool:
@@ -98,6 +99,14 @@ class Black:
 
 
 Element = Piece | Black
+
+
+def mic_in(pc: Piece, rate: Fraction) -> Fraction:
+    """Where in the mic's audio file this piece starts, on the timeline's frame grid: Resolve cuts
+    sound on frames, so the timeline and the preview both use this, and neither is more than half a
+    frame from the exact spot."""
+    exact = pc.mic.at(float(timebase.frames_to_seconds(pc.src_in_f, pc.src.info.fps)))
+    return max(Fraction(0), Fraction(round(exact * float(rate))) / rate)
 
 
 @dataclass
@@ -189,6 +198,7 @@ class ClipGain:
     gain_db: float
     limit: str = ""  # "" | "gain" (the +/- dB limit) | "peak" (the true-peak ceiling)
     peak: float | None = None  # the clip's true peak before the gain (dBTP); None = unknown
+    mic: str = ""  # the audio file these levels are of, when the clip plays a separate mic
 
     @property
     def capped(self) -> bool:
@@ -245,6 +255,7 @@ class Timeline:
     filler_checks: list[FillerCheck] = field(default_factory=list)
     left_out_lines: list[LeftOutLine] = field(default_factory=list)
     gains: dict[str, ClipGain] = field(default_factory=dict)
+    mics: dict[str, tuple[str, str]] = field(default_factory=dict)  # clip -> (audio file, "" or why the camera stays)
     warnings: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
 
@@ -294,6 +305,7 @@ class Builder:
         self._voice_gone: set[int] = set()  # items whose pictures went with a skipped line
         self._voice_short: list[tuple[str, float, str]] = []  # (clip, seconds missing, what to say about it)
         self._voice_files: dict[Path, MediaInfo] = {}
+        self._mic: dict[str, Any] = {}  # clip -> micsync.MicUse or None
         self._overlay_n = len(plan.labels)  # cards are numbered after the plan's labels
 
     def analysis(self, src: Source) -> Analysis:
@@ -451,6 +463,7 @@ class Builder:
                         src_in=k0,
                         src_out=k1,
                         volume_db=self._volume(it, src, a),
+                        mic=self._mic_under(it, src, a, k0, k1),
                         words=words,
                         why=it.why,
                         section=it.section,
@@ -468,28 +481,52 @@ class Builder:
             pc.frame = it.frame
         return pieces
 
+    def _mic_for(self, src: Source, a: Analysis) -> Any:
+        """The separate mic this clip plays in the timeline (a micsync.MicUse), or None: the camera's
+        own sound. Looked up once a clip; the reason, either way, goes into the report."""
+        if src.id not in self._mic:
+            from . import micsync
+
+            use, name, why = micsync.timeline_use(self.p, src, a) if src.info.has_audio else (None, "", "")
+            self._mic[src.id] = use
+            if name:
+                self.tl.mics[src.id] = (name, why)
+        return self._mic[src.id]
+
+    def _mic_under(self, it: ClipItem, src: Source, a: Analysis, t0: float, t1: float) -> Any:
+        """The mic for one piece: none when the plan mutes the item (nothing is heard), and none for
+        a stretch the audio file does not reach."""
+        if it.volume_db is not None and it.volume_db <= MUTE_DB:
+            return None
+        use = self._mic_for(src, a)
+        return use if use is not None and use.covers(t0, t1) else None
+
     def _volume(self, it: ClipItem, src: Source, a: Analysis) -> float | None:
         """Clip volume: the levelling gain that brings this clip's talking to the target, plus any
-        change the plan asks for. A mute in the plan stays a mute."""
+        change the plan asks for. A mute in the plan stays a mute. For a clip that plays a separate
+        mic it is the level of the mic's recording, measured on the mic."""
         if it.volume_db is not None and it.volume_db <= MUTE_DB:
             return it.volume_db
         s = self.s
         gain = 0.0
         if s.normalize_loudness and src.info.has_audio:
             if src.id not in self.tl.gains:
+                use = self._mic_for(src, a)
+                lufs, peak = (use.lufs, use.peak) if use is not None else (a.speech_lufs, a.true_peak)
                 g, limit = loudness.gain_for(
-                    a.speech_lufs, s.loudness_target, s.loudness_max_gain, a.true_peak, s.loudness_peak_ceiling
+                    lufs, s.loudness_target, s.loudness_max_gain, peak, s.loudness_peak_ceiling
                 )
-                self.tl.gains[src.id] = ClipGain(src.id, a.speech_lufs, g, limit, a.true_peak)
-                if limit and a.speech_lufs is not None:  # nothing limits a clip nobody talks in
+                self.tl.gains[src.id] = ClipGain(src.id, lufs, g, limit, peak, use.file.name if use is not None else "")
+                if limit and lufs is not None:  # nothing limits a clip nobody talks in
                     why = (
                         f"the {s.loudness_max_gain:g} dB gain limit"
                         if limit == "gain"
-                        else f"its {a.true_peak:.1f} dBTP peak (ceiling {s.loudness_peak_ceiling:g} dBTP)"
+                        else f"its {peak:.1f} dBTP peak (ceiling {s.loudness_peak_ceiling:g} dBTP)"
                     )
+                    who = f"{src.id} (mic {use.file.name})" if use is not None else src.id
                     self.tl.warnings.append(
-                        f"{src.id}: talking measures {a.speech_lufs:.1f} LUFS; {why} holds the gain at {g:+.1f} dB, "
-                        f"so it lands at {a.speech_lufs + g:.1f} LUFS instead of {s.loudness_target:.0f}"
+                        f"{who}: talking measures {lufs:.1f} LUFS; {why} holds the gain at {g:+.1f} dB, "
+                        f"so it lands at {lufs + g:.1f} LUFS instead of {s.loudness_target:.0f}"
                     )
             gain = self.tl.gains[src.id].gain_db
         if it.volume_db is None and abs(gain) < 0.05:

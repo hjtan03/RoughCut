@@ -198,8 +198,9 @@ def mic_section(project: Project) -> list[str]:
         "## Separate audio",
         "",
         "Audio files found in the footage folder, lined up with the clips they were recording during. "
-        "Transcripts come from whichever of the two is cleaner. The timeline still plays the camera's "
-        "audio: the mic is not placed in it yet.",
+        "Transcripts come from whichever of the two is cleaner. Where that is the mic and someone talks, "
+        "the timeline plays the mic too, with the camera clip muted under it (report.md says for which "
+        "clips, and why not for the others).",
         "",
         *rows,
         "",

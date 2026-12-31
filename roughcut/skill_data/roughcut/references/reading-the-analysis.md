@@ -18,8 +18,10 @@ This file explains every signal in both. Times are always seconds in the source 
 - **`## Separate audio`** (only when audio files sit in the footage folder): each audio file and the
   clips it was recording during, with where the clip starts inside the audio file, a confidence
   (`high` or `medium`; `no clip matches it` when nothing lined up, which is reported and never guessed) and which of the two the
-  transcript was made from. It changes the transcript only: **the timeline and preview still play the
-  camera's audio.** If the user expects the mic's sound in Resolve, tell them it is not placed there yet.
+  transcript was made from. Where that is the mic and someone talks in the clip, the timeline and
+  preview play the mic too, with the camera clip muted under it. Which clips do, and why the others do
+  not (the usual reason: the audio file carries a recorder's start time), is in report.md after a build,
+  under "Separate mic".
 
 - **`## Said in more than one clip`** (only when there are any): lines of five words or more that come
   back (nearly) the same in another clip, with every place as `clip second`. Compare the takes and use
@@ -180,5 +182,6 @@ Change these only when the user asks; say what you changed.
 | `normalize_loudness`, `loudness_target`, `loudness_max_gain`, `loudness_peak_ceiling` | true, -16, 12, -1 | dialogue levelling and its two limits |
 | `scene_gap_minutes` / `scene_distance_m` | 20 / 400 | what starts a new scene. Re-run `pack` after changing. |
 | `mic_sync` | true | line audio files in the footage folder up with clips |
+| `mic_in_timeline` | true | where the mic was the cleaner one and someone talks, the timeline plays it and mutes the camera clip |
 | `video_encoder` | auto | H.264 encoder for proxies, preview and reel. `auto` = hardware for proxies, x264 for preview and reel pieces (faster, because many are made at once). `libx264` or `h264_videotoolbox` forces one for everything. Never affects the Resolve timeline, which uses the original files. |
 | `ingest_workers` / `render_workers` | 0 (automatic) | how much runs at once |

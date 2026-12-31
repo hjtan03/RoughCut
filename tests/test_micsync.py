@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import wave
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
@@ -283,7 +284,7 @@ def test_a_mic_file_in_the_footage_folder_is_synced_and_transcribed_from(tmp_pat
     rc(ws, "pack", "p", "--no-sheets")
     md = (ws / "projects" / "p" / "analysis" / "footage.md").read_text()
     assert "## Separate audio" in md and "mic REC001.wav: clip starts 17.3" in md
-    assert "The timeline still plays the camera's" in md
+    assert "the timeline plays the mic too, with the camera clip muted under it" in md
 
     # Nothing is redone on a second run ...
     heard.clear()
@@ -294,6 +295,106 @@ def test_a_mic_file_in_the_footage_folder_is_synced_and_transcribed_from(tmp_pat
     rc(ws, "ingest", "p", "--no-proxy")
     assert sorted(heard) == [("a.mp4", "audio16k.wav"), ("b.mp4", "audio16k.wav")]
     assert link_of(ws, 0)["mic"] == ""
+
+
+def heard(path: Path) -> np.ndarray:
+    """A file's sound, 16 kHz mono floats."""
+    raw = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(path), "-vn", "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"],
+        check=True,
+        capture_output=True,
+    ).stdout
+    return np.frombuffer(raw, np.float32)
+
+
+def likeness(a: np.ndarray, b: np.ndarray, slack: float = 0.05) -> tuple[float, float]:
+    """(how alike two sounds are, 0 to 1; how many seconds `a` is behind `b`), trying shifts up to `slack`."""
+    n = min(len(a), len(b)) - 2 * int(slack * SR)
+    ref = b[int(slack * SR) :][:n]
+    best = (0.0, 0.0)
+    for lag in range(-int(slack * SR), int(slack * SR) + 1):
+        x = a[int(slack * SR) + lag :][:n]
+        c = float(np.dot(x, ref) / (np.linalg.norm(x) * np.linalg.norm(ref) + 1e-12))
+        if c > best[0]:
+            best = (c, lag / SR)
+    return best
+
+
+@needs_ffmpeg
+def test_a_build_plays_the_mic_in_the_timeline_and_the_preview_with_the_camera_muted(tmp_path, mic):
+    import xml.etree.ElementTree as ET
+
+    footage, ws = workspace(tmp_path)
+    camera = clip_from(mic, 17.3004, 20)
+    film(footage / "a.mp4", camera, tmp_path)
+    write_wav(footage / "REC001.wav", mic[: SR * 60], rate=SR)
+    sidecar(footage / "a.mp4")
+    rc(ws, "new", "p", footage)
+    rc(ws, "ingest", "p", "--no-proxy")
+    assert link_of(ws)["transcribe_from"] == "mic"
+    proj = ws / "projects" / "p"
+    item = {"clip": "C001", "in": 0.5, "out": 4.5, "tighten": False, "snap": False}
+    (proj / "plan.json").write_text(json.dumps({"items": [item, {**item, "in": 9.0, "out": 12.0}]}))
+    rc(ws, "build", "p", "--preview", "--no-reel")
+    out = proj / "out" / "v1"
+
+    spine = ET.parse(next(out.glob("*.fcpxml"))).getroot().find("./library/event/project/sequence/spine")
+    starts = []
+    for clip in spine:
+        assert clip.find("adjust-volume").get("amount") == "-96.0dB"
+        (m,) = clip.findall("asset-clip")
+        assert m.get("lane") == "-3" and m.get("name").startswith("mic · C001 · REC001")
+        starts.append(float(Fraction(m.get("start").rstrip("s"))))
+    assert starts == pytest.approx([0.5 + 17.3004, 9.0 + 17.3004], abs=0.5 / 30 + 1e-6)  # half a timeline frame
+
+    report_md = (out / "report.md").read_text()
+    assert "## Separate mic" in report_md and "| C001 | REC001.wav | **the mic** |" in report_md
+    assert "| C001 (mic) |" in report_md  # the level is the mic's
+
+    # The preview plays what the timeline plays: the mic's recording of those seconds, in step with the picture.
+    sound = heard(next(out.glob("*preview*.mp4")))
+    first = sound[: 4 * SR]
+    from_mic = mic[int(round((0.5 + 17.3004) * SR)) :][: 4 * SR]
+    from_camera = camera[int(0.5 * SR) :][: 4 * SR]
+    alike, late = likeness(first, from_mic)
+    assert alike > 0.99 and abs(late) <= 0.5 / 30 + 0.001, (alike, late)
+    assert likeness(first, from_camera)[0] < alike - 0.1  # and it is not the camera's noisier take of them
+
+    # Switched off, the timeline is the camera's again and nothing of the mic is in it.
+    toml = ws / "roughcut.toml"
+    toml.write_text(toml.read_text() + "\nmic_in_timeline = false\n")
+    rc(ws, "build", "p", "--no-preview", "--no-reel")
+    text = next((proj / "out" / "v2").glob("*.fcpxml")).read_text()
+    assert 'lane="-3"' not in text and "REC001" not in text and "-96.0dB" not in text
+    assert (
+        "| C001 | REC001.wav | the camera | `mic_in_timeline` is off" in (proj / "out" / "v2" / "report.md").read_text()
+    )
+
+
+@needs_ffmpeg
+def test_a_recorders_wav_with_a_start_time_stays_out_of_the_timeline(tmp_path, mic):
+    footage, ws = workspace(tmp_path)
+    film(footage / "a.mp4", clip_from(mic, 17.3004, 20), tmp_path)
+    plain = write_wav(tmp_path / "plain.wav", mic[: SR * 60], rate=SR)
+    stamped = footage / "ZOOM0001.wav"  # a field recorder: the time of day it started, in the file
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-i", str(plain), "-write_bext", "1"]
+        + ["-metadata", f"time_reference={SR * 68766}", str(stamped)],
+        check=True,
+    )
+    sidecar(footage / "a.mp4")
+    rc(ws, "new", "p", footage)
+    rc(ws, "ingest", "p", "--no-proxy")
+    assert link_of(ws)["transcribe_from"] == "mic"  # lined up and transcribed as before
+    proj = ws / "projects" / "p"
+    item = {"clip": "C001", "in": 0.5, "out": 4.5, "tighten": False, "snap": False}
+    (proj / "plan.json").write_text(json.dumps({"items": [item]}))
+    rc(ws, "build", "p", "--no-preview", "--no-reel")
+    out = proj / "out" / "v1"
+    text = next(out.glob("*.fcpxml")).read_text()
+    assert 'lane="-3"' not in text and "ZOOM0001" not in text
+    report_md = (out / "report.md").read_text()
+    assert "| C001 | ZOOM0001.wav | the camera | it carries a start time of its own (19.1 h" in report_md
 
 
 @needs_ffmpeg

@@ -26,6 +26,7 @@ import os
 import wave
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -425,6 +426,96 @@ def transcription_audio(project, src, feat: audio_mod.AudioFeatures, link: Link)
     if link.transcribe_from == "mic" and cache.p("mic16k.wav").is_file() and cache.p("mic.npz").is_file():
         return cache.p("mic16k.wav"), audio_mod.load(cache.p("mic.npz")), f"mic:{link.name}@{link.offset:.3f}"
     return cache.p("audio16k.wav"), feat, "camera"
+
+
+# ------------------------------------------------------------------------------- the timeline
+
+
+@dataclass
+class MicUse:
+    """What a timeline needs to play the mic's recording under one clip, with the camera muted."""
+
+    file: Path
+    info: Any  # the audio file's MediaInfo
+    offset: float  # mic time = clip time + offset, exact at clip time `mid`
+    drift_ppm: float = 0.0  # how much faster the mic's clock runs than the camera's
+    mid: float = 0.0
+    lufs: float | None = None  # loudness of the talking as the mic heard it
+    peak: float | None = None  # true peak of the stretch of the file this clip covers
+
+    def at(self, t: float) -> float:
+        """The time in the audio file that is heard at clip time `t`."""
+        return t + self.offset + self.drift_ppm * 1e-6 * (t - self.mid)
+
+    def covers(self, t0: float, t1: float) -> bool:
+        return self.at(t0) >= 0.0 and self.at(t1) <= float(self.info.duration)
+
+
+def _levels(project, src, link: Link, analysis, path: Path) -> tuple[float | None, float | None]:
+    """(speech loudness, true peak) of the mic under this clip. Measured once and kept: the peak
+    reads the audio file."""
+    from . import loudness
+
+    folder = project.workspace.cache_dir / src.key
+    meta = folder / "mic_levels.json"
+    signature = {"mic": mic_key(path), "offset": link.offset, "version": MIC_VERSION}
+    saved = cachefile.read_json(meta)
+    if isinstance(saved, dict) and saved.get("for") == signature:
+        return saved.get("lufs"), saved.get("peak")
+    lufs = None
+    wav = folder / "mic16k.wav"
+    if wav.is_file():
+        regions = loudness.speech_regions([(w.start, w.end) for w in analysis.words], analysis.speech)
+        lufs = loudness.speech_lufs(audio_mod.read_wav(wav), SR, regions)
+    peak = media.true_peak(path, start=link.offset, duration=float(src.info.duration))
+    if folder.is_dir():
+        cachefile.write_json(meta, {"for": signature, "lufs": lufs, "peak": peak})
+    return lufs, peak
+
+
+def timeline_use(project, src, analysis) -> tuple[MicUse | None, str, str]:
+    """(how to play the mic under this clip, the audio file's name, why not).
+
+    The mic is put in the timeline where it was the one transcribed (it covers the clip and its
+    speech is the cleaner), someone talks in the clip, and the audio file has no start time of its
+    own. With (None, name, why) the camera's sound stays, as before; ("", "") when no audio file
+    was lined up with the clip at all. Reads only; makes no folder."""
+    try:
+        link = Link(**json.loads((project.workspace.cache_dir / src.key / "mic.json").read_text())["link"])
+    except (OSError, ValueError, TypeError, KeyError):
+        return None, "", ""
+    if not link.mic:
+        return None, "", ""
+    path = Path(link.mic)
+    if not project.workspace.settings.mic_in_timeline:
+        return None, path.name, "`mic_in_timeline` is off in roughcut.toml"
+    if link.transcribe_from != "mic":
+        return None, path.name, link.why or "the camera's audio was the one transcribed"
+    if not analysis.words:
+        return (
+            None,
+            path.name,
+            "nobody talks in this clip, and for everything else the camera's own sound is the better one",
+        )
+    if not path.is_file():
+        return None, path.name, "the audio file is not there now"
+    try:
+        info = media.probe(path)
+    except Exception as e:  # an audio file that can no longer be read is a reason, not a failed build
+        return None, path.name, f"the audio file cannot be read ({type(e).__name__})"
+    start = media.recorder_start(path)
+    if start or info.timecode:
+        clock = f"{start / 3600:.1f} h" if start else info.timecode
+        return (
+            None,
+            path.name,
+            f"it carries a start time of its own ({clock}, a recorder's clock). Resolve places such a file by "
+            "that time, and what it then does with our timeline has not been seen in an import",
+        )
+    a = max(0.0, -link.offset)
+    lufs, peak = _levels(project, src, link, analysis, path)
+    use = MicUse(path, info, link.offset, link.drift_ppm or 0.0, a + link.overlap / 2, lufs, peak)
+    return use, path.name, ""
 
 
 # ------------------------------------------------------------------------------- the project

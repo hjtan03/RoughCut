@@ -500,14 +500,33 @@ def extract_audio(src: Path, dst: Path, sample_rate: int = 16000) -> Path:
     return dst
 
 
-def true_peak(src: Path) -> float | None:
+def recorder_start(path: Path) -> float:
+    """Seconds since midnight a field recorder wrote into a WAV (its BWF time reference), 0 when
+    there is none. ffprobe does not show it as timecode, and Resolve places the file by it."""
+    if path.suffix.lower() not in (".wav", ".bwf"):
+        return 0.0
+    cmd = ["ffprobe", "-v", "error", "-show_entries", "format_tags=time_reference:stream=sample_rate", "-of", "json"]
+    try:
+        out = subprocess.run([*cmd, str(path)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        d = json.loads(out.stdout)
+        return int(d["format"]["tags"]["time_reference"]) / int(d["streams"][0]["sample_rate"])
+    except (OSError, ValueError, KeyError, IndexError, TypeError, ZeroDivisionError):
+        return 0.0
+
+
+def true_peak(src: Path, start: float | None = None, duration: float | None = None) -> float | None:
     """True peak of a file's audio in dBTP (BS.1770 oversampled peak, loudest channel), or None if
-    it cannot be measured (no audio, digital silence, unreadable)."""
+    it cannot be measured (no audio, digital silence, unreadable). `start` and `duration` measure
+    one stretch of it."""
+    part = ([] if start is None else ["-ss", f"{max(0.0, start):.3f}"]) + (
+        [] if duration is None else ["-t", f"{duration:.3f}"]
+    )
     res = subprocess.run(
         [
             "ffmpeg",
             "-hide_banner",
             "-nostats",
+            *part,
             "-i",
             str(src),
             "-vn",

@@ -91,3 +91,23 @@ def test_a_time_just_under_a_minute_never_reads_as_sixty_seconds(seconds, expect
     from roughcut.timebase import fmt_seconds
 
     assert fmt_seconds(seconds) == expected
+
+
+@pytest.mark.parametrize(
+    "tc, rate, drop",
+    [
+        ("19:06:06;16", "60000/1001", True),  # the DJI clip Resolve 21 showed with this Start TC, frame-exact
+        ("01:00:00;00", "30000/1001", True),
+        ("01:00:00,00", "30000/1001", True),  # the same thing, spelt the way some cameras and tools spell it
+        ("01:00:00.00", "60000/1001", True),
+        ("01:00:00:00", "30000/1001", False),
+        ("01:00:00;00", "30/1", False),  # nothing is dropped at a whole rate, whatever the separator
+        ("01:00:00;00", "24000/1001", False),  # 23.976 has no drop-frame
+        ("01:00:00;00", "25/1", False),
+    ],
+)
+def test_one_rule_says_whether_a_timecode_is_drop_frame(tc, rate, drop):
+    rate = Fraction(rate)
+    assert tb.is_drop_timecode(tc, rate) is drop
+    plain = tb.timecode_to_frames(tc.replace(";", ":").replace(",", ":").replace(".", ":"), rate)
+    assert (tb.timecode_to_frames(tc, rate) != plain) is drop  # the count and the label can never disagree

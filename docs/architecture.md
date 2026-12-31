@@ -182,6 +182,7 @@ decides what gets cut must read settings through that function.
 | `captions_max_words`, `captions_max_seconds` | 6, 2.6 s | build | size of a caption line | build |
 | `music_dirs` | none | build | where a plan's `music` files are looked up | build |
 | `mic_sync` | true | micsync | line separate audio files up with clips | ingest |
+| `mic_in_timeline` | true | micsync, build | play the mic's recording in the timeline where it was the cleaner one, camera muted | build |
 | `font_dirs` | none | fonts | more folders to look for label fonts in | build |
 
 ## Tests

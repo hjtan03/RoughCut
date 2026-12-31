@@ -138,7 +138,8 @@ anything else.
    clips flagged ⚑ for loudness. Mention the preview, and the left-out reel if one was made. If the
    user never saw the storyboard (lazy or away), open with the story and the question in two lines,
    and say which beats were left out and why. If a mic recording was
-   matched, say the timeline still plays the camera's audio. Say "none" for a category that is
+   matched, say which clips play the mic and which the camera (report.md, "Separate mic"), and ask them
+   to watch the lips on the first mic clip in Resolve. Say "none" for a category that is
    empty (no "Possible fillers left in" section means there were none). If the user wants chapters,
    point at `chapters.txt` (YouTube format; when the first chapter label is not at the start it
    opens with an automatic `0:00 intro`). Whatever you decided without asking is in `assumptions` in

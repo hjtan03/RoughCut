@@ -217,7 +217,11 @@ def run_checks(ws: Workspace | None) -> bool:
         True if settings.mic_sync else None,
         "separate mic",
         "audio files in the footage folder are lined up with their clips and the cleaner one is transcribed; "
-        "the timeline still plays the camera's audio"
+        + (
+            "the timeline plays the mic where it was the cleaner one"
+            if settings.mic_in_timeline
+            else "the timeline plays the camera's audio (mic_in_timeline = false)"
+        )
         if settings.mic_sync
         else "off (mic_sync = false)",
     )

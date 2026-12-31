@@ -242,6 +242,7 @@ class Settings:
     # --- paths ---
     music_dirs: list[str] = field(default_factory=list)
     mic_sync: bool = True  # line audio files in the footage folder up with their clips
+    mic_in_timeline: bool = True  # play the mic's recording in the timeline where it was the cleaner one
     font_dirs: list[str] = field(default_factory=list)
 
     @classmethod
@@ -313,6 +314,8 @@ punch_scale = 1.12
 
 # Audio files in the footage folder (an external mic's own recording) are lined up with their clips
 # mic_sync = true
+# Where the mic was the cleaner of the two, the timeline plays it and the camera clip is muted (not deleted).
+# mic_in_timeline = true
 
 # Where your licensed music lives (used when a plan asks for music)
 music_dirs = []

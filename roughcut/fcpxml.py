@@ -23,9 +23,9 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-from .build import Black, MarkerCue, Piece, Timeline
+from .build import Black, MarkerCue, Piece, Timeline, mic_in
 from .media import MediaInfo, probe
-from .timebase import fcp_time, frames_to_seconds
+from .timebase import fcp_time, frames_to_seconds, is_drop_timecode
 
 STANDARD_FORMAT_NAMES = {
     (1920, 1080): "1080p",
@@ -271,8 +271,9 @@ def write(tl: Timeline, path: Path, event_name: str = "RoughCut") -> Path:
                     "tcFormat": "NDF",
                 },
             )
-            if el.volume_db is not None and info.has_audio:
-                ET.SubElement(node, "adjust-volume", {"amount": f"{max(-96.0, el.volume_db):.1f}dB"})
+            heard = -96.0 if el.mic is not None else el.volume_db  # with a separate mic the clip's own sound is off
+            if heard is not None and info.has_audio:
+                ET.SubElement(node, "adjust-volume", {"amount": f"{max(-96.0, heard):.1f}dB"})
         elif isinstance(el, Piece):
             info = el.src.info
             aid = res.video_asset(el.src.path, el.src.filename, info)
@@ -287,13 +288,14 @@ def write(tl: Timeline, path: Path, event_name: str = "RoughCut") -> Path:
                     "start": fcp_time(local0),
                     "duration": fcp_time(duration),
                     "format": res.formats[(info.width or 1920, info.height or 1080, info.fps)],
-                    "tcFormat": "DF" if info.timecode and ";" in info.timecode else "NDF",
+                    "tcFormat": "DF" if info.timecode and is_drop_timecode(info.timecode, info.fps) else "NDF",
                 },
             )
             if el.scale and abs(el.scale - 1.0) > 1e-4:
                 ET.SubElement(node, "adjust-transform", {"scale": f"{el.scale:.4f} {el.scale:.4f}"})
-            if el.volume_db is not None and info.has_audio:
-                ET.SubElement(node, "adjust-volume", {"amount": f"{max(-96.0, el.volume_db):.1f}dB"})
+            heard = -96.0 if el.mic is not None else el.volume_db  # with a separate mic the clip's own sound is off
+            if heard is not None and info.has_audio:
+                ET.SubElement(node, "adjust-volume", {"amount": f"{max(-96.0, heard):.1f}dB"})
         else:
             assert isinstance(el, Black)
             local0 = Fraction(0)
@@ -309,6 +311,25 @@ def write(tl: Timeline, path: Path, event_name: str = "RoughCut") -> Path:
             )
 
         # Connected clips first (DTD order: anchor items before markers).
+        if isinstance(el, Piece) and el.mic is not None:
+            # The mic's recording of this piece: an audio-only clip under it on a track of its own,
+            # written the way the voiceover is. The camera clip above stays, muted, so going back to
+            # its sound in Resolve is one volume and one delete.
+            mnode = ET.SubElement(
+                node,
+                "asset-clip",
+                {
+                    "ref": res.audio_asset(el.mic.file, el.mic.info),
+                    "lane": "-3",
+                    "offset": fcp_time(local0),
+                    "name": f"mic · {el.clip} · {el.mic.file.stem[:40]}",
+                    "start": fcp_time(mic_in(el, rate)),
+                    "duration": fcp_time(duration),
+                    "audioRole": "dialogue",
+                },
+            )
+            if el.volume_db is not None and abs(el.volume_db) > 0.05:
+                ET.SubElement(mnode, "adjust-volume", {"amount": f"{max(-96.0, el.volume_db):.1f}dB"})
         for kind, cue in connected.get(k, []):
             local = local0 + (cue.tl_start - el.tl_start) * fd
             if kind in ("overlay", "frame"):

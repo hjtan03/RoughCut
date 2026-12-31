@@ -204,8 +204,17 @@ reported as "no match" rather than guessed. Transcripts come from whichever of t
 (speech furthest above the background), and from the camera when the mic does not cover the whole
 clip. `footage.md` and `roughcut mics <project>` show what was matched and why.
 
-**Not yet:** the timeline and preview still play the camera's audio. Placing the mic in the
-Resolve timeline with the camera muted is not built.
+Where the mic was the one transcribed and someone talks in the clip, the timeline and the preview
+play the mic: its recording is a clip of its own under the picture, on its own audio track, levelled
+from the mic's own loudness, and the camera clip is still there with its volume at -96 dB. Clips
+nobody talks in keep the camera's sound, and so does a picture under a voiceover line. `report.md` lists which clips play which, and how to go
+back (delete the mic clip and raise the camera clip's volume, or `mic_in_timeline = false` for the
+whole edit).
+
+**Not yet:** an audio file that carries a start time of its own (a field recorder's clock in a WAV)
+is lined up and transcribed, but stays out of the timeline: Resolve places such a file by that time,
+and nobody has looked at what it does then. The report says so for each such clip. Lip sync on a mic
+clip has not been watched in Resolve either: the first build with one asks you to.
 
 ## Limits
 

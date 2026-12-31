@@ -16,7 +16,7 @@ from typing import Any
 
 from . import frames
 from .analyze import SourceCache
-from .build import Black, Piece, Timeline
+from .build import Black, Piece, Timeline, mic_in
 from .media import concat_line, h264_args, run
 from .project import Source
 from .timebase import fmt_seconds, frames_to_timecode
@@ -245,7 +245,11 @@ def render_preview(project, tl: Timeline, out: Path, height: int = 540, encoder:
         if blur and pc.rendered is not None:  # the clip the timeline uses: show exactly that
             src, seek, blur = pc.rendered, pc.rendered_in / float(tl.rate), False
         # Old keys stay as they were (the cache of every earlier build still fits); only the new look adds to them.
-        look = ["blurred sides"] if blur else []
+        look: list[Any] = ["blurred sides"] if blur else []
+        mic_at = None
+        if pc.mic is not None:  # the piece sounds like the timeline: the mic's recording, from the same spot
+            mic_at = float(mic_in(pc, tl.rate))
+            look += ["mic", *_media_stamp(pc.mic.file), mic_at]
         key = _segment_key(
             "piece", _media_stamp(src), seek, el.tl_dur, pc.scale, pc.volume_db, rate, width, height, SEG_VERSION, *look
         )
@@ -271,7 +275,9 @@ def render_preview(project, tl: Timeline, out: Path, height: int = 540, encoder:
                 f"afade=t=out:st={max(0.0, secs - fade):.4f}:d={fade},apad,atrim=0:{secs:.6f}"
             )
             cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{seek:.4f}", "-i", str(src)]
-            if pc.src.info.has_audio:
+            if mic_at is not None:
+                cmd += ["-ss", f"{mic_at:.4f}", "-i", str(pc.mic.file), "-map", "0:v:0", "-map", "1:a:0", "-af", af]
+            elif pc.src.info.has_audio:
                 cmd += ["-map", "0:v:0", "-map", "0:a:0", "-af", af]
             else:
                 cmd += [

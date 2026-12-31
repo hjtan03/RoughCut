@@ -89,7 +89,7 @@ def _held(tl: Timeline) -> list[str]:
         for x in tl.left_out_lines
     ]
     out += [
-        f"  {g.clip}: its dialogue gain was held back at {g.gain_db:+.1f} dB" for g in tl.gains.values() if g.capped
+        f"  {key}: its dialogue gain was held back at {g.gain_db:+.1f} dB" for key, g in tl.gains.items() if g.capped
     ]
     return out
 

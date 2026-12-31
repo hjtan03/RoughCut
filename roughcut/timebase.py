@@ -87,15 +87,26 @@ def fcp_time(seconds: Fraction) -> str:
 _TC_RE = re.compile(r"^(\d{1,2})[:;.](\d{2})[:;.](\d{2})([:;.,])(\d{2,3})$")
 
 
+def is_drop_timecode(tc: str, rate: Fraction) -> bool:
+    """Is this timecode counted drop-frame at this rate? ';' before the frames means drop-frame, and
+    so do ',' and '.', which some cameras and tools write instead. Only 29.97 and 59.94 have
+    drop-frame: on any other rate the separator is a spelling and nothing is dropped.
+
+    One answer for the frame count and for what the FCPXML calls the clip. They used to disagree: a
+    clip written `01:00:00,00` was counted drop-frame and declared non-drop."""
+    m = _TC_RE.match(tc.strip())
+    return m is not None and m[4] in (";", ",", ".") and is_drop_frame_rate(rate) and nominal_fps(rate) in (30, 60)
+
+
 def timecode_to_frames(tc: str, rate: Fraction) -> int:
-    """Convert SMPTE timecode to a frame count. ';' (or ',' / '.' before frames) means drop-frame."""
+    """Convert SMPTE timecode to a frame count (drop-frame when `is_drop_timecode` says so)."""
     m = _TC_RE.match(tc.strip())
     if not m:
         raise ValueError(f"not a timecode: {tc!r}")
-    hh, mm, ss, sep, ff = int(m[1]), int(m[2]), int(m[3]), m[4], int(m[5])
+    hh, mm, ss, ff = int(m[1]), int(m[2]), int(m[3]), int(m[5])
     base = nominal_fps(rate)
     total = ((hh * 60 + mm) * 60 + ss) * base + ff
-    if sep in (";", ",", ".") and is_drop_frame_rate(rate) and base in (30, 60):
+    if is_drop_timecode(tc, rate):
         drop = 2 if base == 30 else 4
         total_minutes = hh * 60 + mm
         total -= drop * (total_minutes - total_minutes // 10)

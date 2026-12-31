@@ -66,8 +66,9 @@ notes) always wins over this file.
 - Talking is levelled for you: one gain per clip towards -16 LUFS. Don't set `volume_db` to even
   clips out. `talking -31 LUFS` in a clip's header means a very quiet recording that will be flagged
   in the report; prefer another take of the same line if there is one.
-- A separate mic changes which audio the transcript was made from, nothing else yet. The edit still
-  plays the camera's sound.
+- A separate mic changes which audio the transcript was made from, and, for clips with talking where
+  the mic was the cleaner one, which audio the edit plays. Plan the same way either way: times are
+  always the clip's own.
 - Music: one track per section (teaser, montage, day), from the user's licensed folder; changes on
   black beats or chapter starts. Never over an important line (put it after, or lower gain_db).
 

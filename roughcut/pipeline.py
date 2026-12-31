@@ -436,14 +436,19 @@ def build(
         ],
         "voiceover_notes": tl.voice_notes,
         "gains": {
-            g.clip: {
+            key: {
                 "speech_lufs": g.lufs,
                 "gain_db": g.gain_db,
                 "capped": g.capped,
                 "limit": g.limit,
                 "true_peak": g.peak,
+                **({"mic": g.mic} if g.mic else {}),
             }
-            for g in tl.gains.values()
+            for key, g in tl.gains.items()
+        },
+        "mics": {
+            clip: {"file": name, "in_timeline": any(p.mic is not None for p in tl.pieces if p.clip == clip), "why": why}
+            for clip, (name, why) in tl.mics.items()
         },
     }
     outputs["stats"] = stats_file = out / "timeline.json"

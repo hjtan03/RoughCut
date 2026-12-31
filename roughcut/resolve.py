@@ -7,11 +7,10 @@ lose something or move a cut.
 
 from __future__ import annotations
 
-import json
-import subprocess
 from fractions import Fraction
 from pathlib import Path
 
+from . import media
 from .build import Piece, Timeline
 
 
@@ -29,19 +28,6 @@ def _twins(clip: Fraction, timeline: Fraction) -> bool:
         return False
     a, b = round(clip), round(timeline)
     return max(a, b) % min(a, b) == 0
-
-
-def _start_in_wav(path: Path) -> float:
-    """Seconds since midnight a field recorder wrote into a WAV, 0 when there is none."""
-    if path.suffix.lower() not in (".wav", ".bwf"):
-        return 0.0
-    cmd = ["ffprobe", "-v", "error", "-show_entries", "format_tags=time_reference:stream=sample_rate", "-of", "json"]
-    try:
-        out = subprocess.run([*cmd, str(path)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
-        d = json.loads(out.stdout)
-        return int(d["format"]["tags"]["time_reference"]) / int(d["streams"][0]["sample_rate"])
-    except (OSError, ValueError, KeyError, IndexError, TypeError, ZeroDivisionError):
-        return 0.0
 
 
 STANDING = "Resolve does not show markers from an FCPXML"
@@ -72,7 +58,7 @@ def warnings(tl: Timeline) -> list[str]:
             "import, check those clips show the right picture"
         )
     for f in sorted({m.file for m in tl.music}):
-        start = _start_in_wav(f)
+        start = media.recorder_start(f)
         if start:
             out.append(
                 f"{f.name} carries a recorder's start time ({start / 3600:.1f} h): Resolve may show it offline. "

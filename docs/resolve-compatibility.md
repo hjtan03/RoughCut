@@ -1,10 +1,11 @@
 # What DaVinci Resolve does with our FCPXML
 
-Researched on 28 December 2026, when DaVinci Resolve 21.2.2 was current. **Nothing here was tried in
-Resolve by this project.** It comes from Blackmagic's and Apple's documentation and from other people's
-published import tests, most of them on Resolve 21.1 to 21.2.1, several on the free edition. How sure each
-line is:
+Researched on 28 December 2026, when DaVinci Resolve 21.2.2 was current, from Blackmagic's and Apple's
+documentation and from other people's published import tests, most of them on Resolve 21.1 to 21.2.1,
+several on the free edition. On 30 December 2026 one RoughCut timeline was imported into Resolve 21 and
+gone through cut by cut ("What we imported", below). How sure each line is:
 
+- **seen**: in that import of ours. One timeline, one Resolve version, one camera
 - **official**: Blackmagic or Apple documentation
 - **reliable**: several independent people or vendors saw the same
 - **one report**: a single test
@@ -16,26 +17,53 @@ Blackmagic's forum could not be read directly, so its threads are not used as ev
 
 | we write | Resolve | how sure | risk |
 |---|---|---|---|
-| FCPXML 1.9, one file | imports, free edition included | reliable [R1, R2, R3, R9] | none |
-| links to media by absolute path | link without asking | reliable [R3, R9] | low: accents and emoji in paths are unknown (E7) |
-| each file's own start timecode | needed, or clips come in offline | reliable [R4, R14, R15, R16] | low: see "Timecode" |
-| cuts, clip and timeline rate of one family (29.97/59.94, 25/50, 30/60) | exact to the frame | one report each [R3, R11b] | none |
-| cuts, **29.97-type clips on a 30-type timeline** | in points may be counted at the wrong rate | one report [R14], plus Apple's rate table | **high if it happens** (E1) |
+| FCPXML 1.9, one file | imports, free edition included | **seen**; reliable [R1, R2, R3, R9] | none |
+| links to media by absolute path | link without asking, also from a folder with an accent, Japanese and an emoji in its name | **seen**; reliable [R3, R9] | none |
+| each file's own start timecode | needed, or clips come in offline. A 59.94 fps DJI clip with drop-frame timecode: Start TC as in the file, first frame exact | **seen** for that camera; reliable [R4, R14, R15, R16] | low: other cameras, see "Timecode" |
+| cuts, clip and timeline rate of one family (29.97/59.94, 25/50, 30/60) | exact to the frame | **seen** (59.94 on 59.94); one report each [R3, R11b] | none |
+| cuts, a whole-rate clip on a 1001-type timeline (30 on 59.94) | exact to the frame, 10 s and 500 s into the clip | **seen** | none |
+| cuts, **29.97-type clips on a 30-type timeline** | in points may be counted at the wrong rate | one report [R14], plus Apple's rate table; not tried by us | **high if it happens** (E1) |
 | variable-frame-rate phone clips | unknown | unknown | medium (E3) |
-| punch-in as `adjust-transform scale` | Zoom, same value | official [M21 p.482], one report [R3] | none |
-| small picture on black (`frame: inset`) as `adjust-transform scale` below 1 | Zoom, same value, black around it | official for scale [M21 p.482]; not seen below 1 | low (E12) |
-| widescreen bars, and the line around an inset, as transparent clips on lane 1 | a clip on V2, like a label | reliable [R1, R2, R4] | none |
-| blurred sides for upright clips (`frame: blur`) | **not written as an effect**: rendered to a new clip | see "Frame treatments" | none for the picture; the clip is no longer the camera file |
-| gain and mute as `adjust-volume` | kept | reliable [R1, R5, R11] | none |
-| black as `gap` | black, right place | reliable [R1, R10, R11] | none |
-| labels on lane 1 and up | tracks V2 and up, right frames | reliable [R1, R2, R4] | none over a clip, low over black (E5) |
-| label transparency (ProRes 4444) | on by default | official [M21 p.486], one report [R3] | low: edges (E6) |
-| music on lane -1 | its own audio track; the number may differ | reliable [R1, R8] | none |
-| voiceover on lane -2 | its own audio track, below music; written the same way as music (audio-only clip, starts at 0, no timecode) | by the same sources as music; not yet imported by us | low: which track number it gets |
-| **markers (REVIEW notes)** | **dropped** | reliable, strong | **high: no note reaches the timeline** (E9) |
-| timeline start at 0 | shown as 00:00:00:00 or 01:00:00:00; sources disagree | unknown | medium (E2) |
-| captions as a separate .srt | works, but dropping it puts the *first caption* where you drop it | official [M21 p.1271] | high if dropped at the start |
+| punch-in as `adjust-transform scale` | Zoom, same value | official [M21 p.482], one report [R3]; the picture was zoomed in ours, the value not read yet | none |
+| small picture on black (`frame: inset`) as `adjust-transform scale` below 1 | Zoom 0.600 for 0.6, black around it | **seen**; official for scale [M21 p.482] | none |
+| widescreen bars, and the line around an inset, as transparent clips on lane 1 | a clip on V2, like a label | **seen**; reliable [R1, R2, R4] | none |
+| blurred sides for upright clips (`frame: blur`) | **not written as an effect**: rendered to a new clip, which plays as one | **seen**; see "Frame treatments" | none for the picture; the clip is no longer the camera file |
+| gain and mute as `adjust-volume` | kept: -13.3 dB written, -13.3 dB in the Inspector | **seen**; reliable [R1, R5, R11] | none |
+| black as `gap` | black, right place | **seen**; reliable [R1, R10, R11] | none |
+| labels on lane 1 and up | tracks V2 and up, right frames | **seen** over a clip (a three-line label); reliable [R1, R2, R4] | none over a clip, low over black (E5) |
+| label transparency (ProRes 4444) | on by default | **seen** over a picture; official [M21 p.486], one report [R3] | low: edges were not looked at (E6) |
+| music on lane -1 | its own audio track; the number may differ | reliable [R1, R8]; not in our import | none |
+| voiceover on lane -2 | plays under the right clip, with the camera's sound lowered under it; written the same way as music (audio-only clip, starts at 0, no timecode) | **seen**; which track it got was not noted | low: the track number |
+| **markers (REVIEW notes)** | **dropped**: the Markers index was empty | **seen**; reliable, strong | **high: no note reaches the timeline** |
+| timeline start at 0 | shown as 00:00:00:00 | **seen**; older reports of 01:00:00:00 | none in Resolve 21 |
+| captions as a separate .srt | works, but dropping it puts the *first caption* where you drop it | official [M21 p.1271]; not in our import | high if dropped at the start |
 | clip names such as `C001 - why` | may show the file name instead | unknown | low (E8) |
+
+## What we imported
+
+30 December 2026, DaVinci Resolve 21, a new empty project. One timeline of 19 seconds at 59.94 fps, built by
+RoughCut 2.3.0: a 4K 59.94 fps DJI clip (drop-frame timecode, counted at 30 a second in the file), a generated
+30.000 fps clip in which every frame shows its own number, an upright clip, and a computer voice in place of a
+recording. The media of the two generated clips sat in a folder named with an accent, Japanese and an emoji.
+
+| checked | written | in Resolve |
+|---|---|---|
+| timeline start | 0 | 00:00:00:00 |
+| the DJI clip in the media pool | start from its timecode `19:06:06;16` | that Start TC |
+| first cut | frame 208 of the DJI clip | that frame |
+| 30 fps clip, 10 s in | frame 300 | 00300 |
+| 30 fps clip, 500 s in | frame 15000 | 15000 (14985 or 15015 would have been a rate mistake) |
+| black | a 1 s gap | black, silent |
+| voice | audio-only clip on lane -2, camera clip at -13.3 dB | the voice, the camera much quieter under it, -13.3 dB on the clip |
+| small framed picture | scale 0.6, a line as a clip on lane 1 | Zoom 0.600, black around, the line on V2 |
+| widescreen bars | a transparent clip on lane 1 | a clip on V2; disabling it brings the full picture back |
+| blurred sides | a rendered clip, in from its frame 60 | that picture, 00060 |
+| dish label | a three-line label on lane 1, 15 frames into a punch-in | on V2 at that frame, as in the preview |
+| end of the timeline | 1129 frames | 00:00:18:49, nothing offline |
+| a marker | `<marker>` on the last clip | Markers index empty |
+
+Not read: the Zoom value of the punch-in (the label above it was selected), which audio track the voice landed
+on, and what the clips are called on the timeline.
 
 ## Lanes and connected clips
 
@@ -47,12 +75,12 @@ its sound [R1, R4]. We write neither.
 ## Markers
 
 Six independent tests on 21.1 to 21.2 found no marker after an import, one of them in nine variants of the
-file [R1, R2, R4, R6, R9, R11]. A general guide says otherwise without a test [V5]. The manual's table of what
-FCPXML brings along has no row for markers [M21 p.482].
+file [R1, R2, R4, R6, R9, R11], and so did ours: the Markers index was empty. A general guide says otherwise
+without a test [V5]. The manual's table of what FCPXML brings along has no row for markers [M21 p.482].
 
 What does work, by several reports [V4, V5, V6, V7] and one test on 21.2.0.6 [R9b]: a marker EDL, imported by
 right-clicking the timeline in the Media Pool, *Timelines > Import > Timeline Markers from EDL*. Its timecodes
-have to include the timeline's start, which is the open question in E2. RoughCut does not write one yet.
+have to include the timeline's start, which was 00:00:00:00 in our import. RoughCut does not write one yet.
 
 **The other direction.** Resolve also leaves markers out of the FCPXML it *exports* [R6, R7a], and its export is
 a folder with an `Info.fcpxml` in it [R7a, R7b]. So `roughcut eval`, which reads your markers from an exported
@@ -98,6 +126,10 @@ Apple's own rules pair those rates the same way ([conform-rate]). Every cut woul
 | no timecode, cut at 5:00 | about 9 frames |
 | time-of-day timecode 14:00:00:00 | about 50 s, or offline |
 
+**What we saw** is the other direction: a 30.000 fps clip on a 59.94 timeline was exact, 10 s and 500 s into the clip.
+There the rounded rate is the clip's own, so this says nothing about a 29.97 clip on a 30 timeline. RoughCut used to
+warn about both directions and now warns about the 1001-type clip on a whole-rate timeline only.
+
 `timeline_fps = "auto"` picks the rate most of the edit was shot at, so this only touches the odd clip from another
 camera. Apple's rules also speed 23.976 and 24 fps up by 4 % on a 25 fps timeline; whether Resolve does is unknown.
 
@@ -109,8 +141,9 @@ camera. Apple's rules also speed 23.976 and 24 fps up by 4 % on a 25 fps timelin
 - Field recorders write a start time into WAV files that ffprobe does not show as timecode. Resolve uses it, and a
   file declared as starting at 0 came in offline [R15]. RoughCut declares music as starting at 0.
 - Sony XAVC files flagged as non-drop linked only when read as drop-frame [R15].
-- 50 and 60 fps cameras count timecode at 25 or 30. Old ffmpeg versions halved it (fixed in 2021 [F1]); how Resolve shows the
-  frame digits is unknown (E4).
+- 50 and 60 fps cameras count timecode at 25 or 30. Old ffmpeg versions halved it (fixed in 2021 [F1]). **Seen** on a
+  59.94 fps DJI clip: Resolve's Start TC had the frame digits ffprobe gives (`19:06:06;16`), and the first cut was on
+  the frame RoughCut asked for. Other 50 and 60 fps cameras have not been tried.
 
 ## Two files with one name
 
@@ -121,7 +154,7 @@ None was found for 21.x.
 
 Import the .srt, then right-click it in the Media Pool and choose *Insert Selected Subtitles to Timeline Using
 Timecode* (official [M21 p.1271], used on 21.2.1 free [R10]). It follows the timeline's timecode, and our .srt counts from 0, so the
-timeline has to start at 00:00:00:00. Dragging puts the first caption where you drop it.
+timeline has to start at 00:00:00:00, which it did in our import. The captions themselves were not in it. Dragging puts the first caption where you drop it.
 
 ## Import dialog
 
@@ -130,22 +163,22 @@ information* carries the punch-ins and is on by default in 21.1 [R3].
 
 ## Experiments that would settle the unknowns
 
-About two minutes each, in a new empty project.
+About two minutes each, in a new empty project. Five are settled by our import; the rest are open.
 
-| | do | look for |
-|---|---|---|
-| E1 | a 10-minute 29.97 clip with burnt-in frame numbers on a 30 timeline, cuts at source frames 300 and 15000 | 15015 instead of 15000 = counted at the rounded rate |
-| E2 | import the selftest | the start timecode offered in the dialog, and the timecode of the first frame |
-| E3 | a cut near the end of a long phone clip | the same frame as in the preview |
-| E4 | a 59.94 clip whose timecode does not end in `:00` | Start TC in the Media Pool against ffprobe |
-| E5 | a label that starts on black | it is on V2, at the right frame |
-| E6 | a label with a soft shadow over something white | a dark or bright rim |
-| E7 | footage in a folder with an accent and an emoji in its name | it links |
-| E8 | any import | `C001 - why` or the file name on the clips |
-| E9 | import the selftest, open the Markers index | empty is what we expect |
-| E10 | the .srt, "Using Timecode", with the timeline at 0 h and at 1 h | captions on time |
-| E11 | add a marker, export FCPXML, search the file for `<marker` | none is what we expect |
-| E12 | a plan with one `"frame": "inset"` item | Zoom 0.80 on the clip in the Inspector, black around the picture |
+| | do | look for | result |
+|---|---|---|---|
+| E1 | a 10-minute 29.97 clip with burnt-in frame numbers on a 30 timeline, cuts at source frames 300 and 15000 | 15015 instead of 15000 = counted at the rounded rate | open. The other direction (30 on 59.94) was exact |
+| E2 | import a timeline | the start timecode offered in the dialog, and the timecode of the first frame | **00:00:00:00** |
+| E3 | a cut near the end of a long phone clip | the same frame as in the preview | open |
+| E4 | a 59.94 clip whose timecode does not end in `:00` | Start TC in the Media Pool against ffprobe | **the same** (DJI) |
+| E5 | a label that starts on black | it is on V2, at the right frame | open |
+| E6 | a label with a soft shadow over something white | a dark or bright rim | open |
+| E7 | footage in a folder with an accent and an emoji in its name | it links | **it links** |
+| E8 | any import | `C001 - why` or the file name on the clips | open |
+| E9 | import a timeline with a marker, open the Markers index | empty is what we expect | **empty** |
+| E10 | the .srt, "Using Timecode", with the timeline at 0 h and at 1 h | captions on time | open |
+| E11 | add a marker, export FCPXML, search the file for `<marker` | none is what we expect | open |
+| E12 | a plan with one `"frame": "inset"` item | the scale as Zoom on the clip in the Inspector, black around the picture | **Zoom 0.600 for 0.6, black around** |
 
 ## Sources
 

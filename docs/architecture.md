@@ -72,7 +72,7 @@ A build runs in this order:
 | `frames` | frame treatments: small on black, widescreen bars, blurred sides |
 | `deliver` | captions, chapters, preview, left-out reel |
 | `report` | `report.md` |
-| `resolve` | warnings for what Resolve is reported to drop or misread |
+| `resolve` | warnings for what Resolve drops or may misread |
 | `selftest`, `evaluate` | the Resolve import check; scoring tightening against your ear |
 | **Around it** | |
 | `cli`, `pipeline` | commands, and the steps they share |

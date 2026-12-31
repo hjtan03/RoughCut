@@ -5,7 +5,7 @@ what Resolve receives:
 - each source's own frame rate and embedded start timecode (Resolve links media
   by timecode, so a wrong asset start shifts every cut);
 - punch-ins as clip scale, mute/gain as clip volume;
-- REVIEW/notes as clip markers (Final Cut shows them; Resolve is reported to drop them, so report.md
+- REVIEW/notes as clip markers (Final Cut shows them; Resolve 21 drops them, so report.md
   lists them too: see docs/resolve-compatibility.md);
 - labels (ProRes 4444 with alpha) as connected clips on V2, music on its own audio lane;
 - black beats as gaps.

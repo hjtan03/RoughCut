@@ -1,4 +1,4 @@
-"""Warnings for what Resolve is reported to drop or misread (docs/resolve-compatibility.md)."""
+"""Warnings for what Resolve drops or may misread (docs/resolve-compatibility.md)."""
 
 from __future__ import annotations
 
@@ -39,7 +39,9 @@ def test_notes_will_not_be_on_the_timeline(fake):
         ("30000/1001", "30", True),
         ("60000/1001", "30", True),
         ("24000/1001", "24", True),
-        ("30/1", "29.97", True),
+        ("30/1", "29.97", False),  # a whole-rate clip on a 1001-type timeline: its rounded rate is its own
+        ("30/1", "59.94", False),  # seen in Resolve 21: frames 300 and 15000 of a 30 fps clip, exact
+        ("60/1", "59.94", False),
         ("60000/1001", "29.97", False),  # one family: exact
         ("50/1", "25", False),
         ("25/1", "29.97", False),  # not two spellings of one rate

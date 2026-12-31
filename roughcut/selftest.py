@@ -160,8 +160,8 @@ def checklist(tl: Timeline, clips: list[Source], out: Path, fcpxml_name: str, st
         f"1. **File → Import → Timeline…**, pick `{fcpxml_name}`, keep *Automatically import source clips* ticked.",
         "2. In the viewer, turn on the source timecode overlay (viewer **⋯ → Show Timecode Overlay**, or the Data",
         "   Burn-In *Source Timecode*), so you can read which source frame is showing.",
-        "3. Park on the first frame and note the timeline timecode: `01:00:00:00` or `00:00:00:00`. Times below",
-        "   give both.",
+        "3. Park on the first frame and note the timeline timecode: `00:00:00:00` in Resolve 21, `01:00:00:00` in",
+        "   some older reports. Times below give both.",
         "",
     ]
 
@@ -230,7 +230,7 @@ def checklist(tl: Timeline, clips: list[Source], out: Path, fcpxml_name: str, st
         )
     for mk in tl.markers:
         L.append(
-            f"- [ ] Marker “{mk.note}” at {tc(mk.tl_frame)}: Resolve is reported to drop markers from an FCPXML, so "
+            f"- [ ] Marker “{mk.note}” at {tc(mk.tl_frame)}: Resolve 21 drops markers from an FCPXML, so "
             "expect **none** in the Markers index. If it is there, tell Claude: that is good news."
         )
     L += [

@@ -342,7 +342,8 @@ def write_report(
     if tl.markers:
         L += [
             "3. Resolve does not show the notes from this file as markers. They are listed under **Markers** below:",
-            "   go through them by timecode (if your timeline starts at 01:00:00:00, add an hour).",
+            "   go through them by timecode. An imported timeline starts at 00:00:00:00 in Resolve 21, so these",
+            "   are the timecodes you see there.",
         ]
     else:
         L.append("3. There are no notes to go through in this edit.")

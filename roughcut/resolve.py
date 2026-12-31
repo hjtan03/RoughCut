@@ -1,7 +1,8 @@
-"""What DaVinci Resolve is reported to drop or read differently from our FCPXML, as warnings.
+"""What DaVinci Resolve drops or may read differently from our FCPXML, as warnings.
 
-From documents and other people's import tests (docs/resolve-compatibility.md has the sources and how
-sure each one is), not from Resolve itself. Only things that would lose something or move a cut.
+From our own import into Resolve 21, from documents and from other people's import tests:
+docs/resolve-compatibility.md says which is which and how sure each one is. Only things that would
+lose something or move a cut.
 """
 
 from __future__ import annotations
@@ -19,8 +20,12 @@ def _ntsc(rate: Fraction) -> bool:
 
 
 def _twins(clip: Fraction, timeline: Fraction) -> bool:
-    """29.97 and 30 (or 59.94 and 30, 23.976 and 24): the same count of frames, a different second."""
-    if _ntsc(clip) == _ntsc(timeline):
+    """A 29.97 clip on a 30 timeline (or 59.94 on 30, 23.976 on 24): the same count of frames, a
+    different second, and one report of Resolve counting the clip at the rounded rate.
+
+    Not the other way round. A 30 fps clip on a 59.94 timeline was exact in Resolve 21, 10 s and
+    500 s into the clip: the rounded rate of a whole-rate clip is its own."""
+    if not _ntsc(clip) or _ntsc(timeline):
         return False
     a, b = round(clip), round(timeline)
     return max(a, b) % min(a, b) == 0

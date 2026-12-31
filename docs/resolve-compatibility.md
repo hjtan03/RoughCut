@@ -34,7 +34,7 @@ Blackmagic's forum could not be read directly, so its threads are not used as ev
 | label transparency (ProRes 4444) | on by default | **seen** over a picture; official [M21 p.486], one report [R3] | low: edges were not looked at (E6) |
 | music on lane -1 | its own audio track; the number may differ | reliable [R1, R8]; not in our import | none |
 | voiceover on lane -2 | plays under the right clip, with the camera's sound lowered under it; written the same way as music (audio-only clip, starts at 0, no timecode) | **seen**; which track it got was not noted | low: the track number |
-| **markers (REVIEW notes)** | **dropped**: the Markers index was empty | **seen**; reliable, strong | **high: no note reaches the timeline** |
+| **markers (REVIEW notes)** | **dropped**: the Markers index was empty | **seen**; reliable, strong | low: they are written as a marker EDL too, see "Markers" |
 | timeline start at 0 | shown as 00:00:00:00 | **seen**; older reports of 01:00:00:00 | none in Resolve 21 |
 | captions as a separate .srt | works, but dropping it puts the *first caption* where you drop it | official [M21 p.1271]; not in our import | high if dropped at the start |
 | clip names such as `C001 - why` | may show the file name instead | unknown | low (E8) |
@@ -80,7 +80,12 @@ without a test [V5]. The manual's table of what FCPXML brings along has no row f
 
 What does work, by several reports [V4, V5, V6, V7] and one test on 21.2.0.6 [R9b]: a marker EDL, imported by
 right-clicking the timeline in the Media Pool, *Timelines > Import > Timeline Markers from EDL*. Its timecodes
-have to include the timeline's start, which was 00:00:00:00 in our import. RoughCut does not write one yet.
+have to include the timeline's start, which was 00:00:00:00 in our import.
+
+So every build with notes writes `<title>_markers.edl` beside the FCPXML: one event a note, non-drop timecode at
+the timeline's rate counted from 00:00:00:00, the note as the marker's text, REVIEW notes red, repeated footage
+yellow, the plan's own markers blue. The layout is the one in [R9b], which imported on 21.2.0.6 at 30 fps. **Not
+seen by us yet**: the import itself, frame digits above 29 on a 50 or 60 fps timeline, and text that is not ASCII.
 
 **The other direction.** Resolve also leaves markers out of the FCPXML it *exports* [R6, R7a], and its export is
 a folder with an `Info.fcpxml` in it [R7a, R7b]. So `roughcut eval`, which reads your markers from an exported

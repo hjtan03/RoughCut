@@ -366,6 +366,7 @@ def build(
     case = eff["targets"].get("captions.case")
     outputs["srt"] = deliver.write_srt(tl, out / f"{slug}.srt", case=case if isinstance(case, str) else None)
     outputs["chapters"] = deliver.write_chapters(tl, out / "chapters.txt")
+    outputs["markers"] = deliver.write_marker_edl(tl, out / f"{slug}_markers.edl")
     s = ws.settings
     want_reel = reel if reel is not None else s.cut_reel
     reel_file = out / f"{slug}_left_out.mp4"

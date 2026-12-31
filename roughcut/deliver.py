@@ -19,7 +19,7 @@ from .analyze import SourceCache
 from .build import Black, Piece, Timeline
 from .media import concat_line, h264_args, run
 from .project import Source
-from .timebase import fmt_seconds
+from .timebase import fmt_seconds, frames_to_timecode
 
 log = logging.getLogger("roughcut")
 
@@ -43,6 +43,58 @@ def write_srt(tl: Timeline, path: Path, case: str | None = None) -> Path | None:
         text = c.text.lower() if case == "lower" else c.text
         out += [str(i), f"{_srt_time(c.start)} --> {_srt_time(c.end)}", text, ""]
     path.write_text("\n".join(out), encoding="utf-8")
+    return path
+
+
+# Resolve leaves the markers of an FCPXML out, and reads them from an EDL instead (right-click the
+# timeline in the Media Pool > Timelines > Import > Timeline Markers from EDL). One event per marker:
+#
+#     001 001 V C 00:00:17:49 00:00:17:50 00:00:17:49 00:00:17:50
+#     the note |C:ResolveColorBlue |M:the name |D:1
+#
+# The layout is the one Resolve writes itself and that another project imported into 21.2 (cuefold,
+# docs/resolve-compatibility.md [R9b]). The record timecodes are the timeline's own, so they count
+# from the timeline's start: 00:00:00:00 for a timeline imported from our FCPXML into Resolve 21.
+EDL_COLOURS = {"review": "Red", "warning": "Yellow", "note": "Blue"}
+EDL_NAMES = {"review": "REVIEW", "warning": "check", "note": "note"}
+_EDL_ORDER = ("review", "warning", "note")
+
+
+def _edl_text(text: str) -> str:
+    """One line, and no "|": that character separates the fields of the marker line."""
+    return " ".join(text.replace("|", "/").split())
+
+
+def marker_edl(tl: Timeline) -> str | None:
+    """The timeline's notes as a marker EDL for Resolve, or None when there are none.
+
+    A timeline holds one marker a frame, so notes that share a frame become one marker with both
+    texts. Non-drop timecode at the timeline's rate, as the FCPXML declares the timeline."""
+    if not tl.markers:
+        return None
+    last = max(0, tl.total_frames - 1)
+    at: dict[int, list] = {}
+    for mk in tl.markers:
+        at.setdefault(min(max(0, mk.tl_frame), last), []).append(mk)
+    lines = [f"TITLE: {_edl_text(tl.title) or 'RoughCut'}", "FCM: NON-DROP FRAME", ""]
+    for n, frame in enumerate(sorted(at), 1):
+        group = at[frame]
+        kind = next((k for k in _EDL_ORDER if any(m.kind == k for m in group)), "note")
+        start, end = frames_to_timecode(frame, tl.rate), frames_to_timecode(frame + 1, tl.rate)
+        note = " · ".join(dict.fromkeys(_edl_text(m.note) for m in group))
+        lines += [
+            f"{n:03d} 001 V C {start} {end} {start} {end}",
+            f"{note} |C:ResolveColor{EDL_COLOURS[kind]} |M:{EDL_NAMES[kind]} |D:1",
+            "",
+        ]
+    return "\r\n".join(lines) + "\r\n"
+
+
+def write_marker_edl(tl: Timeline, path: Path) -> Path | None:
+    text = marker_edl(tl)
+    if text is None:
+        return None
+    path.write_bytes(text.encode("utf-8"))  # bytes: the line ends are CRLF on every system
     return path
 
 

@@ -58,8 +58,8 @@ def warnings(tl: Timeline) -> list[str]:
     if tl.markers:
         n = len(tl.markers)
         out.append(
-            f"{STANDING}: {'this note' if n == 1 else f'these {n} notes'} will not be "
-            'on the timeline. Go through "Markers" in report.md instead, by timecode'
+            f"{STANDING}: {'this note is' if n == 1 else f'these {n} notes are'} in the markers .edl "
+            "written beside it. report.md says how to import it, and lists them by timecode"
         )
     out += _rates(tl)
     named: dict[str, set[Path]] = {}

@@ -319,6 +319,7 @@ def write_report(
         "page": "the recording page, in the project folder: every line with its pictures, and a script-only view",
         "fcpxml": "Resolve timeline",
         "srt": "captions (subtitle track)",
+        "markers": "the notes as timeline markers for Resolve (step 3 below)",
         "chapters": "YouTube chapters",
         "preview": "preview of the edit",
         "reel": "everything left out, labelled with clip + time",
@@ -339,7 +340,17 @@ def write_report(
         "2. Clips link to your original files (full quality, nothing re-encoded). Labels sit on V2 as normal",
         "   clips you can move, trim or delete; music (if any) is on its own audio track.",
     ]
-    if tl.markers:
+    edl = outputs.get("markers")
+    if tl.markers and edl:
+        L += [
+            f"3. Notes: Resolve leaves them out of the timeline file, so they are in `{edl.name}`. In the Media",
+            "   Pool, right-click the timeline you just imported → **Timelines → Import → Timeline Markers from",
+            "   EDL…** and pick it. REVIEW notes come in red, repeated footage yellow, your own markers blue; the",
+            "   note is the marker's text. Its timecodes count from 00:00:00:00, which is where an imported",
+            "   timeline starts in Resolve 21: if yours starts elsewhere, set **Timelines → Starting Timecode…**",
+            "   to 00:00:00:00 first. The same notes are listed under **Markers** below.",
+        ]
+    elif tl.markers:
         L += [
             "3. Resolve does not show the notes from this file as markers. They are listed under **Markers** below:",
             "   go through them by timecode. An imported timeline starts at 00:00:00:00 in Resolve 21, so these",

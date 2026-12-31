@@ -312,7 +312,7 @@ def test_the_note_about_markers_is_not_counted_as_a_warning(fake, proj, monkeypa
     tl = fake.builder(plan).build()
     tl.warnings += resolve.warnings(tl)
     (standing,) = [w for w in tl.warnings if resolve.is_standing(w)]
-    assert "this note will not be on the timeline" in standing
+    assert "this note is in the markers .edl" in standing
     proj.plan_file.write_text(json.dumps(plan))
     monkeypatch.setattr(pipeline, "check", lambda p, plan=None: (tl, {}, {"targets": {}}))
     monkeypatch.setattr(media, "discover", lambda paths, skip=(): [])

@@ -261,6 +261,25 @@ def test_report(built):
     assert "portrait clips" in rep and "Not used" in rep
 
 
+def test_the_notes_are_written_as_a_marker_edl_beside_the_timeline(built):
+    """Resolve drops the markers of an FCPXML. Every note in report.md is in the EDL at the same
+    timecode, and report.md says how to import it."""
+    import re
+
+    ws, out = built
+    folder = ws / "projects" / "trip" / "out" / "v1"
+    edl = (folder / "Trip_Day_1_markers.edl").read_bytes().decode("utf-8")
+    rep = (folder / "report.md").read_text()
+    assert "Timeline Markers from" in rep and "`Trip_Day_1_markers.edl`" in rep
+    listed = re.findall(r"^- (\d\d:\d\d:\d\d:\d\d) (.+)$", rep.split("## Markers")[1].split("\n## ")[0], re.M)
+    assert listed and any(note == "REVIEW: too loud?" for _, note in listed)
+    events = re.findall(
+        r"^\d{3} 001 V C (\S+) \S+ (\S+) \S+\r\n(.*?) \|C:ResolveColor(\w+) \|M:(\w+) \|D:1\r\n", edl, re.M
+    )
+    assert [(rec, note) for _src, rec, note, _c, _m in events] == sorted(listed)
+    assert ("Red", "REVIEW") in {(c, m) for *_x, c, m in events}
+
+
 def test_rebuild_never_overwrites(built):
     ws, _ = built
     from roughcut.config import Workspace

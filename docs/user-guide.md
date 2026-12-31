@@ -153,6 +153,7 @@ Claude writes `plan.json`, checks it and builds. Every build is a new folder, `p
 | `<title>_preview.mp4` | the edit as a small video. **Watch this first.** |
 | `<title>_left_out.mp4` | everything that was not used, with clip number and time on screen |
 | `<title>.srt` | captions, if you asked for them |
+| `<title>_markers.edl` | the notes as timeline markers for Resolve, if there are any |
 | `report.md` | what was cut, what to check, how to import |
 | `chapters.txt` | chapters to paste into a YouTube description |
 
@@ -195,8 +196,11 @@ Do this when the cut is right. Changes you make in Resolve do not flow back to R
    off, tell Claude which and by how many frames.
 4. Captions: **File → Import → Subtitle…**. Right-click the file in the Media Pool and choose *Insert
    Selected Subtitles to Timeline Using Timecode*.
-5. Labels are clips on V2: move, trim or delete them. Music is on its own audio track.
-6. Frame treatments, if the edit has any (report.md lists them): widescreen bars are a clip on V2 you can
+5. Notes: Resolve leaves them out of the timeline file. In the Media Pool, right-click the imported timeline
+   → **Timelines → Import → Timeline Markers from EDL…** and pick `<title>_markers.edl`. REVIEW notes are
+   red, repeated footage yellow, your own markers blue.
+6. Labels are clips on V2: move, trim or delete them. Music is on its own audio track.
+7. Frame treatments, if the edit has any (report.md lists them): widescreen bars are a clip on V2 you can
    delete; a small picture on black is the clip's own Zoom; an upright clip with **blurred sides is a
    rendered clip** from `projects/<name>/frames/`, not your camera file. To change which part of the
    camera file it shows, ask Claude and rebuild.

@@ -25,12 +25,13 @@ def test_a_plain_edit_has_nothing_to_warn_about(fake):
     assert resolve.warnings(build(fake)) == []
 
 
-def test_notes_will_not_be_on_the_timeline(fake):
+def test_notes_are_not_in_the_timeline_file_and_the_note_says_where_they_are(fake):
     fake.add("C001", 10.0, [])
     one = build(fake, markers=[{"at": {"item": 1}, "note": "look"}])
-    assert "this note will not be on the timeline" in resolve.warnings(one)[0]
+    assert "this note is in the markers .edl written beside it" in resolve.warnings(one)[0]
     two = build(fake, markers=[{"at": {"item": 1}, "note": "a"}, {"at": {"item": 1, "offset": 1}, "note": "b"}])
-    assert "these 2 notes" in resolve.warnings(two)[0]
+    assert "these 2 notes are in the markers .edl" in resolve.warnings(two)[0]
+    assert all(resolve.is_standing(w) for w in resolve.warnings(two))
 
 
 @pytest.mark.parametrize(

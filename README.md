@@ -88,7 +88,9 @@ It maps your times back to the plan (`roughcut where`), edits and rebuilds into 
 **File → Import → Timeline…**, pick `out/vN/<title>.fcpxml`, keep *Automatically import source
 clips into media pool* ticked. Captions: **File → Import → Subtitle…**, pick the `.srt`, then right-click it
 in the Media Pool and choose *Insert Selected Subtitles to Timeline Using Timecode* (dropping it puts the
-first caption where you drop it). `report.md` in the same folder lists anything to check. What Resolve keeps
+first caption where you drop it). Notes: right-click the imported timeline in the Media Pool, **Timelines →
+Import → Timeline Markers from EDL…**, pick `<title>_markers.edl` (Resolve leaves markers out of the timeline
+file). `report.md` in the same folder lists anything to check. What Resolve keeps
 and drops: [docs/resolve-compatibility.md](docs/resolve-compatibility.md).
 
 ## Commands

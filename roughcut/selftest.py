@@ -231,7 +231,8 @@ def checklist(tl: Timeline, clips: list[Source], out: Path, fcpxml_name: str, st
     for mk in tl.markers:
         L.append(
             f"- [ ] Marker “{mk.note}” at {tc(mk.tl_frame)}: Resolve 21 drops markers from an FCPXML, so "
-            "expect **none** in the Markers index. If it is there, tell Claude: that is good news."
+            "expect **none** in the Markers index. Then right-click the timeline in the Media Pool → Timelines → "
+            f"Import → Timeline Markers from EDL…, pick `{Path(fcpxml_name).stem}_markers.edl`, and it should be there."
         )
     L += [
         "",

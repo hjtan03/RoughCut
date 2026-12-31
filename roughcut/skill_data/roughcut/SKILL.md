@@ -116,7 +116,8 @@ anything else.
    counts pieces (an item split by a removed pause or a camera cut is several), `labels` counts
    labels plus text cards, and `markers` counts your `markers`, every `review` note and one automatic
    note per repeated-footage warning. A line that starts with `·` instead of `!` is a standing note
-   (Resolve shows no markers): nothing to fix, and `status` does not count it.
+   (the notes reach Resolve through the markers .edl, not the timeline file): nothing to fix, and `status`
+   does not count it.
 8. **Build + look.** `roughcut build <name>` (preview and left-out reel are made unless
    `roughcut.toml` turns them off), then `roughcut frames <name>` and open the QA sheets: they show
    the frame on each side of every cut, so look for flashes of a wrong shot, black frames, a punch-in
@@ -132,8 +133,8 @@ anything else.
    brought to the loudness target, and why), "Fillers removed" and "Possible fillers left in".
 9. **Deliver.** Tell the user the output folder, the length, and the import steps (in report.md).
    Then what to check, in this order: fillers cut from sound alone (`no word` rows: the ones to listen
-   to), possible fillers left in and your own `review` notes (both under "Markers" in report.md: give the
-   user the timecodes, Resolve does not show them on the timeline), and
+   to), possible fillers left in and your own `review` notes (both under "Markers" in report.md, and in
+   `<title>_markers.edl`, which puts them on the Resolve timeline as markers: report.md has the import step), and
    clips flagged ⚑ for loudness. Mention the preview, and the left-out reel if one was made. If the
    user never saw the storyboard (lazy or away), open with the story and the question in two lines,
    and say which beats were left out and why. If a mic recording was

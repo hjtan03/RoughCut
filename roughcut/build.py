@@ -359,6 +359,7 @@ class Builder:
         if not tl.elements:
             raise BuildError(["the plan produced an empty timeline"])
         self._voice_layout(tl)
+        self._unused_mics(tl)
         if tl.errors:
             raise BuildError(tl.errors)
         self._assign_punch(tl)
@@ -493,6 +494,15 @@ class Builder:
             if name:
                 self.tl.mics[src.id] = (name, why)
         return self._mic[src.id]
+
+    def _unused_mics(self, tl: Timeline) -> None:
+        """A mic's level is measured when a clip's pieces are cut. If every one of them then went under
+        a voiceover line, nothing plays the mic: its row and its warning do not belong in the report."""
+        playing = {p.clip for p in tl.pieces if p.mic is not None}
+        for key, g in list(tl.gains.items()):
+            if g.mic and g.clip not in playing:
+                del tl.gains[key]
+                tl.warnings = [w for w in tl.warnings if not w.startswith(f"{g.clip} (mic {g.mic}): talking measures")]
 
     def _mic_under(self, it: ClipItem, src: Source, a: Analysis, t0: float, t1: float) -> Any:
         """The mic for one piece: none when the plan mutes the item (nothing is heard), and none for

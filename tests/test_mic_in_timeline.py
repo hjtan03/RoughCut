@@ -196,11 +196,14 @@ def test_a_clip_that_is_only_under_voiceover_lines_says_so(fake, monkeypatch, tm
     from roughcut.voiceover import VoiceLine
 
     fake.add("C001", 20.0, words_from(WORDS))
-    with_mic(fake, monkeypatch, use(tmp_path))
+    fake.analyses["C001"].speech_lufs, fake.analyses["C001"].true_peak = -26.0, -20.0
+    with_mic(fake, monkeypatch, use(tmp_path, lufs=-40.0, peak=-30.0))  # so quiet that its gain hits the limit
     b = fake.builder({"items": [{"clip": "C001", "in": 8.0, "out": 12.0, "vo": 1}]})
     b.voice = {1: VoiceLine(number=1, text="the best tofu ever", seconds=3.0)}
     tl = b.build()
     assert all(p.mic is None for p in tl.pieces)
+    # Nothing plays the mic, so its level and the warning about it are not in the report: only the camera's.
+    assert list(tl.gains) == ["C001"] and not any("(mic" in w for w in tl.warnings)
     text = "\n".join(report.mic_lines(tl))
     assert "| C001 | REC001.wav | the camera | in this edit it is only under voiceover lines, or muted |" in text
 

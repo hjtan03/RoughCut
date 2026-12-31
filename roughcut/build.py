@@ -455,6 +455,7 @@ class Builder:
             kept = self._tighten(it, src, a, feat, r0, r1) if tighten else [(r0, r1)]
             for j, (k0, k1) in enumerate(kept):
                 words = [w for w in a.words if w.start >= k0 - 0.02 and w.end <= k1 + 0.02]
+                mic = self._mic_under(it, src, a, k0, k1)
                 pieces.append(
                     Piece(
                         item=it.number,
@@ -462,8 +463,8 @@ class Builder:
                         src=src,
                         src_in=k0,
                         src_out=k1,
-                        volume_db=self._volume(it, src, a),
-                        mic=self._mic_under(it, src, a, k0, k1),
+                        volume_db=self._volume(it, src, a, camera=mic is None),
+                        mic=mic,
                         words=words,
                         why=it.why,
                         section=it.section,
@@ -499,24 +500,28 @@ class Builder:
         if it.volume_db is not None and it.volume_db <= MUTE_DB:
             return None
         use = self._mic_for(src, a)
-        return use if use is not None and use.covers(t0, t1) else None
+        if use is None or use.covers(t0, t1):
+            return use
+        return None
 
-    def _volume(self, it: ClipItem, src: Source, a: Analysis) -> float | None:
+    def _volume(self, it: ClipItem, src: Source, a: Analysis, camera: bool = False) -> float | None:
         """Clip volume: the levelling gain that brings this clip's talking to the target, plus any
         change the plan asks for. A mute in the plan stays a mute. For a clip that plays a separate
-        mic it is the level of the mic's recording, measured on the mic."""
+        mic it is the level of the mic's recording, measured on the mic; `camera` asks for the
+        camera's own level all the same (a piece of such a clip that plays the camera)."""
         if it.volume_db is not None and it.volume_db <= MUTE_DB:
             return it.volume_db
         s = self.s
         gain = 0.0
         if s.normalize_loudness and src.info.has_audio:
-            if src.id not in self.tl.gains:
-                use = self._mic_for(src, a)
+            use = None if camera else self._mic_for(src, a)
+            key = src.id if use is None else f"{src.id} (mic)"
+            if key not in self.tl.gains:
                 lufs, peak = (use.lufs, use.peak) if use is not None else (a.speech_lufs, a.true_peak)
                 g, limit = loudness.gain_for(
                     lufs, s.loudness_target, s.loudness_max_gain, peak, s.loudness_peak_ceiling
                 )
-                self.tl.gains[src.id] = ClipGain(src.id, lufs, g, limit, peak, use.file.name if use is not None else "")
+                self.tl.gains[key] = ClipGain(src.id, lufs, g, limit, peak, use.file.name if use is not None else "")
                 if limit and lufs is not None:  # nothing limits a clip nobody talks in
                     why = (
                         f"the {s.loudness_max_gain:g} dB gain limit"
@@ -528,7 +533,7 @@ class Builder:
                         f"{who}: talking measures {lufs:.1f} LUFS; {why} holds the gain at {g:+.1f} dB, "
                         f"so it lands at {lufs + g:.1f} LUFS instead of {s.loudness_target:.0f}"
                     )
-            gain = self.tl.gains[src.id].gain_db
+            gain = self.tl.gains[key].gain_db
         if it.volume_db is None and abs(gain) < 0.05:
             return None
         return round(gain + (it.volume_db or 0.0), 1)
@@ -1001,6 +1006,11 @@ class Builder:
             for p in kept:
                 p.under_voice = True
                 asked = items[p.item].volume_db
+                if p.mic is not None:
+                    # Under a line the clip is a picture and the sound of its place: that is the
+                    # camera's, lowered as it always was. The mic is for the clip's own talking.
+                    p.mic = None
+                    p.volume_db = self._volume(items[p.item], p.src, self.analysis(p.src), camera=True)
                 if asked is None or asked > MUTE_DB:  # a mute in the plan stays a mute
                     p.volume_db = round((p.volume_db or 0.0) + s.voiceover_duck_db, 1)
         if short:

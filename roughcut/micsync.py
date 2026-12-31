@@ -448,7 +448,9 @@ class MicUse:
         return t + self.offset + self.drift_ppm * 1e-6 * (t - self.mid)
 
     def covers(self, t0: float, t1: float) -> bool:
-        return self.at(t0) >= 0.0 and self.at(t1) <= float(self.info.duration)
+        """Is the audio file recording all the way through this stretch of the clip? With a little
+        to spare at its end: a cut is moved to a frame after this is asked."""
+        return self.at(t0) >= 0.0 and self.at(t1) <= float(self.info.duration) - 0.1
 
 
 def _levels(project, src, link: Link, analysis, path: Path) -> tuple[float | None, float | None]:
@@ -471,6 +473,18 @@ def _levels(project, src, link: Link, analysis, path: Path) -> tuple[float | Non
     if folder.is_dir():
         cachefile.write_json(meta, {"for": signature, "lufs": lufs, "peak": peak})
     return lufs, peak
+
+
+def _audio_file(project, path: Path) -> tuple[Any, float]:
+    """(the audio file's MediaInfo or None if it cannot be read, its recorder's start time). Read
+    once a run: one long recording usually serves many clips."""
+    seen = project.__dict__.setdefault("_mic_files", {})
+    if path not in seen:
+        try:
+            seen[path] = (media.probe(path), media.recorder_start(path))
+        except Exception:
+            seen[path] = (None, 0.0)
+    return seen[path]
 
 
 def timeline_use(project, src, analysis) -> tuple[MicUse | None, str, str]:
@@ -499,11 +513,9 @@ def timeline_use(project, src, analysis) -> tuple[MicUse | None, str, str]:
         )
     if not path.is_file():
         return None, path.name, "the audio file is not there now"
-    try:
-        info = media.probe(path)
-    except Exception as e:  # an audio file that can no longer be read is a reason, not a failed build
-        return None, path.name, f"the audio file cannot be read ({type(e).__name__})"
-    start = media.recorder_start(path)
+    info, start = _audio_file(project, path)
+    if info is None:  # an audio file that can no longer be read is a reason, not a failed build
+        return None, path.name, "the audio file cannot be read"
     if start or info.timecode:
         clock = f"{start / 3600:.1f} h" if start else info.timecode
         return (

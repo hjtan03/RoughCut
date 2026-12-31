@@ -134,7 +134,7 @@ def loudness_lines(tl: Timeline) -> list[str]:
         "|---|---|---|---|---|---|",
     ]
     limits = {"gain": "⚑ gain limit", "peak": "⚑ true-peak ceiling"}
-    for g in sorted(tl.gains.values(), key=lambda g: g.clip):
+    for g in sorted(tl.gains.values(), key=lambda g: (g.clip, g.mic)):
         peak = "" if g.peak is None else f"{g.peak:.1f} dBTP"
         clip = f"{g.clip} (mic)" if g.mic else g.clip
         if g.lufs is None:
@@ -161,7 +161,9 @@ def mic_lines(tl: Timeline) -> list[str]:
         if clip in playing:
             L.append(f"| {clip} | {name} | **the mic** | the camera clip is still there, muted |")
         else:
-            L.append(f"| {clip} | {name} | the camera | {why or 'none of its pieces in this edit is heard'} |")
+            L.append(
+                f"| {clip} | {name} | the camera | {why or 'in this edit it is only under voiceover lines, or muted'} |"
+            )
     if playing:
         L += [
             "",
@@ -169,7 +171,8 @@ def mic_lines(tl: Timeline) -> list[str]:
             "audio track (`mic · …`), at the level the table above gives, and the camera clip's volume is at "
             "-96 dB. To go back to the camera's sound for one clip in Resolve: delete the mic clip and set the "
             "camera clip's volume to 0. For the whole edit: `mic_in_timeline = false` in roughcut.toml, and build "
-            "again. The preview plays what the timeline plays.",
+            "again. A piece under a voiceover line keeps the camera's sound, lowered as always: there the clip is "
+            "a picture and the sound of its place. The preview plays what the timeline plays.",
             "",
             "**Not seen in Resolve yet.** The mic is lined up to within half a frame, and in Resolve 21 a clip "
             "written this way (the voiceover) played in the right place. Lip sync on a mic clip is the one thing "

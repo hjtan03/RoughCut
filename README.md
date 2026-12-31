@@ -207,7 +207,7 @@ clip. `footage.md` and `roughcut mics <project>` show what was matched and why.
 Where the mic was the one transcribed and someone talks in the clip, the timeline and the preview
 play the mic: its recording is a clip of its own under the picture, on its own audio track, levelled
 from the mic's own loudness, and the camera clip is still there with its volume at -96 dB. Clips
-nobody talks in keep the camera's sound. `report.md` lists which clips play which, and how to go
+nobody talks in keep the camera's sound, and so does a picture under a voiceover line. `report.md` lists which clips play which, and how to go
 back (delete the mic clip and raise the camera clip's volume, or `mic_in_timeline = false` for the
 whole edit).
 

@@ -19,7 +19,8 @@ This file explains every signal in both. Times are always seconds in the source 
   clips it was recording during, with where the clip starts inside the audio file, a confidence
   (`high` or `medium`; `no clip matches it` when nothing lined up, which is reported and never guessed) and which of the two the
   transcript was made from. Where that is the mic and someone talks in the clip, the timeline and
-  preview play the mic too, with the camera clip muted under it. Which clips do, and why the others do
+  preview play the mic too, with the camera clip muted under it (not under a voiceover line: there the
+  camera's sound stays, lowered). Which clips do, and why the others do
   not (the usual reason: the audio file carries a recorder's start time), is in report.md after a build,
   under "Separate mic".
 

@@ -89,7 +89,8 @@ def test_the_level_is_measured_on_the_mic_and_put_on_the_mic_clip(fake, monkeypa
     fake.analyses["C001"].speech_lufs, fake.analyses["C001"].true_peak = -30.0, -12.0  # the camera: far away
     with_mic(fake, monkeypatch, use(tmp_path, lufs=-20.0, peak=-8.0))
     tl = fake.builder({"items": [ITEM]}).build()
-    g = tl.gains["C001"]
+    g = tl.gains["C001 (mic)"]
+    assert "C001" not in tl.gains  # nothing in this edit plays the camera, so its level is not listed
     assert (g.lufs, g.peak, g.gain_db, g.mic) == (-20.0, -8.0, 4.0, "REC001.wav")  # to -16 from the mic's -20
     _, (camera,) = clips(tl, tmp_path)
     (mic,) = camera.findall("asset-clip")
@@ -145,6 +146,7 @@ def test_a_mic_that_does_not_qualify_leaves_the_timeline_as_it_was(fake, monkeyp
 
 def test_a_piece_the_mic_does_not_reach_and_a_muted_item_keep_the_camera(fake, monkeypatch, tmp_path):
     fake.add("C001", 30.0, words_from([*WORDS, (21.0, 21.5, "late")]))
+    fake.analyses["C001"].speech_lufs, fake.analyses["C001"].true_peak = -26.0, -20.0  # as the camera heard it
     f = tmp_path / "REC001.wav"
     short = MicUse(f, audio_info(f, duration=25.0), 17.3, lufs=-20.0, peak=-8.0)  # ends 7.7 s into the clip
     with_mic(fake, monkeypatch, short)
@@ -159,21 +161,48 @@ def test_a_piece_the_mic_does_not_reach_and_a_muted_item_keep_the_camera(fake, m
     assert [p.mic is not None for p in tl.pieces] == [True, False, False]
     _, spine = clips(tl, tmp_path)
     assert [len(c.findall("asset-clip")) for c in spine] == [1, 0, 0]
-    # The piece the mic does not reach is heard from the camera, at the clip's gain; the muted one stays muted.
-    assert spine[1].find("adjust-volume").get("amount") == "4.0dB"
+    # The piece the mic does not reach is heard from the camera, at the camera's own level (-26 to -16),
+    # not the mic's (-20 to -16); the muted one stays muted.
+    assert spine[0].find("asset-clip").find("adjust-volume").get("amount") == "4.0dB"
+    assert spine[1].find("adjust-volume").get("amount") == "10.0dB"
     assert spine[2].find("adjust-volume").get("amount") == "-96.0dB"
+    text = "\n".join(report.loudness_lines(tl))
+    assert "| C001 | -26.0 LUFS | -20.0 dBTP | +10.0 dB |" in text and "| C001 (mic) | -20.0 LUFS |" in text
 
 
-def test_under_a_voiceover_line_the_mic_is_what_is_lowered(fake, monkeypatch, tmp_path):
-    fake.add("C001", 10.0, words_from(WORDS))
-    with_mic(fake, monkeypatch, use(tmp_path, lufs=-16.0))
-    tl = fake.builder({"items": [ITEM]}).build()
-    (pc,) = tl.pieces
-    pc.volume_db = -15.0  # what the build does to a piece under a voiceover line
-    _, (camera,) = clips(tl, tmp_path)
-    (mic,) = camera.findall("asset-clip")
-    assert mic.find("adjust-volume").get("amount") == "-15.0dB"
-    assert camera.find("adjust-volume").get("amount") == "-96.0dB"
+def test_under_a_voiceover_line_the_camera_plays_lowered_as_before(fake, monkeypatch, tmp_path):
+    """There the clip is a picture and the sound of its place; the mic is for the clip's own talking."""
+    from roughcut.voiceover import VoiceLine
+
+    fake.add("C001", 20.0, words_from(WORDS))
+    fake.analyses["C001"].speech_lufs, fake.analyses["C001"].true_peak = -26.0, -20.0
+    with_mic(fake, monkeypatch, use(tmp_path, lufs=-20.0, peak=-8.0))
+    plan = {"items": [ITEM, {"clip": "C001", "in": 8.0, "out": 12.0, "vo": 1}]}
+    b = fake.builder(plan)
+    b.voice = {1: VoiceLine(number=1, text="the best tofu ever", seconds=3.0)}
+    tl = b.build()
+    talk, picture = tl.pieces
+    assert talk.mic is not None and not talk.under_voice
+    assert picture.under_voice and picture.mic is None
+    duck = fake.project.workspace.settings.voiceover_duck_db
+    assert picture.volume_db == round(10.0 + duck, 1)  # the camera's gain, lowered: what it was without a mic
+    _, spine = clips(tl, tmp_path)
+    assert len(spine[0].findall("asset-clip")) == 1  # the mic, under the talking
+    assert 'lane="-3"' not in ET.tostring(spine[1], encoding="unicode")  # no mic under the picture
+    assert spine[1].find("adjust-volume").get("amount") == f"{10.0 + duck:.1f}dB"
+
+
+def test_a_clip_that_is_only_under_voiceover_lines_says_so(fake, monkeypatch, tmp_path):
+    from roughcut.voiceover import VoiceLine
+
+    fake.add("C001", 20.0, words_from(WORDS))
+    with_mic(fake, monkeypatch, use(tmp_path))
+    b = fake.builder({"items": [{"clip": "C001", "in": 8.0, "out": 12.0, "vo": 1}]})
+    b.voice = {1: VoiceLine(number=1, text="the best tofu ever", seconds=3.0)}
+    tl = b.build()
+    assert all(p.mic is None for p in tl.pieces)
+    text = "\n".join(report.mic_lines(tl))
+    assert "| C001 | REC001.wav | the camera | in this edit it is only under voiceover lines, or muted |" in text
 
 
 def test_the_report_says_which_clips_play_the_mic_and_how_to_go_back(fake, monkeypatch, tmp_path):

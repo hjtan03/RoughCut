@@ -1,5 +1,30 @@
 # Changelog
 
+## 2.3.2 (2026-12-31)
+
+What the first import into Resolve 21 settled, and the three things that waited for it. Numbers are pull
+requests. After updating, run `roughcut skill install` once.
+
+- **What Resolve 21 did with a RoughCut timeline is written down** (#83): `docs/resolve-compatibility.md` has a
+  new level, **seen**, and a table of what was written against what arrived. The timeline starts at
+  00:00:00:00; a 59.94 fps DJI clip with drop-frame timecode linked and cut on the right frame; 30 fps on a
+  59.94 timeline was exact; black, the voiceover with the camera lowered under it, the small framed picture,
+  bars, blurred sides and a three-line label all arrived; a folder with an accent, Japanese and an emoji
+  linked; markers did not arrive. `check` no longer warns about whole-rate clips on a 29.97 or 59.94 timeline.
+  It still warns about 29.97-type clips on a 30 timeline, which nobody has tried.
+- **The notes as timeline markers** (#84): Resolve drops the markers in an FCPXML, so every build writes
+  `<name>_markers.edl` beside it: REVIEW notes red, warnings yellow, the rest blue. In Resolve: right-click
+  the imported timeline, *Timelines → Import → Timeline Markers from EDL…*. report.md has the steps. The
+  import itself has not been seen yet.
+- **A separate mic plays in the timeline** (#85): where the mic was the cleaner of the two and someone talks,
+  each piece gets the mic's recording as its own clip under the picture, levelled from the mic, and the camera
+  clip stays, muted. Clips nobody talks in and pictures under a voiceover line keep the camera's sound. The
+  preview plays the same. report.md lists which clips play which and how to go back;
+  `mic_in_timeline = false` turns it off. Held back: an audio file that carries a recorder's start time stays
+  out of the timeline, and the report says so. Lip sync on a mic clip has not been watched in Resolve.
+- **One rule for drop-frame timecode** (#85): a clip written `01:00:00,00` was counted drop-frame and called
+  non-drop in the file, and `;` on a whole-rate clip the other way round. Where a clip is placed does not
+  change.
 ## 2.3.1 (2026-12-30)
 
 What 2.3.0 needed to read a taste the way it was meant, and footage on an external drive. Numbers are pull
